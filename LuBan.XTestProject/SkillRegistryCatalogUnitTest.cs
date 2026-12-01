@@ -59,6 +59,36 @@ public class SkillRegistryCatalogUnitTest
         Assert.IsFalse(registry.IsBuiltin("not-exists"));
     }
 
+    /// <summary>
+    /// 技能文档常用「命名空间:Id」互相引用（如 superpowers:brainstorming），查找必须能解析。
+    /// </summary>
+    [TestMethod]
+    public void Get_ResolvesNamespacedReferenceAndName()
+    {
+        var skill = new TestSkill("brainstorming", "头脑风暴", "desc");
+        var registry = new SkillRegistry(new[] { skill });
+
+        Assert.AreSame(skill, registry.Get("brainstorming"));
+        Assert.AreSame(skill, registry.Get("superpowers:brainstorming"), "带命名空间前缀应能解析到后缀 Id");
+        Assert.AreSame(skill, registry.Get("SUPERPOWERS:Brainstorming"), "前缀与 Id 都应忽略大小写");
+        Assert.AreSame(skill, registry.Get("头脑风暴"), "未命中 Id 时按名称回退");
+        Assert.IsNull(registry.Get("superpowers:not-exists"));
+
+        Assert.IsTrue(registry.Contains("superpowers:brainstorming"));
+        Assert.IsFalse(registry.Contains("superpowers:not-exists"));
+    }
+
+    /// <summary>Id 与其它技能的 Name 撞车时，精确 Id 优先。</summary>
+    [TestMethod]
+    public void Get_PrefersExactIdOverName()
+    {
+        var byId = new TestSkill("shared", "名字甲", "desc");
+        var byName = new TestSkill("other", "shared", "desc");
+        var registry = new SkillRegistry(new[] { byId, byName });
+
+        Assert.AreSame(byId, registry.Get("shared"), "精确 Id 优先于同名 Name");
+    }
+
     [TestMethod]
     public void BuildCatalogPrompt_ZeroMaxEntries_Throws()
     {

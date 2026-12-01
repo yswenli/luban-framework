@@ -70,6 +70,20 @@ public class FileSkill : SkillBase
     /// Skill 对应的 SKILL.md 文件路径
     /// </summary>
     public string SourcePath => _config.SourcePath;
+    /// <summary>
+    /// Skill 源目录（SKILL.md 所在目录）绝对路径；路径缺失时返回 null
+    /// </summary>
+    public override string? SourceDirectory
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(_config.SourcePath))
+                return null;
+
+            var dir = Path.GetDirectoryName(_config.SourcePath);
+            return string.IsNullOrWhiteSpace(dir) ? null : dir;
+        }
+    }
 }
 
 /// <summary>

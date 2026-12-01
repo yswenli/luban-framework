@@ -61,6 +61,11 @@ public static class LuBanAgentHostExtensions
     {
         services.TryAddSingleton<SessionRuntimeManager>();
 
+        // 会话卸载时回收外部资源：后台 Shell 进程不挂回合令牌，只能在这里按会话回收。
+        // 用工厂注册而非实现类型注册：脚本工具未启用时 BackgroundShellRegistry 可能不存在，此处退化为空实现。
+        services.AddScoped<ISessionResourceCleanup>(
+            sp => new BackgroundShellSessionCleanup(sp.GetService<BackgroundShellRegistry>()));
+
         services.TryAddScoped<IAgentHost, AgentHost>();
         services.TryAddScoped<IAgentProfile, DefaultAgentProfile>();
         services.TryAddScoped<IAgentWorkspaceResolver>(sp =>

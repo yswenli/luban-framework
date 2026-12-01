@@ -63,6 +63,12 @@ public abstract class SkillBase : ISkill
     public abstract string PromptTemplate { get; }
 
     /// <summary>
+    /// Skill 源目录的绝对路径。默认 null 表示无物理目录（硬编码 / config.json 定义）。
+    /// 文件型 Skill 覆盖此属性，供 UseSkill 告知模型技能目录。
+    /// </summary>
+    public virtual string? SourceDirectory => null;
+
+    /// <summary>
     /// 执行 Skill：渲染提示词模板并调用 Agent 获取响应
     /// </summary>
     /// <param name="context">Skill 执行上下文，包含 Agent、取消令牌等信息</param>

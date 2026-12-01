@@ -140,7 +140,7 @@ Skills、MCPs、Rules 采用三级优先级注册表模式；其中 Skill 允许
 |--------|--------|----------|
 | **浏览器工具** | `browser` | 导航、点击、输入、截图、获取内容、等待元素、获取 URL（基于 Playwright） |
 | **文件系统工具** | `filesystem` | 读取文本文件（按行分页，自动识别 UTF-8/GBK 等编码并原样回写）、读取表格（`ReadSpreadsheet`：`.xlsx`/`.csv`/`.tsv` 转 markdown、按工作表与行分页）、写入文件、编辑文件（精确字符串替换，支持单处/多处/全部替换）、列出目录、删除文件、删除目录、搜索文件（glob）、内容搜索（regex，跳过项显式提示）、创建目录、复制文件、移动文件、获取文件信息；工作区内直接放行，工作区外路径经用户确认后放行 |
-| **脚本执行工具** | `script` | 执行 Shell（运行环境自适应）、Lua（内嵌沙箱，无外部解释器依赖）、Python 脚本 |
+| **脚本执行工具** | `script` | 执行 Shell（运行环境自适应；失败时对 bash 专属写法附等价改写提示）、Lua（内嵌沙箱，无外部解释器依赖）、Python 脚本；长驻命令用 `Bash` 的 `runInBackground` 启动，配合 `BashOutput` 增量读日志、`KillShell` 结束（进程不随回合取消，宿主退出时统一清理；每会话上限 8、进程内上限 32） |
 | **Git 工具** | `git` | 状态/差异/日志/分支/暂存/提交/合并/变基/推送等 26 个 Git 工具 + 4 个 worktree 工具（`EnterWorktreeAsync` / `FinishWorktreeAsync` / `AbandonWorktreeAsync` / `WorktreeStatus`），共 30 个；工作区内免确认，越界逐次确认；冲突时返回文件清单交回 agent 处理 |
 | **Web 工具** | `web` | 发送 HTTP 请求获取网页内容 |
 | **语义检索工具** | `retrieval` | 索引本地代码/文档，按语义搜索相关片段 |
@@ -155,8 +155,12 @@ Skills、MCPs、Rules 采用三级优先级注册表模式；其中 Skill 允许
 | **Skill 管理工具** | `skillmanage` | 创建/覆盖/删除工作区级 Skill（工作区文件可覆盖同名内置，纯内置不可删除）；写/删操作需用户确认（默认启用） |
 | **MCP 管理工具** | `mcpmanage` | 创建/覆盖/删除工作区级 MCP 配置、测试 MCP 连接；内置 MCP 不可覆盖删除；写/删操作需用户确认（默认启用） |
 | **连接器管理工具** | `connectormanage` | 列出连接器状态（已声明/已启用/提供方可用性）、创建或覆盖、删除工作区级连接器声明；提供方须已注册，凭据参数必须是 `$credential:` 引用；写/删操作需用户确认（默认启用） |
+| **子代理派发工具** | `task` | 向模型暴露 `Task`：把一个独立子任务交给上下文隔离的子代理执行（子代理看不到当前对话，prompt 必须自包含），返回其最终文本；子代理工具组取「当前全部已启用、非 opt-in 组」并剔除 `task` 与 `orchestration` 防递归；结果超过 `Tools:Task:MaxResultCharacters`（默认 20000 字）截断（默认启用，非 opt-in） |
+| **会话待办工具** | `todo` | 向模型暴露 `TodoWrite`：整体覆盖式写入会话待办清单（`content` / `status` / `activeForm`），空数组表示清空；状态只认 `pending` / `in_progress` / `completed`，未知值按 `pending` 处理并在结果中提示；供宿主界面展示进度（默认启用，非 opt-in） |
 
 > **脚本执行说明**：Shell 工具会自动探测运行环境（Windows 优先 `pwsh` > `powershell` > `cmd`，类 Unix 优先 `bash` > `sh`），并按解释器自动适配参数风格与引用方式，执行结果中回传实际使用的 `shell`/`shellPath`/`platform`。Lua 工具基于内嵌 MoonSharp 软沙箱执行，无需外部 `lua` 解释器，沙箱不具备文件系统与系统命令能力，结果通过 `print` 输出。
+>
+> **语法差异自动纠正**：Shell 命令失败（退出码非 0、非超时）且实际解释器不是 bash 时，结果会附 `syntaxHint` 字段——对 `export`/`source`/`/dev/null`/`ls -la`/`rm -rf`/`cat`/`grep`/heredoc/反斜杠续行等常见 bash 写法，给出「命中片段 + 不兼容原因 + 当前解释器等价写法」，并在结果 `Message` 中要求模型按提示改写后重试；未命中具体规则但错误信息显示解析失败时，也会给出通用纠正提示。该机制只诊断、不改写也不重跑命令，避免对已部分执行的命令产生重复副作用。
 
 ### LLM Wiki 知识库（opt-in）
 
@@ -616,6 +620,10 @@ await foreach (var e in host.RunStreamingAsync(new AgentRunRequest { Input = "�
     "DefaultModel": "openai:gpt-4o",
     "SystemPrompt": "你是一个智能助手。",
     "MaxToolLoopIterations": 10,
+    // 同一轮内模型发出的多个工具调用是否并发执行；默认 false（按序执行）。
+    // 设为 true 时并行的 Task 子代理才能真正同时推进，但同一文件/仓库的并发写不再排队，
+    // 竞态需由模型或子代理自行规避。
+    "ConcurrentToolInvocation": false,
     // 数组：每项一个 provider:model 组合；同一 Provider 多条时 ApiKey/BaseUrl 必须一致
     // BaseUrl 可省略，但仅当 Provider 有内置地址时安全（deepseek/openai/kimi 等）；
     // 自建网关、代理或内置表外的 Provider 必须显式配置，否则会落到 OpenAI 默认端点 https://api.openai.com/v1/
@@ -1122,6 +1130,8 @@ LuBan.AIAgent/
 │   ├── GitToolOptions.cs              # Git 工具选项
 │   ├── RetrievalToolOptions.cs        # 检索工具选项
 │   ├── LocalMemoryOptions.cs          # 本地记忆选项
+│   ├── TaskToolOptions.cs             # 子代理派发工具组选项
+│   ├── TodoToolOptions.cs             # 会话待办工具组选项
 │   ├── ModelEndpointOptions.cs        # 模型端点选项
 │   ├── OrchestrationOptions.cs        # 编排选项
 │   ├── WikiToolOptions.cs             # Wiki 工具选项
@@ -1131,6 +1141,7 @@ LuBan.AIAgent/
 │   ├── ProcessRunner.cs               # 进程执行器
 │   ├── LuaScriptRunner.cs             # 内嵌 MoonSharp Lua 沙箱执行器
 │   ├── ShellEnvironmentDetector.cs    # Shell 运行环境探测与命令构造
+│   ├── ShellSyntaxAdvisor.cs          # Shell 语法差异诊断（bash 写法 → 当前解释器等价写法）
 │   └── PathGuard.cs                   # 路径安全守卫
 ├── Tools/
 │   ├── Browser/BrowserToolPlugin.cs   # 浏览器工具
@@ -1152,6 +1163,13 @@ LuBan.AIAgent/
 │   │   └── OrchestrationToolGroup.cs  # 编排工具组
 │   ├── Interaction/                   # 用户交互工具
 │   │   └── InteractionToolPlugin.cs   # 提问工具（AskUserQuestion，显式工具组筛选下也强制并入）
+│   ├── SubAgent/                      # 子代理派发工具
+│   │   ├── TaskToolPlugin.cs          # task 工具插件
+│   │   ├── TaskToolGroup.cs           # Task 工具实现（子代理工具组解析与结果截断）
+│   │   └── SubAgentTaskRunner.cs      # 子代理执行器（确认作用域 + 流式取正文）
+│   ├── Todo/                          # 会话待办工具
+│   │   ├── TodoToolPlugin.cs          # todo 工具插件
+│   │   └── TodoToolGroup.cs           # TodoWrite 工具实现（整体覆盖语义）
 │   ├── ConnectorManage/               # 连接器管理工具（配置驱动，厂商无关）
 │       ├── ConnectorManageToolPlugin.cs # 连接器管理工具组插件
 │       └── ConnectorManageToolGroup.cs  # 列表/新增/删除连接器声明

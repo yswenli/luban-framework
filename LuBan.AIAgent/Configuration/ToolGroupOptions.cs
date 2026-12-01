@@ -101,6 +101,16 @@ public class ToolGroupOptions
     public McpManageToolOptions McpManage { get; set; } = new();
 
     /// <summary>
+    /// 子代理派发工具组配置。
+    /// </summary>
+    public TaskToolOptions Task { get; set; } = new();
+
+    /// <summary>
+    /// 会话待办清单工具组配置。
+    /// </summary>
+    public TodoToolOptions Todo { get; set; } = new();
+
+    /// <summary>
     /// 连接器管理工具组配置。
     /// </summary>
     public ConnectorManageToolOptions ConnectorManage { get; set; } = new();

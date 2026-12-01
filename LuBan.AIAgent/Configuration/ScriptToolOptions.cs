@@ -55,4 +55,19 @@ public class ScriptToolOptions
     /// 默认超时时间（毫秒）
     /// </summary>
     public int DefaultTimeout { get; set; } = 120000;
+
+    /// <summary>
+    /// 单会话同时存活的后台进程上限（<c>Bash</c> 的 <c>runInBackground</c>）。默认 8。
+    /// </summary>
+    public int MaxBackgroundProcesses { get; set; } = 8;
+
+    /// <summary>
+    /// 整个宿主同时存活的后台进程上限。默认 32。
+    /// </summary>
+    public int MaxBackgroundProcessesPerHost { get; set; } = 32;
+
+    /// <summary>
+    /// 每个输出流保留的内存缓冲上限（KB）。超出部分丢弃（日志文件仍完整）。默认 64。
+    /// </summary>
+    public int BackgroundOutputLimitKb { get; set; } = 64;
 }

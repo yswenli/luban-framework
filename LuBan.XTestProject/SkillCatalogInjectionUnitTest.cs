@@ -95,7 +95,7 @@ public class SkillCatalogInjectionUnitTest
         Assert.IsNotNull(instructions, "系统提示词应随请求下发");
         StringAssert.Contains(instructions, "自定义提示词");
         StringAssert.Contains(instructions, "demo-skill", "显式 systemPrompt 也必须附带 Skill 清单");
-        StringAssert.Contains(instructions, "UseSkill");
+        StringAssert.Contains(instructions, "使用 `Skill` 工具");
     }
 
     [TestMethod]

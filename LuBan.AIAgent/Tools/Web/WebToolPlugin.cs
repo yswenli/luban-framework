@@ -66,7 +66,7 @@ public class WebToolPlugin : ILuBanToolPlugin
         var toolGroup = new WebToolGroup(opts);
         return new List<AIFunction>
         {
-            AIFunctionFactoryHelper.Create(toolGroup, nameof(WebToolGroup.FetchUrlAsync))
+            AIFunctionFactoryHelper.Create(toolGroup, nameof(WebToolGroup.FetchUrlAsync), name: "WebFetch")
         };
     }
 

@@ -34,6 +34,22 @@ public static class ToolDisplayNames
 
     private static readonly Dictionary<string, string> Map = new(StringComparer.Ordinal)
     {
+        // 对齐通用 agent 工具集后的对外工具名（AIFunction.Name）；旧名保留，供历史事件回放
+        ["Read"] = "读取文件",
+        ["Write"] = "写入文件",
+        ["Edit"] = "编辑文件",
+        ["MultiEdit"] = "批量编辑",
+        ["LS"] = "浏览目录",
+        ["Glob"] = "搜索文件",
+        ["Bash"] = "执行命令",
+        ["BashOutput"] = "读取后台输出",
+        ["KillShell"] = "结束后台进程",
+        ["WebFetch"] = "抓取网页",
+        ["Skill"] = "加载技能",
+        ["ListSkills"] = "列出技能",
+        // 子代理与待办
+        ["Task"] = "派发子代理",
+        ["TodoWrite"] = "更新待办",
         // FileSystem
         ["ReadFile"] = "读取文件",
         ["ReadSpreadsheet"] = "读取表格",
@@ -130,6 +146,20 @@ public static class ToolDisplayNames
 
     private static readonly Dictionary<string, string> IconMap = new(StringComparer.Ordinal)
     {
+        // 对齐通用 agent 工具集后的对外工具名（AIFunction.Name）；旧名保留，供历史事件回放
+        ["Read"] = "📄",
+        ["Write"] = "✏️",
+        ["Edit"] = "✏️",
+        ["MultiEdit"] = "🛠️",
+        ["LS"] = "📂",
+        ["Glob"] = "🔎",
+        ["Bash"] = "⌨️",
+        ["WebFetch"] = "🌐",
+        ["Skill"] = "🧠",
+        ["ListSkills"] = "🧠",
+        // 子代理与待办
+        ["Task"] = "🤖",
+        ["TodoWrite"] = "📋",
         // FileSystem
         ["ReadFile"] = "📄",
         ["ReadSpreadsheet"] = "📊",

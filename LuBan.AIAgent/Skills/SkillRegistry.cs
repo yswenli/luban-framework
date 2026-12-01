@@ -54,27 +54,30 @@ public class SkillRegistry
     /// <summary>
     /// 从工作区目录加载 SKILL.md 文件，作为工作区级 Skill
     /// </summary>
+    /// <remarks>
+    /// 无论工作区下是否存在 .luban-agent/skills 目录，都会调用 <see cref="SkillLoader.LoadAll"/>：
+    /// 该目录只承载"项目级"技能，用户级技能（~/.luban-agent/skills 与遗留用户级目录）必须在任何工作区可见，
+    /// 否则没有项目级技能的工作区会丢失全部用户级技能。
+    /// </remarks>
     /// <param name="workspaceDir">工作区根目录，其下 .luban-agent/skills 目录会被扫描</param>
     public void LoadFromWorkspace(string workspaceDir)
     {
         var temp = new Dictionary<string, ISkill>(StringComparer.OrdinalIgnoreCase);
         var skillsDir = Path.Combine(workspaceDir, ".luban-agent", "skills");
-        
-        if (Directory.Exists(skillsDir))
+
+        try
         {
-            try
+            // LoadAll 内部已按目录存在性分别处理遗留用户级 / 规范用户级 / 项目级
+            var configs = SkillLoader.LoadAll(skillsDir);
+            foreach (var config in configs)
             {
-                var configs = SkillLoader.LoadAll(skillsDir);
-                foreach (var config in configs)
-                {
-                    var skill = new FileSkill(config);
-                    temp[skill.Id] = skill;
-                }
+                var skill = new FileSkill(config);
+                temp[skill.Id] = skill;
             }
-            catch (Exception ex)
-            {
-                Logger.Error($"加载工作区 Skill 失败: {skillsDir}", ex);
-            }
+        }
+        catch (Exception ex)
+        {
+            Logger.Error($"加载 Skill 失败: 工作区 {workspaceDir}，用户级 {SkillLoader.GetUserSkillsRoot()}", ex);
         }
 
         _lock.EnterWriteLock();
@@ -156,14 +159,21 @@ public class SkillRegistry
     /// <summary>
     /// 根据 Skill Id 获取 Skill
     /// </summary>
-    /// <param name="id">Skill 唯一标识，忽略大小写</param>
+    /// <param name="id">Skill 唯一标识，忽略大小写；支持 <c>命名空间:Id</c> 形式与按名称查找。</param>
     /// <returns>匹配的 Skill，未找到时返回 null</returns>
+    /// <remarks>
+    /// 技能文档之间常用带命名空间的引用（如 <c>superpowers:brainstorming</c>），
+    /// 故先按 Id 精确匹配，再按 Name，最后去掉 <c>命名空间:</c> 前缀重试一遍。
+    /// </remarks>
     public ISkill? Get(string id)
     {
+        if (string.IsNullOrWhiteSpace(id)) return null;
+
+        var requested = id.Trim();
         _lock.EnterReadLock();
         try
         {
-            return _merged.FirstOrDefault(s => s.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+            return Match(requested) ?? MatchWithoutNamespace(requested);
         }
         finally
         {
@@ -171,23 +181,27 @@ public class SkillRegistry
         }
     }
 
+    /// <summary>按 Id、再按 Name 匹配（调用方需持有读锁）。</summary>
+    private ISkill? Match(string requested)
+        => _merged.FirstOrDefault(skill => skill.Id.Equals(requested, StringComparison.OrdinalIgnoreCase))
+           ?? _merged.FirstOrDefault(skill => skill.Name.Equals(requested, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>去掉最后一个 <c>:</c> 之前的前缀后再匹配；无前缀时返回 null。</summary>
+    private ISkill? MatchWithoutNamespace(string requested)
+    {
+        var separator = requested.LastIndexOf(':');
+        if (separator <= 0 || separator == requested.Length - 1) return null;
+
+        var bare = requested[(separator + 1)..].Trim();
+        return bare.Length == 0 ? null : Match(bare);
+    }
+
     /// <summary>
     /// 判断是否存在指定 Id 的 Skill
     /// </summary>
-    /// <param name="id">Skill 唯一标识，忽略大小写</param>
-    /// <returns>存在返回 true，否则返回 false</returns>
-    public bool Contains(string id)
-    {
-        _lock.EnterReadLock();
-        try
-        {
-            return _merged.Any(s => s.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
-        }
-        finally
-        {
-            _lock.ExitReadLock();
-        }
-    }
+    /// <param name="id">Skill 唯一标识，忽略大小写；与 <see cref="Get"/> 采用同一套匹配规则。</param>
+    /// <returns>存在返回 true，否则 false</returns>
+    public bool Contains(string id) => Get(id) is not null;
 
     /// <summary>
     /// 根据分类获取 Skill 列表
@@ -304,7 +318,7 @@ public class SkillRegistry
             sb.AppendLine($"\n... 共 {all.Count} 个 Skill，已截断。");
 
         sb.AppendLine();
-        sb.AppendLine("使用 `UseSkill` 工具加载指定 Skill 的详细指令。");
+        sb.AppendLine("使用 `Skill` 工具加载指定 Skill 的详细指令。");
 
         return sb.ToString();
     }

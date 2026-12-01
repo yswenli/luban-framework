@@ -234,7 +234,7 @@ public class EditToolUnitTest
 
         var plugin = new FileSystemToolPlugin(options);
         // 生产工具名由 AIFunctionFactory 生成：剥离方法名的 "Async" 后缀（MultiEditFileAsync → MultiEditFile）。
-        var inner = plugin.GetTools(provider.AsDiContainer()).Single(t => t.Name == "MultiEditFile");
+        var inner = plugin.GetTools(provider.AsDiContainer()).Single(t => t.Name == "MultiEdit");
         return new RequiredArgumentGuardAIFunction(inner);
     }
 

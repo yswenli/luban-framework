@@ -215,10 +215,71 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
             sanitizedClient = new TimingChatClient(sanitizedClient, timingTag);
         }
         var loggerFactory = _serviceProvider.GetService<ILoggerFactory>();
-        return new FunctionInvokingChatClient(sanitizedClient, loggerFactory, _serviceProvider)
+        var client = new FunctionInvokingChatClient(sanitizedClient, loggerFactory, _serviceProvider)
         {
-            MaximumIterationsPerRequest = Math.Max(1, opts.MaxToolLoopIterations)
+            MaximumIterationsPerRequest = Math.Max(1, opts.MaxToolLoopIterations),
+            // 同轮多工具并发：默认关闭保持串行；Web 宿主开启后并行的多个 Task 子代理才会真正同时推进。
+            AllowConcurrentInvocation = opts.ConcurrentToolInvocation
         };
+
+        // 接管工具调用：按「会话 + callId」建「可与回合分离取消」的令牌，供宿主停止单个工具；
+        // 同时把 callId 写进异步上下文，让确认回调能把它带回 tool.confirm 帧。
+        var invocations = _serviceProvider.GetService<ToolInvocationRegistry>();
+        if (invocations is not null)
+        {
+            // 会话标识参与登记键：模型给的 callId 有的端点只是请求内序号，单用它会跨会话撞车
+            var sessionId = _serviceProvider.GetService<Abstractions.ISessionContext>()?.SessionId;
+            client.FunctionInvoker = (context, ct) => InvokeToolAsync(invocations, sessionId, context, ct);
+        }
+
+        return client;
+    }
+
+    /// <summary>
+    /// 工具调用包装：登记可单独取消的令牌后执行工具。
+    /// </summary>
+    /// <param name="invocations">工具调用登记表。</param>
+    /// <param name="sessionId">会话标识（登记键的一部分，用于隔离不同会话的同名 callId）。</param>
+    /// <param name="context">调用上下文（含工具与实参）。</param>
+    /// <param name="ct">回合令牌。</param>
+    /// <returns>工具返回值。</returns>
+    /// <remarks>
+    /// 只有「内层令牌被取消、回合令牌未取消」才视为用户停止：返回可读结果让模型继续，
+    /// 而不是抛异常中断整轮；回合取消一律原样抛出，保持既有的取消语义。
+    /// </remarks>
+    private static async ValueTask<object?> InvokeToolAsync(
+        ToolInvocationRegistry invocations,
+        string? sessionId,
+        FunctionInvocationContext context,
+        CancellationToken ct)
+    {
+        var callId = context.CallContent.CallId ?? "";
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var registered = invocations.TryRegister(sessionId, callId, context.Function.Name, linked);
+        var previous = ToolInvocationRegistry.CurrentCallId;
+        ToolInvocationRegistry.CurrentCallId = callId;
+        try
+        {
+            return await context.Function.InvokeAsync(context.Arguments, linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // 整轮取消：原样抛出，由上层按既有口径收尾
+            throw;
+        }
+        catch (OperationCanceledException) when (linked.IsCancellationRequested)
+        {
+            // 只停止本次调用：回合继续，模型收到「已被用户停止」的结果
+            return ToolResult.Stop<object>();
+        }
+        finally
+        {
+            ToolInvocationRegistry.CurrentCallId = previous;
+            if (registered)
+            {
+                invocations.Release(sessionId, callId);
+            }
+        }
     }
 
     /// <summary>

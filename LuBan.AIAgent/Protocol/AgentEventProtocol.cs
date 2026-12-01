@@ -68,10 +68,11 @@ public static class AgentEventProtocol
         TextDeltaEvent e => new("text.delta", new { delta = e.Delta, llmRound = e.LlmRound, at = EpochMs(e.At) }),
         ToolCallStartedEvent e => new("tool.started", new { callId = e.CallId, name = e.Name, arguments = e.Arguments, llmRound = e.LlmRound, at = EpochMs(e.At) }),
         ToolCallCompletedEvent e => new("tool.completed", new { callId = e.CallId, resultSummary = e.ResultSummary, llmRound = e.LlmRound, at = EpochMs(e.At) }),
-        ToolCallFailedEvent e => new("tool.failed", new { callId = e.CallId, error = e.Error, llmRound = e.LlmRound, at = EpochMs(e.At) }),
+        ToolCallFailedEvent e => new("tool.failed", new { callId = e.CallId, error = e.Error, cancelled = e.Cancelled, llmRound = e.LlmRound, at = EpochMs(e.At) }),
         ToolConfirmationRequestedEvent e => new("tool.confirm", new
         {
             confirmationId = e.ConfirmationId,
+            callId = e.CallId,
             toolName = e.ToolName,
             arguments = e.Arguments,
             timeoutSeconds = e.TimeoutSeconds,

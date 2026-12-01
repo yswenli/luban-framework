@@ -144,7 +144,7 @@ public class SubAgentFactory : ISubAgentExecutor
                $"\n- 调用文件系统工具时，rootPath 参数请使用工作区根目录的绝对路径 \"{workspaceRoot}\"，或使用 \".\"（已指向工作区根目录）" +
                "\n- 任何情况下都不要省略 rootPath/path 参数；不确定时传 \".\"" +
                $"\n- 示例: Grep(rootPath=\"{workspaceRoot}\", pattern=\"关键字\")" +
-               "\n- 示例: ListDirectory(path=\".\")";
+               "\n- 示例: LS(path=\".\")";
     }
 
     /// <summary>

@@ -142,7 +142,7 @@ Skills, MCPs, and Rules use a three-tier priority registry pattern; Skills addit
 |------------|------------|-------------------|
 | **Browser Tools** | `browser` | Navigate, click, type, screenshot, get content, wait for selector, get URL (Playwright-based) |
 | **File System Tools** | `filesystem` | Read text files (line paging, UTF-8/GBK autodetection with encoding preserved on write), read spreadsheets (`ReadSpreadsheet`: `.xlsx`/`.csv`/`.tsv` to markdown, paged by sheet and row), write files, edit files (exact string replacement, single/multi/replace-all), list directories, delete files, delete directories, search files (glob), content search (regex, skipped files reported explicitly), create directories, copy files, move files, get file info; allowed directly inside the workspace, paths outside the workspace are allowed after user confirmation |
-| **Script Tools** | `script` | Execute Shell (adaptive runtime), Lua (embedded sandbox, no external interpreter), Python scripts |
+| **Script Tools** | `script` | Execute Shell (adaptive runtime; failed bash-specific syntax returns an equivalent-form hint), Lua (embedded sandbox, no external interpreter), Python scripts; start long-running commands with `Bash` + `runInBackground`, then read logs incrementally via `BashOutput` and finish with `KillShell` (processes outlive the turn, cleaned up when the host exits; 8 per session, 32 per process) |
 | **Git Tools** | `git` | 26 Git tools covering status/diff/log/branch/stash/commit/merge/rebase/push, etc., plus 4 worktree tools (`EnterWorktreeAsync` / `FinishWorktreeAsync` / `AbandonWorktreeAsync` / `WorktreeStatus`), 30 in total; confirmed-free inside the workspace, per-call confirmation when crossing the boundary; on conflict it returns a file list for the agent to resolve manually |
 | **Web Tools** | `web` | Send HTTP requests to fetch web content |
 | **Retrieval Tools** | `retrieval` | Index local code/documents, semantic search |
@@ -157,8 +157,12 @@ Skills, MCPs, and Rules use a three-tier priority registry pattern; Skills addit
 | **Skill Management Tools** | `skillmanage` | Create/overwrite/delete workspace-level Skills (workspace files may override same-id built-ins; pure built-ins cannot be deleted); write/delete operations require user confirmation (enabled by default) |
 | **MCP Management Tools** | `mcpmanage` | Create/overwrite/delete workspace-level MCP configurations, test MCP connections; built-in MCPs cannot be overwritten or deleted; write/delete operations require user confirmation (enabled by default) |
 | **Connector Management Tools** | `connectormanage` | List connector states (declared / enabled / provider availability), create or overwrite, and delete workspace-level connector declarations; the provider must already be registered and credential parameters must be `$credential:` references; write/delete operations require user confirmation (enabled by default) |
+| **Sub-Agent Dispatch Tools** | `task` | Expose `Task`: hand an independent sub-task to a context-isolated sub-agent (it cannot see the current conversation, so the prompt must be self-contained) and return its final text; the sub-agent gets every enabled non-opt-in tool group except `task` and `orchestration` (prevents recursion); results longer than `Tools:Task:MaxResultCharacters` (default 20000 characters) are truncated (enabled by default, non-opt-in) |
+| **Session Todo Tools** | `todo` | Expose `TodoWrite`: overwrite the session todo list (`content` / `status` / `activeForm`), an empty array clears it; statuses are `pending` / `in_progress` / `completed`, unknown values fall back to `pending` and are noted in the result; hosts render progress from it (enabled by default, non-opt-in) |
 
 > **Script execution notes**: The Shell tool auto-detects the runtime (on Windows `pwsh` > `powershell` > `cmd`; on Unix-like `bash` > `sh`), adapts argument style and quoting to the interpreter, and returns the actual `shell`/`shellPath`/`platform` in the result. The Lua tool runs on an embedded MoonSharp soft sandbox with no external `lua` interpreter required; the sandbox has no file-system or system-command access, and results are emitted via `print`.
+>
+> **Automatic syntax correction**: when a Shell command fails (non-zero exit code, not a timeout) and the actual interpreter is not bash, the result carries a `syntaxHint` field: for common bash constructs such as `export`/`source`/`/dev/null`/`ls -la`/`rm -rf`/`cat`/`grep`/heredoc/backslash line continuation it reports the matched fragment, why it is incompatible, and the equivalent form for the actual interpreter, while the result `Message` tells the model to rewrite and retry accordingly. If no specific rule matches but stderr indicates a parse failure, a generic correction hint is returned instead. This is diagnostic only — the command is neither rewritten nor re-executed, so partially executed commands cannot be repeated.
 
 ### LLM Wiki Knowledge Base (opt-in)
 
@@ -618,6 +622,10 @@ await foreach (var e in host.RunStreamingAsync(new AgentRunRequest { Input = "he
     "DefaultModel": "openai:gpt-4o",
     "SystemPrompt": "You are a helpful assistant.",
     "MaxToolLoopIterations": 10,
+    // whether multiple tool calls emitted in one turn run concurrently; default false (sequential).
+    // When true, parallel Task sub-agents can actually make progress at the same time, but concurrent
+    // writes to the same file/repository are no longer queued - the model or sub-agents must avoid races.
+    "ConcurrentToolInvocation": false,
     // array: one provider:model pair per entry; duplicate providers must share ApiKey/BaseUrl
     // BaseUrl is optional but only safe when the provider has a built-in endpoint (deepseek/openai/kimi, ...);
     // self-hosted gateways, proxies and providers outside the built-in table must set it explicitly,
@@ -1128,6 +1136,8 @@ LuBan.AIAgent/
 │   ├── GitToolOptions.cs              # Git tool options
 │   ├── RetrievalToolOptions.cs        # Retrieval tool options
 │   ├── LocalMemoryOptions.cs          # Local memory options
+│   ├── TaskToolOptions.cs             # Sub-agent dispatch tool-group options
+│   ├── TodoToolOptions.cs             # Session todo tool-group options
 │   ├── ModelEndpointOptions.cs        # Model endpoint options
 │   ├── OrchestrationOptions.cs        # Orchestration options
 │   ├── WikiToolOptions.cs             # Wiki tool options
@@ -1137,6 +1147,7 @@ LuBan.AIAgent/
 │   ├── ProcessRunner.cs               # Process executor
 │   ├── LuaScriptRunner.cs             # Embedded MoonSharp Lua sandbox executor
 │   ├── ShellEnvironmentDetector.cs    # Shell runtime detection and command builder
+│   ├── ShellSyntaxAdvisor.cs          # Shell syntax-difference advisor (bash form → interpreter equivalent)
 │   └── PathGuard.cs                   # Path security guard
 ├── Tools/
 │   ├── Browser/BrowserToolPlugin.cs   # Browser tools
@@ -1158,6 +1169,13 @@ LuBan.AIAgent/
 │   │   └── OrchestrationToolGroup.cs  # Orchestration tool group
 │   ├── Interaction/                   # User interaction tools
 │   │   └── InteractionToolPlugin.cs   # Question tool (AskUserQuestion; force-injected even with explicit tool groups)
+│   ├── SubAgent/                      # Sub-agent dispatch tools
+│   │   ├── TaskToolPlugin.cs          # task tool plugin
+│   │   ├── TaskToolGroup.cs           # Task implementation (sub-agent tool-group resolution, result truncation)
+│   │   └── SubAgentTaskRunner.cs      # Sub-agent runner (confirmation scope + streaming text capture)
+│   ├── Todo/                          # Session todo tools
+│   │   ├── TodoToolPlugin.cs          # todo tool plugin
+│   │   └── TodoToolGroup.cs           # TodoWrite implementation (overwrite semantics)
 │   ├── ConnectorManage/               # Connector management tools (configuration-driven, vendor-neutral)
 │       ├── ConnectorManageToolPlugin.cs # Connector management tool-group plugin
 │       └── ConnectorManageToolGroup.cs  # List/create/delete connector declarations

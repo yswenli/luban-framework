@@ -66,7 +66,10 @@ public sealed record ToolCallCompletedEvent(string CallId, string? ResultSummary
 /// <summary>
 /// 工具调用失败事件
 /// </summary>
-public sealed record ToolCallFailedEvent(string CallId, string Error) : AgentStreamEvent;
+/// <param name="CallId">调用ID</param>
+/// <param name="Error">错误信息</param>
+/// <param name="Cancelled">是否为运行中被用户停止（区别于确认阶段被拒绝）；回合仍在继续</param>
+public sealed record ToolCallFailedEvent(string CallId, string Error, bool Cancelled = false) : AgentStreamEvent;
 
 /// <summary>
 /// 错误事件
@@ -132,12 +135,14 @@ public sealed record AttachmentAddedEvent(
 /// <param name="Arguments">工具参数。</param>
 /// <param name="TimeoutSeconds">等待上限，超时按拒绝处理。</param>
 /// <param name="Origin">确认来源（编排子代理节点）；主代理发起的确认为 null。仅用于宿主 UI 标注。</param>
+/// <param name="CallId">本确认所属的工具调用标识；无法关联时为 null。</param>
 public sealed record ToolConfirmationRequestedEvent(
     string ConfirmationId,
     string ToolName,
     IReadOnlyDictionary<string, object?> Arguments,
     int TimeoutSeconds,
-    ToolConfirmationOrigin? Origin = null) : AgentStreamEvent;
+    ToolConfirmationOrigin? Origin = null,
+    string? CallId = null) : AgentStreamEvent;
 
 /// <summary>
 /// Agent 向用户提问（要求作答而非授权）。Web 经 SSE 下发，前端另调 HTTP 接口回结果。

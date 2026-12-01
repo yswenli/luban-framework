@@ -162,6 +162,22 @@ public sealed class SessionRuntime : IAsyncDisposable
             catch (Exception ex) { Logger.Warn($"释放会话 Agent 失败: {SessionId}", ex); }
         }
 
+        // 会话级外部资源（后台 Shell、浏览器面板等）随会话卸载一并终止。
+        // 必须在 scope 释放之前执行：钩子实现要解析 scoped 服务来还原该会话的隔离键。
+        // 解析本身也要兜住：钩子依赖的服务若未注册，不能让清理阶段把 Dispose 带崩。
+        try
+        {
+            foreach (var cleanup in _scope.GetServices<ISessionResourceCleanup>())
+            {
+                try { cleanup.Cleanup(SessionId); }
+                catch (Exception ex) { Logger.Warn($"释放会话资源失败: {cleanup.GetType().Name}", ex); }
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn($"解析会话资源清理钩子失败: {SessionId}", ex);
+        }
+
         _scope.Dispose();
     }
 }

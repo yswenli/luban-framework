@@ -70,6 +70,8 @@ public static class LuBanAgentExtensions
         services.AddScoped<ILuBanToolPlugin, Tools.McpManage.McpManageToolPlugin>();
         services.AddScoped<ILuBanToolPlugin, Tools.ConnectorManage.ConnectorManageToolPlugin>();
         services.AddScoped<ILuBanToolPlugin, Tools.Interaction.InteractionToolPlugin>();
+        services.AddScoped<ILuBanToolPlugin, Tools.SubAgent.TaskToolPlugin>();
+        services.AddScoped<ILuBanToolPlugin, Tools.Todo.TodoToolPlugin>();
 
         LoadExternalPlugins(services, configuration);
 
@@ -108,7 +110,13 @@ public static class LuBanAgentExtensions
         services.AddSingleton<ProcessRunner>();
         services.AddSingleton<LuaScriptRunner>();
         services.AddSingleton<ShellEnvironmentDetector>();
+        // 后台 Shell（Bash runInBackground）：进程级单例，跨回合存活，宿主退出时统一清理
+        services.TryAddSingleton<BackgroundShellRegistry>();
         services.AddScoped<PathGuard>();
+
+        // 工具级取消：单例（跨会话作用域共享）。宿主在请求作用域里按 callId 停止工具，
+        // 必须与工具执行所在会话作用域命中同一份登记表，故不能用 Scoped。
+        services.TryAddSingleton<ToolInvocationRegistry>();
 
         // 大日志分析：绑定配置 + 注册流式聚合器（工具组插件在 Task 10 追加注册）
         services.Configure<LogToolOptions>(configuration.GetSection("LuBanAgent:Tools:Log"));

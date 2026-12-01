@@ -79,11 +79,11 @@ internal static class SpreadsheetFileReader
         {
             return ToolResult.Fail<string>(
                 $"{path} 不是支持的表格格式。ReadSpreadsheet 支持 .xlsx / .csv / .tsv；"
-                + "文本文件请用 ReadFile，PDF/Word 等请说明需求后改用对应工具。");
+                + "文本文件请用 Read，PDF/Word 等请说明需求后改用对应工具。");
         }
 
         if (!File.Exists(path))
-            return ToolResult.Fail<string>($"未找到文件: {path}。请先用 ListDirectory 核对路径。");
+            return ToolResult.Fail<string>($"未找到文件: {path}。请先用 LS 核对路径。");
 
         offset = offset < 1 ? 1 : offset;
         limit = limit <= 0 ? DefaultRowLimit : Math.Min(limit, MaxRowLimit);

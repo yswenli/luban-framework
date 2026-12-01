@@ -328,7 +328,8 @@ public sealed class AgentHost(
                         // 编排节点的 AsyncLocal 来源在此可见；主代理发起的确认取到 null。
                         channel.Writer.TryWrite(new ToolConfirmationRequestedEvent(
                             pending.ConfirmationId, toolName, arguments, confirmations.TimeoutSeconds,
-                            ToolConfirmationContext.CurrentOrigin));
+                            ToolConfirmationContext.CurrentOrigin,
+                            ToolInvocationRegistry.CurrentCallId));
                         return await confirmations.WaitAsync(pending, token).ConfigureAwait(false);
                     }
                 };
@@ -637,8 +638,13 @@ public sealed class AgentHost(
                         }
                         else if (ToolResult.IsUserCancelled(functionResult.Result))
                         {
-                            // 拒绝与取消在结果层不可区分：用中性文案，宿主聊天流已分别提示
-                            yield return new ToolCallFailedEvent(functionResult.CallId, "工具调用被拒绝或已取消") { LlmRound = llmRound, At = at };
+                            // 拒绝与取消在结果层不可区分：用中性文案；运行中被停止的另标 cancelled，
+                            // 供 UI 显示「已停止」（回合仍在继续）
+                            var stopped = ToolResult.IsStopped(functionResult.Result);
+                            yield return new ToolCallFailedEvent(
+                                functionResult.CallId,
+                                stopped ? "工具执行已被用户停止" : "工具调用被拒绝或已取消",
+                                stopped) { LlmRound = llmRound, At = at };
                         }
                         else
                         {

@@ -89,7 +89,7 @@ public class FileSystemToolPathUnitTest
         Assert.IsFalse(result.IsSuccess);
         Assert.IsNotNull(result.Message);
         StringAssert.Contains(result.Message, "路径是目录");
-        StringAssert.Contains(result.Message, "ListDirectory");
+        StringAssert.Contains(result.Message, "LS");
         Assert.IsFalse(result.Message.Contains("未找到文件"), "不应再报「未找到文件」误导模型");
     }
 
@@ -203,7 +203,7 @@ public class FileSystemToolPathUnitTest
 
         Assert.IsFalse(result.IsSuccess);
         Assert.IsNotNull(result.Message);
-        StringAssert.Contains(result.Message, "ListDirectory");
+        StringAssert.Contains(result.Message, "LS");
     }
 
     [TestMethod]

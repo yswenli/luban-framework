@@ -39,6 +39,7 @@ public class ScriptToolPlugin : ILuBanToolPlugin
     private readonly ProcessRunner _processRunner;
     private readonly LuaScriptRunner _luaRunner;
     private readonly ShellEnvironmentDetector _shellDetector;
+    private readonly BackgroundShellRegistry _backgroundShells;
 
     /// <summary>
     /// 创建 ScriptToolPlugin 实例
@@ -47,16 +48,19 @@ public class ScriptToolPlugin : ILuBanToolPlugin
     /// <param name="processRunner">进程执行器</param>
     /// <param name="luaRunner">内嵌 Lua 沙箱执行器</param>
     /// <param name="shellDetector">Shell 环境探测器</param>
+    /// <param name="backgroundShells">后台进程注册表（提供 runInBackground 与 BashOutput/KillShell）</param>
     public ScriptToolPlugin(
         IOptions<LuBanAgentOptions> options,
         ProcessRunner processRunner,
         LuaScriptRunner luaRunner,
-        ShellEnvironmentDetector shellDetector)
+        ShellEnvironmentDetector shellDetector,
+        BackgroundShellRegistry backgroundShells)
     {
         _options = options.Value.Tools.Script;
         _processRunner = processRunner;
         _luaRunner = luaRunner;
         _shellDetector = shellDetector;
+        _backgroundShells = backgroundShells;
     }
 
     /// <summary>
@@ -82,10 +86,12 @@ public class ScriptToolPlugin : ILuBanToolPlugin
         // 避免所有会话都落在宿主进程目录（多用户/多项目会互相串目录）
         var sessionContext = sp.GetService<ISessionContext>();
         var toolGroup = new ScriptToolGroup(
-            opts, _processRunner, _luaRunner, _shellDetector, confirmationService, sessionContext);
+            opts, _processRunner, _luaRunner, _shellDetector, confirmationService, sessionContext, _backgroundShells);
         return new List<AIFunction>
         {
-            AIFunctionFactoryHelper.Create(toolGroup, nameof(ScriptToolGroup.RunShellAsync)),
+            AIFunctionFactoryHelper.Create(toolGroup, nameof(ScriptToolGroup.RunShellAsync), name: "Bash"),
+            AIFunctionFactoryHelper.Create(toolGroup, nameof(ScriptToolGroup.BashOutputAsync), name: "BashOutput"),
+            AIFunctionFactoryHelper.Create(toolGroup, nameof(ScriptToolGroup.KillShellAsync), name: "KillShell"),
             AIFunctionFactoryHelper.Create(toolGroup, nameof(ScriptToolGroup.RunLuaAsync)),
             AIFunctionFactoryHelper.Create(toolGroup, nameof(ScriptToolGroup.RunPythonAsync))
         };
@@ -110,6 +116,7 @@ public class ScriptToolGroup
     private readonly ShellEnvironmentDetector _shellDetector;
     private readonly IToolConfirmationService _confirmationService;
     private readonly ISessionContext? _sessionContext;
+    private readonly BackgroundShellRegistry? _backgroundShells;
 
     /// <summary>
     /// 创建 ScriptToolGroup 实例
@@ -120,13 +127,15 @@ public class ScriptToolGroup
     /// <param name="shellDetector">Shell 环境探测器</param>
     /// <param name="confirmationService">工具调用确认服务</param>
     /// <param name="sessionContext">会话上下文（可空；提供当前工作区根，作为默认工作目录）</param>
+    /// <param name="backgroundShells">后台进程注册表（可空；为空时 runInBackground 返回不可用）</param>
     public ScriptToolGroup(
         ScriptToolOptions options,
         ProcessRunner processRunner,
         LuaScriptRunner luaRunner,
         ShellEnvironmentDetector shellDetector,
         IToolConfirmationService confirmationService,
-        ISessionContext? sessionContext = null)
+        ISessionContext? sessionContext = null,
+        BackgroundShellRegistry? backgroundShells = null)
     {
         _options = options;
         _processRunner = processRunner;
@@ -134,7 +143,16 @@ public class ScriptToolGroup
         _shellDetector = shellDetector;
         _confirmationService = confirmationService;
         _sessionContext = sessionContext;
+        _backgroundShells = backgroundShells;
     }
+
+    /// <summary>
+    /// 当前会话键：后台进程按它隔离与计数。
+    /// </summary>
+    /// <remarks>
+    /// 会话上下文缺失（如孤立容器）时退化为固定键，此时同进程内的调用共享同一份配额。
+    /// </remarks>
+    private string SessionKey => _sessionContext?.SessionId ?? "(default)";
 
     /// <summary>
     /// 解析实际工作目录：空白用会话工作区根；相对路径按该根展开；绝对路径原样。
@@ -174,7 +192,7 @@ public class ScriptToolGroup
     /// <param name="workingDirectory">工作目录（可选）</param>
     /// <param name="cancellationToken">取消令牌（由框架注入）。按 Esc 取消时须终止外部进程，否则残留进程会占住会话回合。</param>
     /// <returns>执行结果</returns>
-    [Description("执行 Shell 命令。执行环境自动探测（Windows 优先 pwsh > powershell > cmd，类 Unix 优先 bash），返回值中的 shell/shellPath/platform 字段会告知实际使用的解释器；命令请按该解释器语法编写。")]
+    [Description("执行 Shell 命令。执行环境自动探测（Windows 优先 pwsh > powershell > cmd，类 Unix 优先 bash），返回值中的 shell/shellPath/platform 字段会告知实际使用的解释器；命令请按该解释器语法编写（工具名虽为 Bash，Windows 下通常是 pwsh，不要假设存在 bash 专属语法）。若因 bash 专属写法失败，返回结果会附带 syntaxHint（命中片段 + 原因 + 等价写法）并给出纠正提示：请按提示改写后重试，不要原样重复执行。长驻进程（本地 HTTP 服务、watcher 等）用 runInBackground=true 启动：调用会立即返回 shellId 与 pid，进程不随回合结束而终止；之后用 BashOutput 读取增量输出，用 KillShell 结束。")]
     [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", 
         Justification = "JSON 序列化仅用于简单结果类型，已通过 JsonSerializerOptions 处理")]
     /// <summary>
@@ -182,17 +200,27 @@ public class ScriptToolGroup
     /// </summary>
     /// <param name="command">待执行的命令文本，需符合所选解释器语法。</param>
     /// <param name="workingDirectory">命令的工作目录；为空时用默认目录。</param>
-    /// <param name="cancellationToken">取消令牌，取消时终止外部进程。</param>
+    /// <param name="runInBackground">
+    /// 是否后台执行。为 true 时命令启动后立即返回（shellId/pid），进程存活到 KillShell、自身退出或宿主退出；
+    /// 输出通过 BashOutput 按增量读取。
+    /// </param>
+    /// <param name="cancellationToken">取消令牌，取消时终止外部进程（后台执行不受此令牌影响）。</param>
     /// <returns>包含 shell、exitCode 与标准输出的工具结果。</returns>
     public async Task<ToolResult<string>> RunShellAsync(
-        string command, string? workingDirectory = null, CancellationToken cancellationToken = default)
+        string command, string? workingDirectory = null, bool runInBackground = false,
+        CancellationToken cancellationToken = default)
     {
         // 先解析工作目录，确认框里展示的就是实际执行目录
         var resolvedWorkingDirectory = ResolveWorkingDirectory(workingDirectory);
 
         // 确认执行
         var outcome = await _confirmationService.EvaluateAsync(nameof(RunShellAsync), null,
-            new Dictionary<string, object?> { ["command"] = command, ["workingDirectory"] = resolvedWorkingDirectory });
+            new Dictionary<string, object?>
+            {
+                ["command"] = command,
+                ["workingDirectory"] = resolvedWorkingDirectory,
+                ["runInBackground"] = runInBackground
+            });
         if (outcome == EnumConfirmationOutcome.Planned)
         {
             return ToolResult.Plan<string>();
@@ -227,6 +255,14 @@ public class ScriptToolGroup
             }
 
             var shellCommand = ShellEnvironmentDetector.BuildCommand(environment, command);
+
+            // 后台执行：只负责把进程拉起来，随后立刻把句柄回传给模型；
+            // 进程生命周期与本次工具调用解耦，不挂回合/工具取消令牌。
+            if (runInBackground)
+            {
+                return StartBackgroundShell(environment, shellCommand, command, resolvedWorkingDirectory);
+            }
+
             var result = await _processRunner.RunAsync(
                 shellCommand.Executable,
                 shellCommand.Arguments ?? string.Empty,
@@ -236,6 +272,11 @@ public class ScriptToolGroup
                 cancellationToken: cancellationToken,
                 argumentList: shellCommand.ArgumentList,
                 outputEncoding: Encoding.UTF8);
+
+            // 失败时诊断 bash 写法与当前解释器的差异：把「片段 + 原因 + 等价写法」回传，
+            // 模型可直接在下一轮改写重试，而不是从原始 stderr 里猜。
+            var advice = ShellSyntaxAdvisor.Analyze(
+                environment, command, result.ExitCode, result.StandardError, result.TimedOut);
 
             return ToolResult.Ok<string>(new
             {
@@ -248,8 +289,14 @@ public class ScriptToolGroup
                 shellPath = environment.Executable,
                 platform = environment.Platform,
                 commandLine = shellCommand.Display,
-                warning = environment.Warning
-            }.ToJson());
+                warning = environment.Warning,
+                syntaxHint = ShellSyntaxAdvisor.ToResultHints(advice)?.Select(h => new
+                {
+                    fragment = h.Fragment,
+                    reason = h.Reason,
+                    suggestion = h.Suggestion
+                }).ToArray()
+            }.ToJson(), advice.Message);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -272,6 +319,210 @@ public class ScriptToolGroup
                 platform = environment.Platform
             }.ToJson());
         }
+    }
+
+    /// <summary>
+    /// 启动后台 Shell 进程并把句柄回传给模型。
+    /// </summary>
+    private ToolResult<string> StartBackgroundShell(
+        ShellEnvironment environment, ShellCommand shellCommand, string command, string? workingDirectory)
+    {
+        if (_backgroundShells is null)
+        {
+            return ToolResult.Fail<string>("后台执行不可用：宿主未注册后台进程注册表。");
+        }
+
+        try
+        {
+            var shell = _backgroundShells.Start(new BackgroundShellStartRequest(
+                SessionKey: SessionKey,
+                Command: command,
+                Executable: shellCommand.Executable,
+                ArgumentList: shellCommand.ArgumentList,
+                Arguments: shellCommand.Arguments,
+                WorkingDirectory: workingDirectory,
+                OutputEncoding: Encoding.UTF8,
+                LogDirectory: ResolveShellLogDirectory()));
+
+            Logger.Info($"Bash 后台进程已启动: {shell.Id} pid={shell.Pid}");
+
+            return ToolResult.Ok<string>(new
+            {
+                shellId = shell.Id,
+                pid = shell.Pid,
+                status = shell.Status.ToString().ToLowerInvariant(),
+                shell = environment.Name,
+                shellPath = environment.Executable,
+                platform = environment.Platform,
+                commandLine = shellCommand.Display,
+                workingDirectory = shell.WorkingDirectory,
+                stdoutLog = shell.StdoutLogPath,
+                stderrLog = shell.StderrLogPath
+            }.ToJson(),
+                $"后台进程已启动（shellId={shell.Id}，pid={shell.Pid}）。用 BashOutput 读取输出，用 KillShell 结束。");
+        }
+        catch (InvalidOperationException ex)
+        {
+            Logger.Warn($"Bash 后台进程启动失败: {ex.Message}");
+            return ToolResult.Fail<string>(ex.Message);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("Bash 后台进程启动异常", ex, command);
+            return ToolResult.Fail<string>($"后台进程启动失败: {ex.Message}");
+        }
+    }
+
+    /// <summary>后台进程日志目录：优先会话临时目录，其次系统临时目录。</summary>
+    private string ResolveShellLogDirectory()
+    {
+        try
+        {
+            var temp = _sessionContext?.ResolveTempDirectory();
+            if (!string.IsNullOrWhiteSpace(temp)) return Path.Combine(temp, "shells");
+        }
+        catch
+        {
+            // 解析失败回落系统临时目录
+        }
+
+        return Path.Combine(Path.GetTempPath(), "luban-agent", "shells");
+    }
+
+    /// <summary>
+    /// 按标识取<b>本会话</b>的后台进程。
+    /// </summary>
+    /// <param name="shellId">后台进程标识。</param>
+    /// <returns>本会话的句柄；不存在或属于其它会话时返回 null。</returns>
+    /// <remarks>
+    /// <c>shellId</c> 会出现在工具结果与日志里，若只按标识查表，任一会话拿到别人的 id
+    /// 就能读它的输出、杀它的进程（后台进程常驻本地服务/端口）。
+    /// 归属不符时按「未找到」返回，不暴露该 id 是否存在。
+    /// </remarks>
+    private BackgroundShell? FindOwnedShell(string shellId)
+    {
+        var shell = _backgroundShells?.Find(shellId);
+        return shell is not null
+               && string.Equals(shell.SessionKey, SessionKey, StringComparison.Ordinal)
+            ? shell
+            : null;
+    }
+
+    /// <summary>
+    /// 读取后台进程自上次调用以来的新增输出。
+    /// </summary>
+    /// <param name="shellId">启动时返回的后台进程标识。</param>
+    /// <param name="waitSeconds">最多等待新输出的秒数（0 表示立即返回）。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>新增输出、进程状态与退出码。</returns>
+    [Description("读取 runInBackground 启动的后台进程自上次调用以来的新增输出，返回 status（running/exited/killed）、exitCode、stdout、stderr。输出按增量返回，多次调用不会重复同一段内容；需要等服务打印启动日志时用 waitSeconds 等待。")]
+    public async Task<ToolResult<string>> BashOutputAsync(
+        [Description("启动时返回的后台进程标识（如 sh-1a2b3c4d）。")] string shellId,
+        [Description("最多等待多少秒以获取新输出；0 表示立即返回。")] int waitSeconds = 0,
+        CancellationToken cancellationToken = default)
+    {
+        var shell = FindOwnedShell(shellId);
+        if (shell is null)
+        {
+            return ToolResult.Fail<string>(
+                $"未找到后台进程：{shellId}。请使用 Bash(runInBackground=true) 返回的 shellId。");
+        }
+
+        try
+        {
+            var deadline = DateTimeOffset.UtcNow.AddSeconds(Math.Clamp(waitSeconds, 0, 300));
+            BackgroundShellOutput output;
+            while (true)
+            {
+                output = shell.ReadNewOutput();
+                if (output.Stdout.Length > 0
+                    || output.Stderr.Length > 0
+                    || shell.Status != BackgroundShellStatus.Running
+                    || DateTimeOffset.UtcNow >= deadline)
+                {
+                    break;
+                }
+
+                await Task.Delay(200, cancellationToken).ConfigureAwait(false);
+            }
+
+            // 进程刚退出时输出泵可能还没读完最后一段：给一点收尾时间再补读一次
+            if (shell.Status != BackgroundShellStatus.Running)
+            {
+                await shell.DrainAsync(TimeSpan.FromMilliseconds(500)).ConfigureAwait(false);
+                var tail = shell.ReadNewOutput();
+                output = new BackgroundShellOutput(
+                    output.Stdout + tail.Stdout,
+                    output.Stderr + tail.Stderr,
+                    output.Truncated || tail.Truncated);
+            }
+
+            var status = shell.Status;
+            return ToolResult.Ok<string>(new
+            {
+                shellId = shell.Id,
+                status = status.ToString().ToLowerInvariant(),
+                running = status == BackgroundShellStatus.Running,
+                pid = shell.Pid,
+                exitCode = shell.ExitCode,
+                stdout = output.Stdout,
+                stderr = output.Stderr,
+                truncated = output.Truncated,
+                command = shell.Command,
+                startedAt = shell.StartedAt,
+                stdoutLog = shell.StdoutLogPath,
+                stderrLog = shell.StderrLogPath
+            }.ToJson(),
+                status == BackgroundShellStatus.Running
+                    ? null
+                    : $"后台进程已结束（status={status.ToString().ToLowerInvariant()}，exitCode={shell.ExitCode?.ToString(CultureInfo.InvariantCulture) ?? "?"}）。");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("读取后台进程输出失败", ex, shellId);
+            return ToolResult.Fail<string>($"读取后台进程输出失败: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// 终止后台进程及其子进程树。
+    /// </summary>
+    /// <param name="shellId">启动时返回的后台进程标识。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>终止结果与进程状态。</returns>
+    [Description("终止由 Bash(runInBackground=true) 启动的后台进程及其子进程树。进程已退出时返回 killed=false 与实际状态。")]
+    public async Task<ToolResult<string>> KillShellAsync(
+        [Description("启动时返回的后台进程标识（如 sh-1a2b3c4d）。")] string shellId,
+        CancellationToken cancellationToken = default)
+    {
+        var shell = FindOwnedShell(shellId);
+        if (shell is null)
+        {
+            return ToolResult.Fail<string>(
+                $"未找到后台进程：{shellId}。请使用 Bash(runInBackground=true) 返回的 shellId。");
+        }
+
+        var killed = shell.Kill();
+
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(3);
+        while (shell.Status == BackgroundShellStatus.Running && DateTimeOffset.UtcNow < deadline)
+        {
+            await Task.Delay(100, cancellationToken).ConfigureAwait(false);
+        }
+
+        return ToolResult.Ok<string>(new
+        {
+            shellId = shell.Id,
+            killed,
+            status = shell.Status.ToString().ToLowerInvariant(),
+            pid = shell.Pid,
+            exitCode = shell.ExitCode
+        }.ToJson(),
+            killed ? "后台进程已终止。" : "后台进程已不在运行，无需终止。");
     }
 
     /// <summary>

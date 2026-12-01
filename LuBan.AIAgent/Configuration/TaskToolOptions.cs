@@ -1,0 +1,39 @@
+/****************************************************************************
+  _           ____                ______                     __          __        _
+ | |         |  _ \              |  ____|                    \ \        / /       | |
+ | |    _   _| |_) | __ _ _ __   | |__ _ __ __ _ _ __ ___   __\ \  /\  / /__  _ __| | __
+ | |   | | | |  _ < / _` | '_ \  |  __| '__/ _` | '_ ` _ \ / _ \ \/  \/ / _ \| '__| |/ /
+ | |___| |_| | |_) | (_| | | | |_| |  | | | (_| | | | | | |  __/\  /\  / (_) | |  |   <
+ |______\__,_|____/ \__,_|_| |_(_)_|  |_|  \__,_|_| |_| |_|\___| \/  \/ \___/|_|  |_|\_\
+*Copyright @ yswenli All Rights Reserved.
+*CLR版本： .net10.0
+*机器名称：WALLE
+*公司名称：Walle
+*命名空间：LuBan.AIAgent.Configuration
+*文件名： TaskToolOptions
+*版本号： V1.0.0.0
+*唯一标识：9f3c6b1e-4a2d-4c8e-9a71-2f5d8c3b7e10
+*当前的用户域：WALLE
+*创建人：yswenli
+*电子邮箱：yswenli@outlook.com
+*创建时间：2026/12/1
+*描述：子代理派发工具组配置
+*
+*****************************************************************************/
+
+namespace LuBan.AIAgent.Configuration;
+
+/// <summary>
+/// 子代理派发工具组配置。绑定到 <c>LuBanAgent:Tools:Task</c>。
+/// </summary>
+public class TaskToolOptions
+{
+    /// <summary>是否启用子代理派发工具组。</summary>
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>
+    /// 子代理结果返回给主代理的字符上限；超出部分截断并在末尾标注原始长度。
+    /// 防止一次派发把主代理的上下文窗口占满。
+    /// </summary>
+    public int MaxResultCharacters { get; set; } = 20000;
+}

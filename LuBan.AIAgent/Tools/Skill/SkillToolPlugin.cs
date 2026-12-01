@@ -60,7 +60,7 @@ public class SkillToolPlugin : ILuBanToolPlugin
         return new List<AIFunction>
         {
             AIFunctionFactoryHelper.Create(toolGroup, nameof(SkillToolGroup.ListSkillsAsync), workspaceRootProvider),
-            AIFunctionFactoryHelper.Create(toolGroup, nameof(SkillToolGroup.UseSkillAsync), workspaceRootProvider),
+            AIFunctionFactoryHelper.Create(toolGroup, nameof(SkillToolGroup.UseSkillAsync), workspaceRootProvider, name: "Skill"),
         };
     }
 

@@ -140,6 +140,25 @@ public sealed class SessionRuntimeManager : IAsyncDisposable
         catch (Exception ex) { Logger.Error($"卸载空闲会话运行时失败: {runtime.SessionId}", ex); }
     }
 
+    /// <summary>
+    /// 卸载指定会话的运行时（会话删除时调用）：停止运行循环并回收该会话的外部资源。
+    /// </summary>
+    /// <param name="sessionId">会话标识。</param>
+    /// <returns>确实卸载了内存中的运行时返回 true；运行时不存在（未加载或已回收）返回 false。</returns>
+    /// <remarks>
+    /// 删除会话后其运行时不会再被访问，若不显式卸载，后台进程与浏览器面板要等到空闲阈值或宿主退出才回收。
+    /// 运行时不在内存里时无需补做清理：能留下进程的前提是本进程为它建过运行时。
+    /// </remarks>
+    public async ValueTask<bool> UnloadAsync(string sessionId)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId)) return false;
+
+        if (!_runtimes.TryRemove(sessionId, out var runtime)) return false;
+
+        await DisposeRuntimeAsync(runtime).ConfigureAwait(false);
+        return true;
+    }
+
     /// <inheritdoc />
     public async ValueTask DisposeAsync()
     {

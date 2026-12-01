@@ -55,6 +55,16 @@ public class LuBanAgentOptions
     public int MaxToolLoopIterations { get; set; } = 10;
 
     /// <summary>
+    /// 是否允许同一轮内的多个工具调用并发执行。默认 false（逐个串行）。
+    /// <para>
+    /// 开启后，模型在一条消息里发出的多个 <c>Task</c> 子代理会真正同时推进；
+    /// 代价是同一文件/同一仓库的并发写（两个 Edit 改同一文件、两个 git 抢 index.lock 等）
+    /// 不再被框架排队，需要由模型或子代理自行规避。
+    /// </para>
+    /// </summary>
+    public bool ConcurrentToolInvocation { get; set; }
+
+    /// <summary>
     /// 模型端点列表。每项是一个可用的 provider:model 组合；
     /// 同一 Provider 可配置多个模型，但 ApiKey / BaseUrl 必须一致。
     /// </summary>

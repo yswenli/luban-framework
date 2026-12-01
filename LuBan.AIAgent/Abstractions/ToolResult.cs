@@ -51,6 +51,12 @@ public class ToolResult
     public bool UserCancelled { get; set; }
 
     /// <summary>
+    /// 是否为「运行中被用户停止」（宿主中止当前工具调用，不是确认阶段的拒绝）。
+    /// 与 <see cref="UserCancelled"/> 同为 true，UI 据此区分「已拒绝」与「已停止」。
+    /// </summary>
+    public bool Stopped { get; set; }
+
+    /// <summary>
     /// 是否为 Plan 模式下"已记录计划项、本次未执行"。
     /// 为 true 时，AI 不应重试该操作，也不要将其表述为用户拒绝，
     /// 而应继续完成剩余计划说明，等待用户确认后再执行。
@@ -79,6 +85,20 @@ public class ToolResult
             IsSuccess = false,
             UserCancelled = true,
             Message = "操作已被用户拒绝。请停止尝试同类操作，向用户说明情况，等待用户指示后再继续。"
+        };
+
+    /// <summary>
+    /// 创建"运行中被用户停止"的失败结果。
+    /// 用于宿主中止单个工具：回合不中断，模型据 Message 停止该次操作并说明情况。
+    /// </summary>
+    public static ToolResult<T> Stop<T>()
+        => new()
+        {
+            IsSuccess = false,
+            UserCancelled = true,
+            Stopped = true,
+            Message = "该工具已被用户停止执行。请先向用户说明已停止，不要自动重试同一次调用；"
+                + "如需继续，改用其它方式或等待用户指示。"
         };
 
     /// <summary>
@@ -119,6 +139,28 @@ public class ToolResult
             if (element.TryGetProperty("userCancelled", out var camel) && camel.ValueKind == JsonValueKind.True)
                 return true;
             if (element.TryGetProperty("UserCancelled", out var pascal) && pascal.ValueKind == JsonValueKind.True)
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// 判断工具调用结果是否为「运行中被用户停止」（而非确认阶段被拒绝）。
+    /// 兼容形态同 <see cref="IsUserCancelled"/>。
+    /// </summary>
+    /// <param name="result"><c>FunctionResultContent.Result</c>。</param>
+    /// <returns>运行中被停止返回 true。</returns>
+    public static bool IsStopped(object? result)
+    {
+        if (result is ToolResult toolResult)
+            return toolResult.Stopped;
+
+        if (result is JsonElement { ValueKind: JsonValueKind.Object } element)
+        {
+            if (element.TryGetProperty("stopped", out var camel) && camel.ValueKind == JsonValueKind.True)
+                return true;
+            if (element.TryGetProperty("Stopped", out var pascal) && pascal.ValueKind == JsonValueKind.True)
                 return true;
         }
 

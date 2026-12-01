@@ -73,6 +73,13 @@ public interface ISkill
     string? PromptTemplate => null;
 
     /// <summary>
+    /// Skill 源目录的绝对路径（文件型 Skill 为 SKILL.md 所在目录）。
+    /// 供 UseSkill 告知模型技能目录，以便读取同目录的附属文件（提示词模板、脚本、参考资料等）。
+    /// null 表示该 Skill 无物理目录（硬编码 / config.json 定义）。
+    /// </summary>
+    string? SourceDirectory => null;
+
+    /// <summary>
     /// 执行 Skill
     /// </summary>
     /// <param name="context">Skill 执行上下文</param>

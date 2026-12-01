@@ -74,18 +74,21 @@ public class FileSystemToolPlugin : ILuBanToolPlugin
         // 其中只有"只读发现类"工具允许在漏传路径时以工作区根兜底（fallback=true）；
         // 面向具体文件/目录的读写删改工具 fallback=false——漏传 path 不得被静默替换成工作区根，
         // 否则产生"路径被误识别为目录""返回工作区统计"等误导结果，缺参由 RequiredArgumentGuardAIFunction 统一提示。
+        // 对外工具名（AIFunction.Name）对齐通用 agent 工具集命名（Read/Write/Edit/MultiEdit/LS/Glob 等），
+        // 便于外部技能/规则文档按通用名书写；C# 方法名保持不变——确认判定与事件帧的 toolName 仍走方法名。
         return new List<AIFunction>
         {
-            AIFunctionFactoryHelper.Create(toolGroup, nameof(FileSystemToolGroup.ReadFileAsync), workspaceRootProvider, fallbackToWorkspaceRootWhenMissing: false),
+            AIFunctionFactoryHelper.Create(toolGroup, nameof(FileSystemToolGroup.ReadFileAsync), workspaceRootProvider, name: "Read", fallbackToWorkspaceRootWhenMissing: false),
             AIFunctionFactoryHelper.Create(toolGroup, nameof(FileSystemToolGroup.ReadSpreadsheetAsync), workspaceRootProvider, fallbackToWorkspaceRootWhenMissing: false),
-            AIFunctionFactoryHelper.Create(toolGroup, nameof(FileSystemToolGroup.WriteFileAsync), workspaceRootProvider, fallbackToWorkspaceRootWhenMissing: false),
-            AIFunctionFactoryHelper.Create(toolGroup, nameof(FileSystemToolGroup.EditFileAsync), workspaceRootProvider, fallbackToWorkspaceRootWhenMissing: false),
-            AIFunctionFactoryHelper.Create(toolGroup, nameof(FileSystemToolGroup.MultiEditFileAsync), workspaceRootProvider, fallbackToWorkspaceRootWhenMissing: false),
-            AIFunctionFactoryHelper.Create(toolGroup, nameof(FileSystemToolGroup.ListDirectoryAsync), workspaceRootProvider),
+            AIFunctionFactoryHelper.Create(toolGroup, nameof(FileSystemToolGroup.WriteFileAsync), workspaceRootProvider, name: "Write", fallbackToWorkspaceRootWhenMissing: false),
+            AIFunctionFactoryHelper.Create(toolGroup, nameof(FileSystemToolGroup.EditFileAsync), workspaceRootProvider, name: "Edit", fallbackToWorkspaceRootWhenMissing: false),
+            AIFunctionFactoryHelper.Create(toolGroup, nameof(FileSystemToolGroup.MultiEditFileAsync), workspaceRootProvider, name: "MultiEdit", fallbackToWorkspaceRootWhenMissing: false),
+            AIFunctionFactoryHelper.Create(toolGroup, nameof(FileSystemToolGroup.ListDirectoryAsync), workspaceRootProvider, name: "LS"),
             AIFunctionFactoryHelper.Create(toolGroup, nameof(FileSystemToolGroup.GetWorkspaceOverviewAsync), workspaceRootProvider),
             AIFunctionFactoryHelper.Create(toolGroup, nameof(FileSystemToolGroup.DeleteFileAsync), workspaceRootProvider, fallbackToWorkspaceRootWhenMissing: false),
             AIFunctionFactoryHelper.Create(toolGroup, nameof(FileSystemToolGroup.DeleteDirectoryAsync), workspaceRootProvider, fallbackToWorkspaceRootWhenMissing: false),
-            AIFunctionFactoryHelper.Create(toolGroup, nameof(FileSystemToolGroup.SearchFilesAsync), workspaceRootProvider),
+            AIFunctionFactoryHelper.Create(toolGroup, nameof(FileSystemToolGroup.SearchFilesAsync), workspaceRootProvider, name: "Glob"),
+            AIFunctionFactoryHelper.Create(toolGroup, nameof(FileSystemToolGroup.GrepAsync), workspaceRootProvider),
             AIFunctionFactoryHelper.Create(toolGroup, nameof(FileSystemToolGroup.GrepAsync), workspaceRootProvider),
             AIFunctionFactoryHelper.Create(toolGroup, nameof(FileSystemToolGroup.CreateDirectoryAsync), workspaceRootProvider, fallbackToWorkspaceRootWhenMissing: false),
             AIFunctionFactoryHelper.Create(toolGroup, nameof(FileSystemToolGroup.CopyFileAsync), workspaceRootProvider, fallbackToWorkspaceRootWhenMissing: false),
@@ -147,7 +150,7 @@ public class FileSystemToolGroup
     /// <param name="path">传入的目录路径。</param>
     /// <param name="requirement">该工具对路径的要求描述。</param>
     private static string DirectoryPathMessage(string path, string requirement)
-        => $"路径是目录: {path}。{requirement}，请改为传入目录下的具体文件（可用 ListDirectory 查看目录内容）。";
+        => $"路径是目录: {path}。{requirement}，请改为传入目录下的具体文件（可用 LS 查看目录内容）。";
 
     private static readonly HashSet<string> BinaryFileExtensions = BinaryFileTypes.Extensions;
 
@@ -453,12 +456,12 @@ public class FileSystemToolGroup
         catch (FileNotFoundException ex)
         {
             Logger.Error("文件读取异常：文件不存在", ex, path);
-            return ToolResult.Fail<string>($"未找到文件: {path}。请检查路径是否正确；若不确定文件位置，请先用 ListDirectory 查看目录内容，再传入目录下的具体文件路径。");
+            return ToolResult.Fail<string>($"未找到文件: {path}。请检查路径是否正确；若不确定文件位置，请先用 LS 查看目录内容，再传入目录下的具体文件路径。");
         }
         catch (DirectoryNotFoundException ex)
         {
             Logger.Error("文件读取异常：目录不存在", ex, path);
-            return ToolResult.Fail<string>($"未找到目录: {path}。请检查路径是否正确；若不确定目录位置，请先用 ListDirectory 查看上级目录内容。");
+            return ToolResult.Fail<string>($"未找到目录: {path}。请检查路径是否正确；若不确定目录位置，请先用 LS 查看上级目录内容。");
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -537,7 +540,7 @@ public class FileSystemToolGroup
         catch (FileNotFoundException ex)
         {
             Logger.Error("表格读取异常：文件不存在", ex, path);
-            return ToolResult.Fail<string>($"未找到文件: {path}。请先用 ListDirectory 核对路径。");
+            return ToolResult.Fail<string>($"未找到文件: {path}。请先用 LS 核对路径。");
         }
         catch (DirectoryNotFoundException ex)
         {
@@ -572,7 +575,7 @@ public class FileSystemToolGroup
     /// <param name="content">文件内容</param>
     /// <param name="cancellationToken">取消令牌（用户中止回合时尽快停止长耗时操作）。</param>
     /// <returns>操作结果</returns>
-    [Description("写入文件内容到指定路径（覆盖）。已存在文件会沿用其原编码与 BOM；新建文件用 UTF-8 无 BOM。局部修改请优先用 EditFile。")]
+    [Description("写入文件内容到指定路径（覆盖）。已存在文件会沿用其原编码与 BOM；新建文件用 UTF-8 无 BOM。局部修改请优先用 Edit。")]
     public async Task<ToolResult<string>> WriteFileAsync(
         [Description("文件路径（相对路径基于工作区根目录），必须包含文件名")] string path,
         [Description("要写入的完整文件内容")] string content,
@@ -746,7 +749,7 @@ public class FileSystemToolGroup
     /// <param name="rootPath">工作区根目录</param>
     /// <returns>工作区概览信息</returns>
     /// <param name="cancellationToken">取消令牌（用户中止回合时尽快停止长耗时操作）。</param>
-    [Description("获取工作区概览：目录树（限3层）+ 文件类型统计 + 关键文件。一次调用了解工作区结构，避免多次ListDirectory。")]
+    [Description("获取工作区概览：目录树（限3层）+ 文件类型统计 + 关键文件。一次调用了解工作区结构，避免多次 LS。")]
     public async Task<ToolResult<string>> GetWorkspaceOverviewAsync(
         [Description("工作区根目录；传 \".\" 表示当前工作区根")] string rootPath,
         CancellationToken cancellationToken = default)
@@ -1356,7 +1359,7 @@ public class FileSystemToolGroup
         if (skippedBinary > 0) parts.Add($"{skippedBinary} 个二进制文件");
         if (skippedTooLarge > 0) parts.Add($"{skippedTooLarge} 个超过 5MB 的文件");
         if (readErrors > 0) parts.Add($"{readErrors} 个读取失败的文件");
-        return $"[提示] 本次搜索未检索：{string.Join("、", parts)}。其中的内容可能被漏掉，必要时改用 ReadFile/ReadSpreadsheet 定向确认。";
+        return $"[提示] 本次搜索未检索：{string.Join("、", parts)}。其中的内容可能被漏掉，必要时改用 Read/ReadSpreadsheet 定向确认。";
     }
 
     /// <summary>
@@ -1618,7 +1621,7 @@ public class FileSystemToolGroup
     /// <param name="replace_all">是否替换全部匹配。</param>
     /// <returns>替换结果。</returns>
     /// <param name="cancellationToken">取消令牌（用户中止回合时尽快停止长耗时操作）。</param>
-    [Description("对文件执行精确字符串替换（old_string → new_string）。默认要求 old_string 唯一，多点替换请用 MultiEdit 或 replace_all=true。创建/覆盖整个文件请用 WriteFile。")]
+    [Description("对文件执行精确字符串替换（old_string → new_string）。默认要求 old_string 唯一，多点替换请用 MultiEdit 或 replace_all=true。创建/覆盖整个文件请用 Write。")]
     public async Task<ToolResult<string>> EditFileAsync(
         [Description("目标文件路径；相对路径基于工作区根目录")] string path,
         [Description("待替换的原文，必须与文件内容逐字符一致（含空白/缩进/换行），默认还要求全文唯一")] string old_string,
@@ -1634,12 +1637,12 @@ public class FileSystemToolGroup
         }
 
         if (string.IsNullOrEmpty(old_string))
-            return ToolResult.Fail<string>("old_string 不能为空；如需创建/覆盖整个文件请用 WriteFile。");
+            return ToolResult.Fail<string>("old_string 不能为空；如需创建/覆盖整个文件请用 Write。");
 
         if (Directory.Exists(path))
             return ToolResult.Fail<string>(DirectoryPathMessage(path, "编辑文件需要包含文件名的文件路径"));
         if (!File.Exists(path))
-            return ToolResult.Fail<string>($"未找到文件: {path}。请先用 ReadFile 核对路径。");
+            return ToolResult.Fail<string>($"未找到文件: {path}。请先用 Read 核对路径。");
 
         try
         {
@@ -1647,7 +1650,7 @@ public class FileSystemToolGroup
             var count = CountOccurrences(original, old_string);
 
             if (count == 0)
-                return ToolResult.Fail<string>("未找到匹配内容，请用 ReadFile 核对原文（注意空白/换行/缩进）。");
+                return ToolResult.Fail<string>("未找到匹配内容，请用 Read 核对原文（注意空白/换行/缩进）。");
             if (old_string == new_string)
                 return ToolResult.Fail<string>("old_string 与 new_string 相同，未做任何修改。");
             if (count > 1 && !replace_all)
@@ -1681,7 +1684,7 @@ public class FileSystemToolGroup
     /// <param name="edits">替换操作列表。</param>
     /// <returns>批量替换结果。</returns>
     /// <param name="cancellationToken">取消令牌（用户中止回合时尽快停止长耗时操作）。</param>
-    [Description("对同一文件原子批量执行多条精确字符串替换；任一条失败则整体不写入。edits 数组中每项为 {oldString, newString, replaceAll}，语义与 EditFile 的 old_string/new_string/replace_all 一致。")]
+    [Description("对同一文件原子批量执行多条精确字符串替换；任一条失败则整体不写入。edits 数组中每项为 {oldString, newString, replaceAll}，语义与 Edit 的 old_string/new_string/replace_all 一致。")]
     public async Task<ToolResult<string>> MultiEditFileAsync(
         [Description("目标文件路径；相对路径基于工作区根目录")] string path,
         [Description("按顺序应用的替换列表；任一条失败则整体不写入")] IReadOnlyList<EditOperation> edits,
@@ -1700,7 +1703,7 @@ public class FileSystemToolGroup
         if (Directory.Exists(path))
             return ToolResult.Fail<string>(DirectoryPathMessage(path, "编辑文件需要包含文件名的文件路径"));
         if (!File.Exists(path))
-            return ToolResult.Fail<string>($"未找到文件: {path}。请先用 ReadFile 核对路径。");
+            return ToolResult.Fail<string>($"未找到文件: {path}。请先用 Read 核对路径。");
 
         try
         {
@@ -1722,7 +1725,7 @@ public class FileSystemToolGroup
 
                 var count = CountOccurrences(current, op.OldString);
                 if (count == 0)
-                    return ToolResult.Fail<string>($"第 {ordinal} 条失败：未找到匹配内容，请用 ReadFile 核对原文。");
+                    return ToolResult.Fail<string>($"第 {ordinal} 条失败：未找到匹配内容，请用 Read 核对原文。");
                 if (count > 1 && !op.ReplaceAll)
                     return ToolResult.Fail<string>($"第 {ordinal} 条失败：匹配到 {count} 处，请扩大上下文或设置 replaceAll=true。");
 

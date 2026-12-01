@@ -47,7 +47,7 @@ public class SkillToolGroup
     /// </summary>
     /// <param name="keyword">搜索关键词，为空时列出全部。</param>
     /// <returns>Skill 列表。</returns>
-    [Description("列出当前可用的 Skill（含内置与工作区级）。可传 keyword 按 Id/名称/描述模糊过滤；返回每项的 id/name/description，用 UseSkill 加载指定 Skill 的完整指令模板。")]
+    [Description("列出当前可用的 Skill（含内置与工作区级）。可传 keyword 按 Id/名称/描述模糊过滤；返回每项的 id/name/description，用 Skill 加载指定 Skill 的完整指令模板。")]
     public ToolResult<List<SkillInfo>> ListSkillsAsync(
         [Description("可选过滤关键词；省略则返回全部 Skill")]
         string? keyword = null)
@@ -76,9 +76,9 @@ public class SkillToolGroup
     /// </summary>
     /// <param name="id">Skill Id。</param>
     /// <returns>Skill 指令模板。</returns>
-    [Description("加载指定 Skill 的完整指令模板（Markdown），随后按模板要求执行任务。id 取自 ListSkills 的结果；内置 Skill 同样可用。")]
+    [Description("加载指定 Skill 的完整指令模板（Markdown）与技能目录（含附属文件清单），随后按模板要求执行任务。id 取自 ListSkills 的结果；内置 Skill 同样可用。")]
     public ToolResult<SkillDetail> UseSkillAsync(
-        [Description("要加载的 Skill Id，如 api-review")]
+        [Description("要加载的 Skill Id，如 api-review；也接受带命名空间的写法（如 superpowers:brainstorming），按去掉前缀后的 Id 匹配")]
         string id)
     {
         if (string.IsNullOrWhiteSpace(id))
@@ -95,13 +95,55 @@ public class SkillToolGroup
         // 替换 {input} 占位符为提示语
         var usableTemplate = template.Replace("{input}", "<用户问题>");
 
-        return ToolResult.Ok(new SkillDetail
+        var skillDirectory = skill.SourceDirectory;
+        var files = ListSupportingFiles(skillDirectory);
+
+        var detail = new SkillDetail
         {
             Id = skill.Id,
             Name = skill.Name,
             Description = skill.Description,
-            PromptTemplate = usableTemplate
-        }, $"已加载 Skill '{skill.Name}'，请按模板指令执行。");
+            PromptTemplate = usableTemplate,
+            SkillDirectory = skillDirectory,
+            Files = files
+        };
+
+        var message = string.IsNullOrEmpty(skillDirectory)
+            ? $"已加载 Skill '{skill.Name}'，请按模板指令执行。"
+            : $"已加载 Skill '{skill.Name}'，请按模板指令执行。技能目录：{skillDirectory}；模板中引用的附属文件（如 ./xxx.md、scripts/xxx）均在该目录下，可直接读取。";
+
+        return ToolResult.Ok(detail, message);
+    }
+
+    /// <summary>
+    /// 最多返回的附属文件条数，避免超大技能目录撑爆工具结果。
+    /// </summary>
+    private const int MaxSupportingFiles = 200;
+
+    /// <summary>
+    /// 枚举技能目录下的附属文件（不含 SKILL.md），返回相对路径（统一使用 / 分隔）。
+    /// </summary>
+    /// <param name="directory">技能目录绝对路径，可为 null。</param>
+    /// <returns>按路径排序的相对路径列表；目录不存在时返回空列表。</returns>
+    private static List<string> ListSupportingFiles(string? directory)
+    {
+        if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
+            return new List<string>();
+
+        try
+        {
+            return Directory
+                .EnumerateFiles(directory, "*", SearchOption.AllDirectories)
+                .Select(file => Path.GetRelativePath(directory, file).Replace('\\', '/'))
+                .Where(relative => !string.Equals(relative, "SKILL.md", StringComparison.OrdinalIgnoreCase))
+                .OrderBy(relative => relative, StringComparer.OrdinalIgnoreCase)
+                .Take(MaxSupportingFiles)
+                .ToList();
+        }
+        catch
+        {
+            return new List<string>();
+        }
     }
 }
 
@@ -131,4 +173,14 @@ public class SkillDetail
     public string Description { get; set; } = "";
     /// <summary>提示词模板（已替换占位符）。</summary>
     public string PromptTemplate { get; set; } = "";
+    /// <summary>
+    /// 技能目录绝对路径；硬编码 / config.json 定义的 Skill 为 null。
+    /// 模板中引用的附属文件路径均相对该目录。
+    /// </summary>
+    public string? SkillDirectory { get; set; }
+    /// <summary>
+    /// 技能目录下的附属文件相对路径清单（不含 SKILL.md，最多 200 条）。
+    /// 供模型按需读取模板、脚本、参考资料等。
+    /// </summary>
+    public List<string> Files { get; set; } = new();
 }

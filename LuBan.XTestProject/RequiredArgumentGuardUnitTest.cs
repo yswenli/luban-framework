@@ -174,7 +174,7 @@ public class RequiredArgumentGuardUnitTest
     public async Task FileTool_MissingPath_ReturnsMissingParameter_NotWorkspaceRootFallback()
     {
         var tools = BuildGuardedTools();
-        var readFile = FindTool(tools, "ReadFile");
+        var readFile = FindTool(tools, "Read");
 
         var result = await readFile.InvokeAsync(new AIFunctionArguments());
 
@@ -190,7 +190,7 @@ public class RequiredArgumentGuardUnitTest
     public async Task FileTool_ProvidedPath_StillWorks()
     {
         var tools = BuildGuardedTools();
-        var readFile = FindTool(tools, "ReadFile");
+        var readFile = FindTool(tools, "Read");
 
         var result = await readFile.InvokeAsync(new AIFunctionArguments(
             new Dictionary<string, object?> { ["path"] = _agentFile }));
@@ -204,7 +204,7 @@ public class RequiredArgumentGuardUnitTest
     public async Task DiscoveryTool_MissingPath_StillFallsBackToWorkspaceRoot()
     {
         var tools = BuildGuardedTools();
-        var listDirectory = FindTool(tools, "ListDirectory");
+        var listDirectory = FindTool(tools, "LS");
 
         Assert.IsInstanceOfType(listDirectory, typeof(WorkspaceRootFallbackAIFunction),
             "只读发现类工具应保留工作区根兜底标记");
@@ -223,7 +223,7 @@ public class RequiredArgumentGuardUnitTest
     public async Task DiscoveryTool_DotPath_AnchoredToWorkspaceRoot()
     {
         var tools = BuildGuardedTools();
-        var listDirectory = FindTool(tools, "ListDirectory");
+        var listDirectory = FindTool(tools, "LS");
 
         var result = await listDirectory.InvokeAsync(new AIFunctionArguments(
             new Dictionary<string, object?> { ["path"] = "." }));
@@ -241,7 +241,7 @@ public class RequiredArgumentGuardUnitTest
     public async Task FileTool_RelativePath_AnchoredToWorkspaceRoot()
     {
         var tools = BuildGuardedTools();
-        var readFile = FindTool(tools, "ReadFile");
+        var readFile = FindTool(tools, "Read");
 
         var result = await readFile.InvokeAsync(new AIFunctionArguments(
             new Dictionary<string, object?> { ["path"] = "AGENTS.md" }));
@@ -258,7 +258,7 @@ public class RequiredArgumentGuardUnitTest
     public async Task SearchFiles_DotPath_AnchoredToWorkspaceRoot()
     {
         var tools = BuildGuardedTools();
-        var searchFiles = FindTool(tools, "SearchFiles");
+        var searchFiles = FindTool(tools, "Glob");
 
         var result = await searchFiles.InvokeAsync(new AIFunctionArguments(
             new Dictionary<string, object?> { ["rootPath"] = ".", ["pattern"] = "*.md" }));
@@ -293,7 +293,7 @@ public class RequiredArgumentGuardUnitTest
     public async Task FileTool_AbsolutePath_Unchanged()
     {
         var tools = BuildGuardedTools();
-        var readFile = FindTool(tools, "ReadFile");
+        var readFile = FindTool(tools, "Read");
 
         var result = await readFile.InvokeAsync(new AIFunctionArguments(
             new Dictionary<string, object?> { ["path"] = _agentFile }));
@@ -327,7 +327,7 @@ public class RequiredArgumentGuardUnitTest
     public async Task FileTool_JsonElementPath_AnchoredAndWorks()
     {
         var tools = BuildGuardedTools();
-        var readFile = FindTool(tools, "ReadFile");
+        var readFile = FindTool(tools, "Read");
 
         var result = await readFile.InvokeAsync(JsonArgs(new { path = "AGENTS.md" }));
 
@@ -360,7 +360,7 @@ public class RequiredArgumentGuardUnitTest
     public async Task DiscoveryTool_JsonElementDotPath_AnchoredToWorkspaceRoot()
     {
         var tools = BuildGuardedTools();
-        var listDirectory = FindTool(tools, "ListDirectory");
+        var listDirectory = FindTool(tools, "LS");
 
         var result = await listDirectory.InvokeAsync(JsonArgs(new { path = "." }));
 
@@ -377,7 +377,7 @@ public class RequiredArgumentGuardUnitTest
     public async Task SearchFiles_JsonElementDotRootPath_AnchoredToWorkspaceRoot()
     {
         var tools = BuildGuardedTools();
-        var searchFiles = FindTool(tools, "SearchFiles");
+        var searchFiles = FindTool(tools, "Glob");
 
         var result = await searchFiles.InvokeAsync(JsonArgs(new { rootPath = ".", pattern = "*.md" }));
 

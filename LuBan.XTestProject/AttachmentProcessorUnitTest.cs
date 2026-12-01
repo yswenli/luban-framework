@@ -146,7 +146,7 @@ public class AttachmentProcessorUnitTest
             var r = await p.ProcessAsync(path);
             Assert.IsTrue(r.IsLargeText);
             var text = ((Microsoft.Extensions.AI.TextContent)r.Content).Text;
-            StringAssert.Contains(text, "ReadFile");
+            StringAssert.Contains(text, "Read");
             StringAssert.Contains(text, path);
         }
         finally { File.Delete(path); }
@@ -253,7 +253,7 @@ public class AttachmentProcessorUnitTest
             var r = await p.ProcessAsync(path);
             Assert.IsTrue(r.IsLargeText);
             var text = ((Microsoft.Extensions.AI.TextContent)r.Content).Text;
-            StringAssert.Contains(text, "ReadFile");
+            StringAssert.Contains(text, "Read");
             Assert.IsFalse(text.Contains("# 日志概览"));
         }
         finally { File.Delete(path); }
