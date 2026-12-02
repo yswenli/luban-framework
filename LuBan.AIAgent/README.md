@@ -432,6 +432,7 @@ AI: [调用 WriteConnectorAsync] 已创建连接器声明，凭据请到设置�
 | `LlmTaskPlanner` | 基于 LLM 的规划器，通过提示词引导模型生成 DAG |
 | `GraphPlanStore` | 任务图谱暂存（`plan_task` 生成、`run_orchestration` 取用），带 TTL 与容量淘汰 |
 | `IOrchestrationProgressSink` | 编排进度出口，默认 no-op，宿主可注册实现（如 TUI 实时渲染） |
+| `ISubAgentActivitySink` | Task 子代理活动出口（思考/正文/工具调用/结果），默认 no-op，宿主可注册实现（如 Web 子任务面板） |
 | `DagScheduler` | DAG 调度器，基于拓扑分层实现同层并行、跨层串行 |
 | `SubAgentFactory` | SubAgent 工厂，封装 LuBanAgentFactory 的子 Agent 创建 |
 | `SubAgentRoleRegistry` | SubAgent 角色注册表，管理内置角色与自定义角色 |
@@ -1166,7 +1167,8 @@ LuBan.AIAgent/
 │   ├── SubAgent/                      # 子代理派发工具
 │   │   ├── TaskToolPlugin.cs          # task 工具插件
 │   │   ├── TaskToolGroup.cs           # Task 工具实现（子代理工具组解析与结果截断）
-│   │   └── SubAgentTaskRunner.cs      # 子代理执行器（确认作用域 + 流式取正文）
+│   │   ├── SubAgentTaskRunner.cs      # 子代理执行器（确认作用域 + 流式取正文 + 活动上报）
+│   │   └── ISubAgentActivitySink.cs   # 子代理活动出口（默认 no-op，宿主可替换）
 │   ├── Todo/                          # 会话待办工具
 │   │   ├── TodoToolPlugin.cs          # todo 工具插件
 │   │   └── TodoToolGroup.cs           # TodoWrite 工具实现（整体覆盖语义）

@@ -103,6 +103,8 @@ public sealed class AgentHost(
         runtime.Workspace = null;
         runtime.BuildOverrides = null;
         runtime.ModelName = null;
+        runtime.AgentsMdVersion = null;
+        runtime.AgentsMdUnreadableNotified = false;
     }
 
     /// <inheritdoc />
@@ -453,10 +455,36 @@ public sealed class AgentHost(
         if (string.IsNullOrWhiteSpace(modelName))
             throw new InvalidOperationException("未选择模型");
 
-        if (runtime.Agent is not null
+        // 工作区根目录 AGENTS.md 只在建 Agent 时注入，内容变化必须让下一轮重建
+        var agentsMdVersion = await WorkspaceAgentsMd
+            .GetVersionAsync(workspace.RootPath, ct)
+            .ConfigureAwait(false);
+        var cacheMatches = runtime.Agent is not null
             && runtime.Workspace?.Id == workspace.Id
             && string.Equals(runtime.ModelName, modelName, StringComparison.Ordinal)
-            && (runtime.BuildOverrides?.Matches(overrides) ?? overrides is null))
+            && (runtime.BuildOverrides?.Matches(overrides) ?? overrides is null);
+
+        if (agentsMdVersion is null)
+        {
+            // 文件暂时不可读时保留上次成功构建的 Agent，避免一次文件占用就静默丢掉工作区规约
+            if (cacheMatches)
+            {
+                if (!runtime.AgentsMdUnreadableNotified)
+                {
+                    Logger.Warn($"工作区 AGENTS.md 暂时不可读，沿用已构建的 Agent: {workspace.RootPath}");
+                    runtime.AgentsMdUnreadableNotified = true;
+                }
+                return;
+            }
+
+            throw new InvalidOperationException(
+                "工作区 AGENTS.md 无法读取，已阻止本轮 Agent 构建；请关闭占用该文件的程序或修复权限后重试");
+        }
+
+        runtime.AgentsMdUnreadableNotified = false;
+
+        if (cacheMatches
+            && string.Equals(runtime.AgentsMdVersion, agentsMdVersion, StringComparison.Ordinal))
             return;
 
         var sp = runtime.Services;
@@ -495,6 +523,7 @@ public sealed class AgentHost(
         runtime.Workspace = workspace;
         runtime.BuildOverrides = overrides;
         runtime.ModelName = modelName;
+        runtime.AgentsMdVersion = agentsMdVersion;
     }
 
     /// <summary>把「全默认」覆盖项归一化成 null，避免每轮拿 non-null 去比缓存里的 null 而误重建。</summary>

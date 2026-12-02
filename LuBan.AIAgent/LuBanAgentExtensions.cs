@@ -145,6 +145,9 @@ public static class LuBanAgentExtensions
         // 编排进度出口：宿主可在调用 AddLuBanAgent 前覆盖注册 UI 实现，否则保持 no-op
         services.TryAddSingleton<Orchestration.IOrchestrationProgressSink, Orchestration.NullOrchestrationProgressSink>();
 
+        // Task 子代理活动出口：同上，宿主替换后界面才能看到子代理的思考/正文/工具调用
+        services.TryAddSingleton<Tools.SubAgent.ISubAgentActivitySink, Tools.SubAgent.NullSubAgentActivitySink>();
+
         // SubAgent 角色注册表
         services.AddSingleton<Orchestration.SubAgentRoleRegistry>();
 

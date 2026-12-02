@@ -41,6 +41,9 @@ public sealed class TaskSubAgentRequest
 
     /// <summary>子代理可用的工具组。</summary>
     public IReadOnlyList<string> ToolGroups { get; init; } = [];
+
+    /// <summary>派发该子代理的 Task 工具调用标识；用于把活动归到界面上对应的那一行。</summary>
+    public string CallId { get; init; } = "";
 }
 
 /// <summary>
@@ -65,12 +68,15 @@ public interface ISubAgentTaskRunner
 public sealed class SubAgentTaskRunner : ISubAgentTaskRunner
 {
     private readonly LuBanAgentFactory _factory;
+    private readonly ISubAgentActivitySink _activitySink;
 
     /// <summary>创建执行器。</summary>
     /// <param name="factory">LuBan Agent 工厂。</param>
-    public SubAgentTaskRunner(LuBanAgentFactory factory)
+    /// <param name="activitySink">子代理活动出口；不展示活动的宿主传空实现。</param>
+    public SubAgentTaskRunner(LuBanAgentFactory factory, ISubAgentActivitySink activitySink)
     {
         _factory = factory ?? throw new ArgumentNullException(nameof(factory));
+        _activitySink = activitySink ?? throw new ArgumentNullException(nameof(activitySink));
     }
 
     /// <inheritdoc />
@@ -78,6 +84,7 @@ public sealed class SubAgentTaskRunner : ISubAgentTaskRunner
     /// 进入子代理确认作用域（<c>allowAll: false</c>）：子代理需要写文件时照常弹确认，
     /// 用户拒绝只让该次工具调用失败、不终止主代理回合；授权仍按会话共享。
     /// 不设置确认来源——现有来源文案固定为「编排节点」，对 Task 子代理会造成误导。
+    /// 思考/正文/工具调用/工具结果同时上报到活动出口，宿主界面据此展示子代理在做什么。
     /// </remarks>
     public async System.Threading.Tasks.Task<string> RunAsync(
         TaskSubAgentRequest request, CancellationToken cancellationToken = default)
@@ -89,23 +96,148 @@ public sealed class SubAgentTaskRunner : ISubAgentTaskRunner
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
         var output = new StringBuilder();
+        // 每次调用独立的上报器：同一个 runner 会被并发的 Task 调用共用，状态不能挂在实例上
+        var reporter = new ActivityReporter(_activitySink, request.CallId);
         using (ToolConfirmationContext.EnterSubAgentScope(allowAll: false))
         {
             await foreach (var update in agent
                 .RunStreamingAsync(request.Prompt, cancellationToken)
                 .ConfigureAwait(false))
             {
+                if (update.Contents is null) continue;
                 foreach (var content in update.Contents)
                 {
-                    if (content is Microsoft.Extensions.AI.TextContent text
-                        && !string.IsNullOrEmpty(text.Text))
+                    switch (content)
                     {
-                        output.Append(text.Text);
+                        case TextReasoningContent reasoning when !string.IsNullOrEmpty(reasoning.Text):
+                            reporter.Thinking(reasoning.Text);
+                            break;
+
+                        case FunctionCallContent call:
+                            reporter.ToolCall(
+                                call.Name,
+                                SubAgentFactory.SummarizeArguments(call.Arguments),
+                                call.CallId);
+                            break;
+
+                        case FunctionResultContent result:
+                            reporter.ToolResult(
+                                result.Exception is not null
+                                    ? $"❌ {result.Exception.Message}"
+                                    : SubAgentFactory.SummarizeResult(result.Result),
+                                result.CallId);
+                            break;
+
+                        case TextContent text when !string.IsNullOrEmpty(text.Text):
+                            output.Append(text.Text);
+                            reporter.Text(text.Text);
+                            break;
                     }
                 }
             }
         }
 
+        // 收尾把最后一段缓冲也吐出去，界面拿到的内容才与子代理实际产出一致
+        reporter.Flush();
         return output.ToString().Trim();
+    }
+
+    /// <summary>
+    /// 子代理活动上报器（单次调用一个实例）。
+    /// </summary>
+    /// <remarks>
+    /// 思考 / 正文按时间窗合并后再上报：内容全量保留，但不会逐 token 播成上千帧，
+    /// 帧量与主代理自身的流式输出同量级，避免把 SSE 订阅者挤成「慢订阅者」。
+    /// 工具调用 / 结果先冲刷文本再即时上报，保证界面顺序与执行顺序一致。
+    /// </remarks>
+    /// <param name="sink">活动出口。</param>
+    /// <param name="callId">派发该子代理的 Task 调用标识。</param>
+    private sealed class ActivityReporter(ISubAgentActivitySink sink, string callId)
+    {
+        /// <summary>文本增量的合并时间窗（毫秒）。</summary>
+        private const int FlushMs = 150;
+
+        private readonly StringBuilder _thinking = new();
+        private readonly StringBuilder _text = new();
+        private readonly Stopwatch _sinceFlush = Stopwatch.StartNew();
+
+        /// <summary>当前缓冲的文本类型：思考与正文交替时必须先冲刷，不能混成一条。</summary>
+        private NodeActivityKind _pendingKind = NodeActivityKind.Text;
+
+        /// <summary>累积思考增量。</summary>
+        /// <param name="delta">增量文本。</param>
+        public void Thinking(string delta) => Append(NodeActivityKind.Thinking, _thinking, delta);
+
+        /// <summary>累积正文增量。</summary>
+        /// <param name="delta">增量文本。</param>
+        public void Text(string delta) => Append(NodeActivityKind.Text, _text, delta);
+
+        /// <summary>上报一次工具调用（先冲刷缓冲的文本）。</summary>
+        /// <param name="toolName">工具名。</param>
+        /// <param name="arguments">参数摘要。</param>
+        /// <param name="innerCallId">子代理内部工具调用标识。</param>
+        public void ToolCall(string? toolName, string? arguments, string? innerCallId)
+        {
+            Flush();
+            Publish(NodeActivityItem.ToolCall(toolName ?? "", arguments, innerCallId));
+        }
+
+        /// <summary>上报一次工具结果（先冲刷缓冲的文本）。</summary>
+        /// <param name="content">结果摘要。</param>
+        /// <param name="innerCallId">子代理内部工具调用标识。</param>
+        public void ToolResult(string? content, string? innerCallId)
+        {
+            Flush();
+            Publish(NodeActivityItem.ToolResult(content, innerCallId));
+        }
+
+        /// <summary>把缓冲中的思考 / 正文吐出去；没有内容时什么也不做。</summary>
+        public void Flush()
+        {
+            if (_thinking.Length > 0)
+            {
+                var thinking = _thinking.ToString();
+                _thinking.Clear();
+                Publish(NodeActivityItem.Thinking(thinking));
+            }
+
+            if (_text.Length > 0)
+            {
+                var text = _text.ToString();
+                _text.Clear();
+                Publish(NodeActivityItem.Text(text));
+            }
+
+            _sinceFlush.Restart();
+        }
+
+        private void Append(NodeActivityKind kind, StringBuilder buffer, string delta)
+        {
+            // 类型切换：先把上一类残留吐出去，保证界面上「思考 → 正文」的先后
+            if (kind != _pendingKind)
+            {
+                Flush();
+                _pendingKind = kind;
+            }
+
+            buffer.Append(delta);
+            if (_sinceFlush.ElapsedMilliseconds >= FlushMs)
+            {
+                Flush();
+            }
+        }
+
+        private void Publish(NodeActivityItem item)
+        {
+            try
+            {
+                sink.Publish(callId, item);
+            }
+            catch (Exception ex)
+            {
+                // 订阅方（UI）异常不能打断子代理执行
+                Logger.Warn($"子代理活动上报失败: {ex.Message}");
+            }
+        }
     }
 }

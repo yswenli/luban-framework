@@ -268,7 +268,7 @@ public class SubAgentFactory : ISubAgentExecutor
     /// </summary>
     /// <param name="arguments">工具参数集合。</param>
     /// <returns>参数摘要文本；无参数时返回 null。</returns>
-    private static string? SummarizeArguments(IDictionary<string, object?>? arguments)
+    internal static string? SummarizeArguments(IDictionary<string, object?>? arguments)
     {
         if (arguments is null || arguments.Count == 0) return null;
 
@@ -302,7 +302,7 @@ public class SubAgentFactory : ISubAgentExecutor
     /// </summary>
     /// <param name="result">工具返回内容。</param>
     /// <returns>结果摘要文本；无内容时返回 null。</returns>
-    private static string? SummarizeResult(object? result)
+    internal static string? SummarizeResult(object? result)
     {
         if (result is null) return null;
 

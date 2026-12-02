@@ -434,6 +434,7 @@ Main Agent parses composite tasks → decomposes into DAG task graph → dispatc
 | `LlmTaskPlanner` | LLM-based planner, generates DAG via prompt engineering |
 | `GraphPlanStore` | Holds task graphs (created by `plan_task`, consumed by `run_orchestration`) with TTL and capacity eviction |
 | `IOrchestrationProgressSink` | Orchestration progress outlet, no-op by default; hosts may register an implementation (e.g. live TUI rendering) |
+| `ISubAgentActivitySink` | Task sub-agent activity outlet (thinking/text/tool calls/results), no-op by default; hosts may register an implementation (e.g. web sub-task panel) |
 | `DagScheduler` | DAG scheduler, layer-based parallel execution via topological sort |
 | `SubAgentFactory` | SubAgent factory, wraps LuBanAgentFactory for child agent creation |
 | `SubAgentRoleRegistry` | SubAgent role registry, manages built-in and custom roles |
@@ -1172,7 +1173,8 @@ LuBan.AIAgent/
 │   ├── SubAgent/                      # Sub-agent dispatch tools
 │   │   ├── TaskToolPlugin.cs          # task tool plugin
 │   │   ├── TaskToolGroup.cs           # Task implementation (sub-agent tool-group resolution, result truncation)
-│   │   └── SubAgentTaskRunner.cs      # Sub-agent runner (confirmation scope + streaming text capture)
+│   │   ├── SubAgentTaskRunner.cs      # Sub-agent runner (confirmation scope + streaming text capture + activity reporting)
+│   │   └── ISubAgentActivitySink.cs   # Sub-agent activity outlet (no-op by default; hosts may replace)
 │   ├── Todo/                          # Session todo tools
 │   │   ├── TodoToolPlugin.cs          # todo tool plugin
 │   │   └── TodoToolGroup.cs           # TodoWrite implementation (overwrite semantics)

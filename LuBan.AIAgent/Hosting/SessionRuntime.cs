@@ -66,6 +66,12 @@ public sealed class SessionRuntime : IAsyncDisposable
     /// <summary>本会话 Agent 当前绑定的模型限定名；会话切换模型时需重建。</summary>
     public string? ModelName { get; set; }
 
+    /// <summary>构建 Agent 时工作区根目录 AGENTS.md 的内容版本；文件变化时需重建。</summary>
+    public string? AgentsMdVersion { get; set; }
+
+    /// <summary>AGENTS.md 持续不可读时是否已记录告警，避免每轮重复输出。</summary>
+    public bool AgentsMdUnreadableNotified { get; set; }
+
     /// <summary>标记：回合结束后需重载 Agent 上下文。</summary>
     public bool PendingReload => Volatile.Read(ref _pendingReload) == 1;
 

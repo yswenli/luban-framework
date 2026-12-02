@@ -67,7 +67,10 @@ public class TaskToolPlugin : ILuBanToolPlugin
             : session!.EffectiveRoot;
 
         var group = new TaskToolGroup(
-            new SubAgentTaskRunner(factory), registry, _options, workspaceRoot);
+            new SubAgentTaskRunner(factory, sp.GetService<ISubAgentActivitySink>() ?? new NullSubAgentActivitySink()),
+            registry,
+            _options,
+            workspaceRoot);
         return
         [
             AIFunctionFactoryHelper.Create(

@@ -185,26 +185,28 @@ public abstract class AgentProfileBase : IAgentProfile
             sb.AppendLine(contentRule.Content);
         }
 
-        if (LoadWorkspaceAgentsMd)
+        if (LoadWorkspaceAgentsMd && !string.IsNullOrWhiteSpace(workspace.RootPath))
         {
             try
             {
-                var agentsMdPath = Path.Combine(workspace.RootPath, "AGENTS.md");
-                if (File.Exists(agentsMdPath))
+                var agentsMdPath = Path.Combine(workspace.RootPath, WorkspaceAgentsMd.FileName);
+                var content = File.ReadAllText(agentsMdPath);
+                if (!string.IsNullOrWhiteSpace(content))
                 {
-                    var content = File.ReadAllText(agentsMdPath);
-                    if (!string.IsNullOrWhiteSpace(content))
-                    {
-                        sb.AppendLine();
-                        sb.AppendLine();
-                        sb.AppendLine("## 工作区规约 (AGENTS.md)");
-                        sb.AppendLine(content);
-                    }
+                    sb.AppendLine();
+                    sb.AppendLine();
+                    sb.AppendLine("## 工作区规约 (AGENTS.md)");
+                    sb.AppendLine(content);
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
             {
-                Logger.Warn($"读取工作区 AGENTS.md 失败: {workspace.RootPath}", ex);
+                // 没有规约文件是正常状态，不向系统提示词追加内容
+            }
+            catch (Exception ex) when (WorkspaceAgentsMd.IsReadError(ex))
+            {
+                throw new InvalidOperationException(
+                    $"读取工作区 AGENTS.md 失败: {workspace.RootPath}", ex);
             }
         }
 

@@ -97,6 +97,8 @@ public class TaskToolGroup
             SystemPrompt = BuildSystemPrompt(agentType, description),
             ModelName = string.IsNullOrWhiteSpace(modelName) ? null : modelName.Trim(),
             ToolGroups = groups,
+            // 子代理活动按「派发它的那次 Task 调用」归组：宿主界面据此把活动挂到对应行上
+            CallId = ToolInvocationRegistry.CurrentCallId ?? ""
         };
 
         var result = await _runner.RunAsync(request, cancellationToken).ConfigureAwait(false);
