@@ -89,7 +89,6 @@ public class FileSystemToolPlugin : ILuBanToolPlugin
             AIFunctionFactoryHelper.Create(toolGroup, nameof(FileSystemToolGroup.DeleteDirectoryAsync), workspaceRootProvider, fallbackToWorkspaceRootWhenMissing: false),
             AIFunctionFactoryHelper.Create(toolGroup, nameof(FileSystemToolGroup.SearchFilesAsync), workspaceRootProvider, name: "Glob"),
             AIFunctionFactoryHelper.Create(toolGroup, nameof(FileSystemToolGroup.GrepAsync), workspaceRootProvider),
-            AIFunctionFactoryHelper.Create(toolGroup, nameof(FileSystemToolGroup.GrepAsync), workspaceRootProvider),
             AIFunctionFactoryHelper.Create(toolGroup, nameof(FileSystemToolGroup.CreateDirectoryAsync), workspaceRootProvider, fallbackToWorkspaceRootWhenMissing: false),
             AIFunctionFactoryHelper.Create(toolGroup, nameof(FileSystemToolGroup.CopyFileAsync), workspaceRootProvider, fallbackToWorkspaceRootWhenMissing: false),
             AIFunctionFactoryHelper.Create(toolGroup, nameof(FileSystemToolGroup.MoveFileAsync), workspaceRootProvider, fallbackToWorkspaceRootWhenMissing: false),
