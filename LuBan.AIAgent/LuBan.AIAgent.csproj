@@ -9,7 +9,7 @@
     <GeneratePackageOnBuild>True</GeneratePackageOnBuild>
     <PackageId>$(AssemblyName)</PackageId>
     <Title>$(AssemblyName)</Title>
-    <Version>2026.12.2.1</Version>
+    <Version>2026.12.3.1</Version>
     <Authors>yswenli</Authors>
     <Description>LuBan.AIAgent 是基于 Microsoft Agent Framework 的 AI Agent 库，支持自然语言操作浏览器、文件系统、脚本、Web、检索、长期记忆、MCP、上下文压缩等。</Description>
     <Copyright>$(Authors)</Copyright>
@@ -58,7 +58,7 @@
          那会把上面的下限拉回去，重现「工具调用 chunk 解析为空 update」。 -->
     <PackageReference Include="Microsoft.Extensions.AI" Version="11.0.1" />
     <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="11.0.1" />
-    <PackageReference Include="Microsoft.Playwright" Version="1.65.1" />
+    <PackageReference Include="Microsoft.Playwright" Version="1.65.2" />
     <PackageReference Include="MiniExcel" Version="2.0.1" />
   </ItemGroup>
 

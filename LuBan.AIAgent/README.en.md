@@ -400,7 +400,7 @@ AI: [calls WriteConnectorAsync] Created the connector declaration; save the cred
 | `AttachmentKind` | Attachment kind enum (Image / TextFile) |
 | `ProcessedAttachment` | Processing result (metadata + text content / thumbnail path + pixel size) |
 | `AttachmentMessageBuilder` | Assembles attachments into a `ChatMessage` (images → base64 `DataContent`; text ≤50KB inlined; >50KB injects only a path hint) |
-| `AttachmentRecord` | Session persistence record (paths and metadata only, no base64) for history replay |
+| `AttachmentRecord` | Session persistence record (paths and metadata only, no base64) for history replay; on replay only the most recent turn's images are re-attached, while earlier turns or images above 20 MB in total per message degrade to placeholder text, and text attachments always replay from their snapshot |
 | `IAgentAttachmentSourceResolver` / `DefaultAttachmentSourceResolver` | Turns caller-provided sources into local files: `http(s)` URLs are downloaded to disk, absolute local paths are read in place (Windows drive / UNC / Linux `/`), `file://` is converted, relative paths resolve against the workspace first and the site content root second; no host allowlist |
 | `AttachmentSourceFailure` | Reason a single source could not be used (`Source` + `Reason`); failures are recorded per item and never abort the turn |
 | `AttachmentEventProjector` | Projects processing results into `AttachmentAddedEvent` / `AttachmentSkippedEvent`: text >50KB gets a `ReadFileAsync` hint when tools are enabled and is reported as skipped when they are not |
@@ -1384,7 +1384,7 @@ LuBan.AIAgent/
 - **Plugin system**: application-level plugins (`plugins/<id>/` + `plugin.json`) use a collectible ALC and support enable/disable/upgrade/uninstall; uninstall breaks references in a fixed 7-step order and verifies them with GC weak references, degrading to `Disabled` with a restart hint when verification fails
 - Combine with LuBan.AIFlow to connect to RagFlow / Dify / Coze and other AI platforms
 - **Multi-Agent Orchestration**: composite tasks decomposed into DAG, SubAgents execute serially/parallelly with skip-on-failure, timeout, and context passing
-- **Attachment Support**: `IAttachmentProcessor` handles images and text files uniformly; images are resized locally and sent as base64 `DataContent`, large text injects only a path hint, and sessions persist paths/metadata only
+- **Attachment Support**: `IAttachmentProcessor` handles images and text files uniformly; images are resized locally and sent as base64 `DataContent`, large text injects only a path hint, and sessions persist paths/metadata only; history replay re-attaches only the most recent turn's images (up to 20 MB in total per message), with text attachments replayed from their snapshots
 
 ## License
 

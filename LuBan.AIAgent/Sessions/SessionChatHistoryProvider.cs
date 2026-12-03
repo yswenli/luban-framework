@@ -37,8 +37,11 @@ public class SessionChatHistoryProvider : ChatHistoryProvider
     private string? _pendingRawUserInput;
     private IReadOnlyList<Attachments.ProcessedAttachment>? _pendingAttachments;
 
-    /// <summary>历史重建时，最近多少轮 user 消息的附件会被重新附加（图片与文本同规则）。</summary>
-    private const int RecentImageReattachTurns = 3;
+    /// <summary>历史重建时，仅最近 1 轮 user 消息的图片会被重新附加；更早轮次的图片降级为占位文本（文本附件不受轮次限制）。</summary>
+    private const int RecentImageReattachTurns = 1;
+
+    /// <summary>单条 user 消息内图片重放的总字节上限（20MB），超过则本条消息的图片全部降级为占位文本。</summary>
+    private const long MaxReplayImageBytes = 20L * 1024 * 1024;
 
     /// <summary>图片回退源文件时按扩展名解析真实 MIME。</summary>
     private static readonly Attachments.DefaultAttachmentProcessor _mediaTypeResolver = new();
@@ -113,26 +116,65 @@ public class SessionChatHistoryProvider : ChatHistoryProvider
         {
             try
             {
+                // 旧摘要必须进入本轮压缩输入：否则第二次压缩后旧摘要内容既不在输入里、也不在新摘要里，会被永久丢弃。
+                // 用 User 角色而不是 System：摘要器会把 System 消息原样前置保留、不交给摘要模型，
+                // 只有普通消息才会被归约进新摘要。
+                // 历史上可能因「写摘要成功、归档失败」残留多条活跃摘要，全部并入归约输入，避免只继承最新一条。
+                var oldSummaryText = string.Join(
+                    "\n\n",
+                    summaries.Select(s => s.Content).Where(c => !string.IsNullOrWhiteSpace(c)));
+                var hasOldSummary = oldSummaryText.Length > 0;
+                var reducerInput = new List<ChatMessage>(history.Count + 1);
+                if (hasOldSummary)
+                    reducerInput.Add(new ChatMessage(ChatRole.User, "[已有对话摘要] " + oldSummaryText));
+                reducerInput.AddRange(history);
+
 #pragma warning disable MEAI001
                 var reducer = new SummarizingChatReducer(_chatClient, _targetCount, _threshold);
 #pragma warning restore MEAI001
-                var reduced = (await reducer.ReduceAsync(history, cancellationToken)).ToList();
+                var reduced = (await reducer.ReduceAsync(reducerInput, cancellationToken)).ToList();
 
-                if (reduced.Count > 0 && reduced.Count < history.Count)
+                if (reduced.Count > 0 && reduced.Count < reducerInput.Count)
                 {
-                    var keptCount = Math.Min(reduced.Count - 1, history.Count);
+                    // 输出尾部是 history 中原样保留的实例，头部则是新摘要；旧摘要以 User 消息参与归约，
+                    // 不会再以 System 消息被原样回显。
+                    // 按引用定位尾部起点，避免把头部新摘要算进保留条数、进而多归档 messages 尾部消息。
+                    var tailStart = reduced.Count;
+                    for (var i = 0; i < reduced.Count; i++)
+                    {
+                        if (history.Any(h => ReferenceEquals(h, reduced[i])))
+                        {
+                            tailStart = i;
+                            break;
+                        }
+                    }
+
+                    // 理论上尾部必然命中 history 实例；未命中时退回“头部仅一条摘要”的旧口径，避免把全部消息误归档。
+                    if (tailStart >= reduced.Count)
+                        tailStart = reduced.Count > 0 ? 1 : 0;
+
+                    var keptCount = Math.Min(reduced.Count - tailStart, messages.Count);
                     var keptTail = messages.Skip(messages.Count - keptCount).ToList();
                     var compactedIds = messages.Take(messages.Count - keptCount).Select(m => m.Id)
                         .Concat(summaries.Select(s => s.Id))
                         .ToList();
 
-                    // 先写摘要、后归档：反序执行时若归档成功而写摘要失败，历史会被永久裁掉且无摘要兜底。
-                    var summaryText = reduced[0].Text ?? "";
-                    await _sessionManager.AddMessageAsync(sessionId, "summary", summaryText, EstimateTokens(summaryText));
-                    await _sessionManager.MarkMessagesCompactedAsync(sessionId, compactedIds);
+                    // 旧摘要已作为普通消息进入归约输入，新摘要本身即覆盖旧事实；
+                    // 没产出新摘要时直接放弃本次压缩：旧摘要与正文都保持活跃，
+                    // 避免「无摘要或空摘要 + 归档」把历史静默裁掉。
+                    var summaryText = reduced.Take(tailStart)
+                        .LastOrDefault(x => x.Role != ChatRole.System)?.Text ?? "";
 
-                    latestSummary = new SessionMessage { Id = long.MaxValue, Role = "summary", Content = summaryText };
-                    history = await BuildHistoryAsync(keptTail, cancellationToken);
+                    // 先写摘要、后归档：反序执行时若归档成功而写摘要失败，历史会被永久裁掉且无摘要兜底。
+                    // 摘要为空时直接放弃本次压缩，避免「空摘要 + 归档」把历史静默裁掉。
+                    if (!string.IsNullOrWhiteSpace(summaryText))
+                    {
+                        await _sessionManager.AddMessageAsync(sessionId, "summary", summaryText, EstimateTokens(summaryText));
+                        await _sessionManager.MarkMessagesCompactedAsync(sessionId, compactedIds);
+
+                        latestSummary = new SessionMessage { Id = long.MaxValue, Role = "summary", Content = summaryText };
+                        history = await BuildHistoryAsync(keptTail, cancellationToken);
+                    }
                 }
             }
             catch (Exception ex)
@@ -277,7 +319,8 @@ public class SessionChatHistoryProvider : ChatHistoryProvider
     }
 
     /// <summary>
-    /// 按“从最新往旧”的 user 轮次计数重建历史；最近 N 轮的附件重新附加，更早降级为占位文本。
+    /// 按“从最新往旧”的 user 轮次计数重建历史；图片仅最近一轮重新附加，更早轮次降级为占位文本，
+    /// 文本附件不受轮次限制、始终按快照重放。
     /// </summary>
     private async Task<List<ChatMessage>> BuildHistoryAsync(
         IReadOnlyList<SessionMessage> messages, CancellationToken ct)
@@ -311,20 +354,32 @@ public class SessionChatHistoryProvider : ChatHistoryProvider
         if (!string.IsNullOrEmpty(m.Content))
             contents.Add(new TextContent(m.Content));
 
+        // 图片重放需读回字节：仅最近一轮重放，更早轮次降级为占位文本，控制内存占用。
+        var replayImages = userTurnsFromEnd <= RecentImageReattachTurns;
+        // 单条消息内图片总量保护：按记录的文件大小求和，超过上限时本条消息的图片全部降级为占位文本。
+        var imagesOversized = records
+            .Where(r => string.Equals(r.Kind, "Image", StringComparison.OrdinalIgnoreCase))
+            .Sum(r => r.FileSize) > MaxReplayImageBytes;
+
         foreach (var r in records)
         {
             var isImage = string.Equals(r.Kind, "Image", StringComparison.OrdinalIgnoreCase);
-            var label = isImage ? "图片" : "附件";
 
-            if (userTurnsFromEnd > RecentImageReattachTurns)
+            if (isImage)
             {
-                contents.Add(new TextContent($"[历史{label}: {r.FileName}]"));
-                continue;
-            }
+                if (!replayImages)
+                {
+                    contents.Add(new TextContent($"[历史图片: {r.FileName}]"));
+                    continue;
+                }
 
-            try
-            {
-                if (isImage)
+                if (imagesOversized)
+                {
+                    contents.Add(new TextContent($"[图片过大，已省略: {r.FileName}]"));
+                    continue;
+                }
+
+                try
                 {
                     var resolved = ResolveReadableImage(r);
                     if (resolved == null)
@@ -335,21 +390,21 @@ public class SessionChatHistoryProvider : ChatHistoryProvider
                     var (path, mediaType) = resolved.Value;
                     contents.Add(new DataContent(await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false), mediaType));
                 }
-                else
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    // 文本用快照，绝不重读源文件：既避免重复内联，也保证 >50KB 仍是“仅指引”
-                    if (r.TextPayload == null)
-                    {
-                        contents.Add(new TextContent($"[附件: {r.FileName} - 内容缺失]"));
-                        continue;
-                    }
-                    contents.Add(new TextContent(r.TextPayload));
+                    contents.Add(new TextContent($"[附件: {r.FileName} - 读取失败]"));
                 }
+
+                continue;
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+
+            // 文本附件始终用快照正文重放，不重读源文件：既避免重复内联，也保证 >50KB 仍是“仅指引”
+            if (r.TextPayload == null)
             {
-                contents.Add(new TextContent($"[附件: {r.FileName} - 读取失败]"));
+                contents.Add(new TextContent($"[附件: {r.FileName} - 内容缺失]"));
+                continue;
             }
+            contents.Add(new TextContent(r.TextPayload));
         }
 
         return new ChatMessage(role, contents);

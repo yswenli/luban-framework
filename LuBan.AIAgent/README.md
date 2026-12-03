@@ -398,7 +398,7 @@ AI: [调用 WriteConnectorAsync] 已创建连接器声明，凭据请到设置�
 | `AttachmentKind` | 附件类型枚举（Image / TextFile） |
 | `ProcessedAttachment` | 处理结果（元数据 + 文本内容 / 缩略图路径 + 像素尺寸） |
 | `AttachmentMessageBuilder` | 把附件装配为 `ChatMessage`（图片 → base64 `DataContent`；≤50KB 文本内联；>50KB 仅注入路径指引） |
-| `AttachmentRecord` | 会话持久化记录（仅存路径与元数据，不存 base64），供历史回放重建 |
+| `AttachmentRecord` | 会话持久化记录（仅存路径与元数据，不存 base64），供历史回放重建；回放时图片仅重新附加最近一轮，更早轮次或单条消息图片合计超过 20MB 时降级为占位文本，文本附件始终按快照回放 |
 | `IAgentAttachmentSourceResolver` / `DefaultAttachmentSourceResolver` | 把调用方给的来源解析成本地文件：`http(s)` URL 下载落盘、本机绝对路径就地读取（Windows 盘符 / UNC / Linux `/`）、`file://` 转换、相对路径先查工作区再查站点内容根；不设主机白名单 |
 | `AttachmentSourceFailure` | 单个来源取不到的原因（`Source` + `Reason`）；解析失败只记录，不中断本轮 |
 | `AttachmentEventProjector` | 把处理结果投影成 `AttachmentAddedEvent` / `AttachmentSkippedEvent`：>50KB 文本在有工具时给 `ReadFileAsync` 指引，无工具时按跳过处理 |
@@ -1378,7 +1378,7 @@ LuBan.AIAgent/
 - **插件体系**：应用级插件（`plugins/<id>/` + `plugin.json`）走可回收 ALC，支持启用/禁用/升级/卸载；卸载按 7 步顺序断引用并做 GC 弱引用验证，未通过则降级 `Disabled` 并提示重启
 - 结合 LuBan.AIFlow 可对接 RagFlow / Dify / Coze 等 AI 平台
 - **多 Agent 编排**：复合任务自动拆解为 DAG，SubAgent 串行/并行混合执行，支持关键节点失败跳过、超时控制、上下文传递
-- **附件支持**：`IAttachmentProcessor` 统一处理图片与文本文件；图片本地缩放后以 base64 `DataContent` 发送，大文本仅注入路径指引；会话仅持久化路径与元数据
+- **附件支持**：`IAttachmentProcessor` 统一处理图片与文本文件；图片本地缩放后以 base64 `DataContent` 发送，大文本仅注入路径指引；会话仅持久化路径与元数据；历史回放仅重放最近一轮图片（单条消息合计上限 20MB），文本附件按快照回放
 
 ## 许可证
 
