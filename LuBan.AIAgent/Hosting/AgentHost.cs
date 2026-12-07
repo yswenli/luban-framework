@@ -360,6 +360,9 @@ public sealed class AgentHost(
             CancellationToken = ct,
             RunAsync = async (sessionContext, token) =>
             {
+                // 已发出 tool.started 但尚未收到终态的调用：异常收尾时补发 tool.failed，
+                // 否则前端工具卡会永久停在 running，计时器一直走。
+                var pendingTools = new HashSet<string>(StringComparer.Ordinal);
                 try
                 {
                     // 覆盖项比对与重建必须在串行区间内：此时上一回合已结束，
@@ -367,11 +370,35 @@ public sealed class AgentHost(
                     await EnsureAgentAsync(runtime, workspace, token, overrides).ConfigureAwait(false);
 
                     await foreach (var evt in RunCoreAsync(runtime, sessionContext, effective, processed, token))
+                    {
+                        switch (evt)
+                        {
+                            case ToolCallStartedEvent started:
+                                pendingTools.Add(started.CallId);
+                                break;
+                            case ToolCallCompletedEvent completed:
+                                pendingTools.Remove(completed.CallId);
+                                break;
+                            case ToolCallFailedEvent failed:
+                                pendingTools.Remove(failed.CallId);
+                                break;
+                        }
                         channel.Writer.TryWrite(evt);
+                    }
                     channel.Writer.TryComplete();
                 }
                 catch (Exception ex)
                 {
+                    // 回合异常或取消时，已 started 的工具不会再收到结果帧：
+                    // 补发失败帧让前端卡片与服务端快照一起收敛，刷新后不弹回 running。
+                    var cancelled = ex is OperationCanceledException && token.IsCancellationRequested;
+                    foreach (var callId in pendingTools)
+                    {
+                        channel.Writer.TryWrite(new ToolCallFailedEvent(
+                            callId,
+                            cancelled ? "工具执行已被用户停止" : $"工具执行中断: {ex.Message}",
+                            cancelled) { At = DateTimeOffset.UtcNow });
+                    }
                     channel.Writer.TryComplete(ex);
                 }
                 finally

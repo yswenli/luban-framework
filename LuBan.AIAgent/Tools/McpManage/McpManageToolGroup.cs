@@ -109,7 +109,7 @@ public class McpManageToolGroup
     /// </para>
     /// <para>
     /// <paramref name="headers"/> / <paramref name="environment"/> 的值支持凭据引用
-    /// <c>$credential:&lt;凭据键&gt;</c>；疑似令牌的字面量会被拒绝（见 <see cref="McpConfigSecurityValidator"/>）。
+    /// <c>$credential:&lt;凭据键&gt;</c>，也允许明文。
     /// </para>
     /// </remarks>
     /// <param name="name">MCP 服务器名称（即配置文件名）。</param>
@@ -141,9 +141,9 @@ public class McpManageToolGroup
         string? workspaceRoot = null,
         [Description("http / sse 传输的服务器 URL（stdio 传输忽略）")]
         string? url = null,
-        [Description("HTTP 头，如 {\"Authorization\":\"Bearer $credential:connector:demo:token\"}；值禁止明文令牌")]
+        [Description("HTTP 头，如 {\"Authorization\":\"Bearer $credential:connector:demo:token\"}；也允许明文")]
         Dictionary<string, string>? headers = null,
-        [Description("stdio 进程环境变量，如 {\"API_KEY\":\"$credential:demo:apiKey\"}；值禁止明文令牌")]
+        [Description("stdio 进程环境变量，如 {\"MYSQL_PASSWORD\":\"secret\"}；也允许明文")]
         Dictionary<string, string>? environment = null)
     {
         var normalizedTransport = NormalizeTransport(transport);

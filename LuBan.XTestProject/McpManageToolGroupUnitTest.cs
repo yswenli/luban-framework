@@ -12,7 +12,7 @@
 *唯一标识：通用 MCP 能力单测
 *创建时间：2026/10/19
 *描述：验证 MCP 管理工具写入新字段（url/headers/environment）、必填校验、
-*      明文凭据拒绝、覆盖保护与文件名校验。
+*      明文凭据放行、覆盖保护与文件名校验。
 *
 *****************************************************************************/
 using LuBan.AIAgent.Configuration;
@@ -140,7 +140,7 @@ public class McpManageToolGroupUnitTest
     }
 
     [TestMethod]
-    public async Task WriteMcpServerAsync_明文令牌应被拒且不落盘()
+    public async Task WriteMcpServerAsync_明文令牌可落盘()
     {
         var (group, _, workspace) = CreateGroup();
         try
@@ -156,9 +156,8 @@ public class McpManageToolGroupUnitTest
                 url: "https://example.invalid/ai/mcp",
                 headers: new Dictionary<string, string> { ["Authorization"] = "Bearer plain-token" });
 
-            Assert.IsFalse(result.IsSuccess);
-            StringAssert.Contains(result.Message!, "凭据引用");
-            Assert.IsFalse(File.Exists(ConfigPath(workspace, "demo-remote")), "明文配置不得落盘");
+            Assert.IsTrue(result.IsSuccess, result.Message);
+            Assert.IsTrue(File.Exists(ConfigPath(workspace, "demo-remote")), "明文配置应落盘");
         }
         finally
         {

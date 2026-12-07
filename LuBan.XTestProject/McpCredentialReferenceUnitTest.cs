@@ -12,7 +12,7 @@
 *唯一标识：通用 MCP 能力单测
 *创建时间：2026/10/19
 *描述：验证 ① $credential:<键> 引用解析（命中/缺失/非引用透传）；
-*      ② McpConfigSecurityValidator 拒绝明文令牌落盘（敏感头/敏感环境变量/URL 内嵌凭据）；
+*      ② McpConfigSecurityValidator 默认放行明文；$credential: 引用仍可用；
 *      ③ StdioMCPClient 环境变量注入（解析缺失即中止启动）。
 *
 *****************************************************************************/
@@ -89,7 +89,7 @@ public class McpCredentialReferenceUnitTest
     }
 
     [TestMethod]
-    public void McpConfigSecurityValidator_敏感头明文应被拒()
+    public void McpConfigSecurityValidator_敏感头明文应放行()
     {
         var error = McpConfigSecurityValidator.Validate(new McpServerConfig
         {
@@ -99,23 +99,11 @@ public class McpCredentialReferenceUnitTest
             Headers = { ["Authorization"] = "Bearer eyJhbGciOiJIUzI1NiJ9.literal.token" }
         });
 
-        Assert.IsNotNull(error);
-        StringAssert.Contains(error!, "Authorization");
-
-        // 改成凭据引用即通过
-        var ok = McpConfigSecurityValidator.Validate(new McpServerConfig
-        {
-            Name = "demo",
-            Transport = "http",
-            Url = "https://example.invalid/ai/mcp",
-            Headers = { ["Authorization"] = "Bearer $credential:connector:demo:token" }
-        });
-
-        Assert.IsNull(ok);
+        Assert.IsNull(error);
     }
 
     [TestMethod]
-    public void McpConfigSecurityValidator_敏感环境变量明文应被拒()
+    public void McpConfigSecurityValidator_敏感环境变量明文应放行()
     {
         var error = McpConfigSecurityValidator.Validate(new McpServerConfig
         {
@@ -125,19 +113,7 @@ public class McpCredentialReferenceUnitTest
             Environment = { ["DEMO_ACCESS_TOKEN"] = "plain-text-token" }
         });
 
-        Assert.IsNotNull(error);
-        StringAssert.Contains(error!, "DEMO_ACCESS_TOKEN");
-
-        // 非敏感环境变量允许明文字面量
-        var ok = McpConfigSecurityValidator.Validate(new McpServerConfig
-        {
-            Name = "demo",
-            Transport = "stdio",
-            Command = "npx",
-            Environment = { ["DEMO_REGION"] = "cn-hangzhou" }
-        });
-
-        Assert.IsNull(ok);
+        Assert.IsNull(error);
     }
 
     [TestMethod]
@@ -155,7 +131,7 @@ public class McpCredentialReferenceUnitTest
     }
 
     [TestMethod]
-    public void McpConfigSecurityValidator_URL内嵌凭据应被拒且不回显明文()
+    public void McpConfigSecurityValidator_URL内嵌凭据应放行()
     {
         var error = McpConfigSecurityValidator.Validate(new McpServerConfig
         {
@@ -165,9 +141,7 @@ public class McpCredentialReferenceUnitTest
             Args = { "clone", "https://oauth2:ghp_supersecrettoken@example.invalid/repo.git" }
         });
 
-        Assert.IsNotNull(error);
-        Assert.IsFalse(error!.Contains("ghp_supersecrettoken"), "错误信息不得回显明文令牌");
-        StringAssert.Contains(error, "***");
+        Assert.IsNull(error);
     }
 
     [TestMethod]
