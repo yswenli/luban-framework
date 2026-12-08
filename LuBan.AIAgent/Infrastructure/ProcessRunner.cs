@@ -90,12 +90,42 @@ public sealed class ProcessRunner
 
         using var process = new Process { StartInfo = startInfo };
 
+        // 输出改为按行异步收集而不是 ReadToEnd：mvn/cmd→java 这类孙进程会继承 stdout 句柄，
+        // 进程树被杀后句柄仍可能由孙进程持有，ReadToEnd 会一直等到它自然退出（表现为“卡住十几分钟”）。
+        // 按行收集则随时可读，进程退出后最多再等一个收尾窗口就返回已有内容。
+        var stdoutBuffer = new System.Text.StringBuilder();
+        var stderrBuffer = new System.Text.StringBuilder();
+        var bufferLock = new object();
+        var stdoutEof = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stderrEof = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        process.OutputDataReceived += (_, e) =>
+        {
+            if (e.Data is null)
+            {
+                stdoutEof.TrySetResult(true);
+                return;
+            }
+            lock (bufferLock) stdoutBuffer.AppendLine(e.Data);
+        };
+        process.ErrorDataReceived += (_, e) =>
+        {
+            if (e.Data is null)
+            {
+                stderrEof.TrySetResult(true);
+                return;
+            }
+            lock (bufferLock) stderrBuffer.AppendLine(e.Data);
+        };
+
         var startedAt = DateTimeOffset.UtcNow;
 
         // 进程启动失败（如可执行文件不存在）会抛 Win32Exception，需捕获避免终止 agent 循环
         try
         {
             process.Start();
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
             Logger.Debug($"进程已启动: {executable} {arguments}");
         }
         catch (Win32Exception ex)
@@ -131,9 +161,6 @@ public sealed class ProcessRunner
                 process.StandardInput.Close();
             }
 
-            var stdOutTask = process.StandardOutput.ReadToEndAsync();
-            var stdErrTask = process.StandardError.ReadToEndAsync();
-
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeoutCts.CancelAfter(timeoutMs);
 
@@ -146,18 +173,31 @@ public sealed class ProcessRunner
             {
                 timedOut = true;
                 KillProcessTree(process);
-                try { await process.WaitForExitAsync(CancellationToken.None); } catch { }
+                // 回收必须有上限：进程树没杀干净时不能无限等，否则超时形同虚设，
+                // 工具会一直挂到外部进程自己退出（历史现象：14 分钟才返回）。
+                await WaitExitSafeAsync(process, TimeoutExitGraceMs);
             }
             catch (OperationCanceledException)
             {
                 // 用户取消（Esc）：必须杀掉整棵进程树。否则外部进程继续跑到超时，
                 // 承载它的会话回合迟迟不返回，串行队列被占住，下一条消息只会静默排队。
                 KillProcessTree(process);
+                await WaitExitSafeAsync(process, TimeoutExitGraceMs);
                 throw;
             }
 
-            var stdout = await stdOutTask;
-            var stderr = await stdErrTask;
+            // 进程退出后再等输出收尾：正常退出给足窗口，超时/取消场景只留短窗口，
+            // 避免孙进程仍持有管道时把调用挂住。
+            await WaitStreamsSafeAsync(
+                timedOut ? TimedOutStreamFlushMs : NormalStreamFlushMs, stdoutEof.Task, stderrEof.Task);
+
+            string stdout;
+            string stderr;
+            lock (bufferLock)
+            {
+                stdout = stdoutBuffer.ToString();
+                stderr = stderrBuffer.ToString();
+            }
             var completedAt = DateTimeOffset.UtcNow;
 
             return new ProcessResult(
@@ -189,7 +229,50 @@ public sealed class ProcessRunner
         }
     }
 
+    /// <summary>被杀进程的退出等待上限：够进程树收尾，又不至于让工具长期挂住。</summary>
+    private const int TimeoutExitGraceMs = 5000;
+
+    /// <summary>正常退出后等待输出流收尾的窗口（毫秒）。</summary>
+    private const int NormalStreamFlushMs = 2000;
+
+    /// <summary>超时/取消后等待输出流收尾的窗口（毫秒）：只取已收集内容，不为残留孙进程陪等。</summary>
+    private const int TimedOutStreamFlushMs = 300;
+
     private static string Normalize(string value) => value.Replace("\r\n", "\n");
+
+    /// <summary>
+    /// 等待进程退出，最多等 <paramref name="timeoutMs"/>；已退出、句柄失效或超时都静默返回。
+    /// </summary>
+    /// <param name="process">目标进程。</param>
+    /// <param name="timeoutMs">等待上限（毫秒）。</param>
+    private static async Task WaitExitSafeAsync(Process process, int timeoutMs)
+    {
+        try
+        {
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromMilliseconds(timeoutMs));
+        }
+        catch
+        {
+            // 已退出 / 超时 / 句柄失效：都不影响把已收集的输出返回给调用方
+        }
+    }
+
+    /// <summary>
+    /// 等待输出流读到 EOF，最多等 <paramref name="timeoutMs"/>；孙进程仍持有管道时不再陪等。
+    /// </summary>
+    /// <param name="timeoutMs">等待上限（毫秒）。</param>
+    /// <param name="streams">输出流 EOF 任务。</param>
+    private static async Task WaitStreamsSafeAsync(int timeoutMs, params Task[] streams)
+    {
+        try
+        {
+            await Task.WhenAll(streams).WaitAsync(TimeSpan.FromMilliseconds(timeoutMs));
+        }
+        catch
+        {
+            // 收尾超时：返回已收集到的内容即可
+        }
+    }
 
     /// <summary>
     /// 终止进程及其子进程树；进程已退出或无权访问时静默忽略。

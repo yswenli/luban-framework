@@ -172,6 +172,15 @@ public class FileSystemToolGroup
 
     private static IEnumerable<string> EnumerateFilesSafe(string rootPath, CancellationToken cancellationToken = default)
     {
+        // 根路径本身是文件时直接返回它。模型经常把「文件路径」传给「搜索根目录」，
+        // 而 Directory.EnumerateFiles(文件) 会抛 IOException「参数错误」，导致整轮搜索直接失败
+        // （历史现象：日志里 搜索内容异常：IO 错误，参数是 .java 文件路径，模型据此误判环境不可用）。
+        if (File.Exists(rootPath))
+        {
+            yield return rootPath;
+            yield break;
+        }
+
         var dirs = new Queue<string>();
         dirs.Enqueue(rootPath);
 
@@ -223,10 +232,13 @@ public class FileSystemToolGroup
                 }
             }
 
-            IEnumerable<string> subDirs;
+            // 子目录同样在 try 内物化：EnumerateDirectories 是惰性枚举，
+            // 只 catch 创建枚举器会把"迭代中途才抛错"（超长路径/重解析点/中文路径）漏到 foreach 外，
+            // 一处坏目录就让整轮搜索整体失败。
+            List<string> subDirList;
             try
             {
-                subDirs = Directory.EnumerateDirectories(current);
+                subDirList = new List<string>(Directory.EnumerateDirectories(current));
             }
             catch (UnauthorizedAccessException ex)
             {
@@ -244,7 +256,7 @@ public class FileSystemToolGroup
                 continue;
             }
 
-            foreach (var subDir in subDirs)
+            foreach (var subDir in subDirList)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var name = Path.GetFileName(subDir);
@@ -1203,6 +1215,17 @@ public class FileSystemToolGroup
         }
         // 确认等待期间可能已被取消，重耗时操作不要再启动
         cancellationToken.ThrowIfCancellationRequested();
+
+        // 根路径既不是文件也不是目录：直接给出可执行提示，不要把「参数错误」这类底层异常原样丢给模型。
+        // 路径是「文件」是合法输入（按单文件搜索），只有两种都不是才需要纠正调用方。
+        if (!File.Exists(rootPath) && !Directory.Exists(rootPath))
+        {
+            Logger.Warn($"Grep 根路径无效（既非文件也非目录）: {rootPath}");
+            return ToolResult.Fail<string>(
+                $"路径无效: {rootPath}。该路径既不是文件也不是目录。"
+                + "rootPath 需要是目录（会递归搜索）；若只想搜一个文件，传它所在的目录并用 filePattern 过滤，"
+                + "或直接用 ReadFile 读取该文件。");
+        }
 
         try
         {

@@ -252,9 +252,31 @@ public class SessionMessage
     public int? DurationMs { get; set; }
 
     /// <summary>
+    /// 消息状态，取值见 <see cref="SessionMessageStatus"/>；<c>null</c> 表示正常完成。
+    /// </summary>
+    public string? Status { get; set; }
+
+    /// <summary>
     /// 创建时间
     /// </summary>
     public DateTime CreatedAt { get; set; }
+}
+
+/// <summary>
+/// 会话消息状态常量。
+/// </summary>
+public static class SessionMessageStatus
+{
+    /// <summary>
+    /// 轮次被中断：内容是这一轮已产出的部分，仅供历史回放。
+    /// </summary>
+    /// <remarks>
+    /// 中断轮次不会走正常的收尾落库，内容原本只活在前端气泡里：刷新即消失，
+    /// 用户重发同一句时又会从同一份历史生成内容相同的新气泡。落库时打上该状态，
+    /// 历史因此成为唯一真值。进入模型上下文时由 <see cref="SessionChatHistoryProvider"/>
+    /// 只回放正文并标注「本轮被中断」——工具调用没有配对结果，一律不回放。
+    /// </remarks>
+    public const string Interrupted = "interrupted";
 }
 
 /// <summary>

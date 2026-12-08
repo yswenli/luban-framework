@@ -32,6 +32,12 @@ internal static class FragmentedTextNormalizer
     /// <summary>判定为「被切碎」所需的最少碎片段落数。</summary>
     private const int MinFragments = 2;
 
+    /// <summary>「极短残句」的字符数上限：正常写作不会有一两个字的独立段落，被空行隔开即为切碎证据。</summary>
+    private const int TinyFragmentLength = 2;
+
+    /// <summary>以这些符号结尾的行按代码行处理，不作极短残句证据。</summary>
+    private const string CodeTailCharacters = "{};]";
+
     /// <summary>句末标点：其后出现的空行是真实段落边界。</summary>
     private const string SentenceTerminators = "。！？；：…!?;:）)」』】》”’\"";
 
@@ -57,25 +63,82 @@ internal static class FragmentedTextNormalizer
     }
 
     /// <summary>
-    /// 判断文本是否被流式空行切碎：段落数足够多，且其中至少有两个「短正文段落」。
-    /// 代码块内容不参与判定。
+    /// 判断文本是否被流式空行切碎。代码块内容不参与判定。
     /// </summary>
+    /// <remarks>
+    /// 三条判据任一成立即算切碎，覆盖实测出现的三种形态：
+    /// 整段重度碎片（段落多且短段多）、一条回复只被切了几处（短段占比过半）、
+    /// 以及只有一处切点但切出了极短残句（如「4」+「处主要代码已修改完成。」）。
+    /// </remarks>
     internal static bool LooksFragmented(string? text)
     {
         if (string.IsNullOrEmpty(text) || text.IndexOf('\n') < 0)
             return false;
 
         var parts = SplitParts(StripFencedBlocks(text));
-        if (parts.Count < MinParts)
-            return false;
-
         var fragments = 0;
         foreach (var part in parts)
         {
-            if (part.Length > FragmentMaxLength || IsBlockPart(part))
+            if (part.Length <= FragmentMaxLength && !IsBlockPart(part))
+                fragments++;
+        }
+
+        // 整段重度碎片
+        if (parts.Count >= MinParts && fragments >= MinFragments)
+            return true;
+
+        // 短段但过半是碎片：整段只有两三处切点、段落数到不了 MinParts
+        if (fragments >= MinFragments && fragments * 2 >= parts.Count)
+            return true;
+
+        // 单处切点：切出了极短残句
+        return HasTinyFragmentAtSentenceMiddle(text);
+    }
+
+    /// <summary>
+    /// 判断是否存在「极短残句被空行隔开」：一两个字的独立行、出现在句子中间（上一行未收尾、下一行非块级）。
+    /// </summary>
+    private static bool HasTinyFragmentAtSentenceMiddle(string text)
+    {
+        var fences = FindFencedBlocks(text);
+        var inInlineCode = BuildInlineCodeMap(text, fences);
+
+        foreach (Match match in BlankLineRun.Matches(text))
+        {
+            var start = match.Index;
+            if (InsideAny(fences, start))
                 continue;
-            if (++fragments >= MinFragments)
-                return true;
+
+            var prevLineStart = FirstNonSpaceOfLine(text, start - 1);
+            if (prevLineStart < 0)
+                continue;
+
+            var prevLineEnd = start;
+            while (prevLineEnd > prevLineStart && (text[prevLineEnd - 1] == ' ' || text[prevLineEnd - 1] == '\t'))
+                prevLineEnd--;
+
+            var lineLength = prevLineEnd - prevLineStart;
+            if (lineLength <= 0 || lineLength > TinyFragmentLength)
+                continue;
+
+            var tail = text[prevLineEnd - 1];
+            if (SentenceTerminators.IndexOf(tail) >= 0 || CodeTailCharacters.IndexOf(tail) >= 0)
+                continue;
+
+            // 行内代码里的空行不是正文碎片
+            if (inInlineCode[prevLineStart] || inInlineCode[prevLineEnd - 1])
+                continue;
+
+            if (IsBlockStart(text, prevLineStart))
+                continue;
+
+            var nextIndex = match.Index + match.Length;
+            while (nextIndex < text.Length && (text[nextIndex] == ' ' || text[nextIndex] == '\t'))
+                nextIndex++;
+            if (nextIndex >= text.Length || IsBlockStart(text, nextIndex))
+                continue;
+
+            return true;
         }
 
         return false;
@@ -120,9 +183,11 @@ internal static class FragmentedTextNormalizer
                 continue;
             }
 
-            // 无空格的情况下直接拼接；英文单词相接时补一个空格（行内代码里不补，避免破坏路径与标识符）
+            // 无空格的情况下直接拼接：英文单词相接补一个空格；数字相接不补，避免把「462」还原成「4 62」
+            // （行内代码里一律不补，避免破坏路径与标识符）
             if (start > 0 && !inInlineCode[start - 1]
-                && char.IsAsciiLetterOrDigit(prev) && char.IsAsciiLetterOrDigit(next))
+                && char.IsAsciiLetterOrDigit(prev) && char.IsAsciiLetterOrDigit(next)
+                && !(char.IsAsciiDigit(prev) && char.IsAsciiDigit(next)))
                 sb.Append(' ');
         }
 

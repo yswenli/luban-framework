@@ -43,6 +43,9 @@ public class SessionChatHistoryProvider : ChatHistoryProvider
     /// <summary>单条 user 消息内图片重放的总字节上限（20MB），超过则本条消息的图片全部降级为占位文本。</summary>
     private const long MaxReplayImageBytes = 20L * 1024 * 1024;
 
+    /// <summary>中断轮次回放进上下文的正文上限：只保留开头，超出部分丢弃并标注。</summary>
+    private const int MaxInterruptedReplayChars = 2000;
+
     /// <summary>图片回退源文件时按扩展名解析真实 MIME。</summary>
     private static readonly Attachments.DefaultAttachmentProcessor _mediaTypeResolver = new();
 
@@ -94,7 +97,9 @@ public class SessionChatHistoryProvider : ChatHistoryProvider
 
         var active = (await _sessionManager.GetActiveMessagesAsync(sessionId)).ToList();
 
-        // 分离摘要消息与正文消息（摘要在库中按 CreateTime 排序，位置不固定）
+        // 分离摘要消息与正文消息（摘要在库中按 CreateTime 排序，位置不固定）。
+        // 中断轮次保留在序列里：整条丢弃会留下「用户说了话、助手没回」的悬空轮次，
+        // 重发「继续」时模型只能把同一段内容从头再跑一遍；改由 BuildHistoryAsync 转成带中断标记的 assistant 消息。
         var summaries = active.Where(m => m.Role == "summary").OrderByDescending(m => m.Id).ToList();
         var messages = active.Where(m => m.Role != "summary").ToList();
         SessionMessage? latestSummary = summaries.FirstOrDefault();
@@ -270,25 +275,16 @@ public class SessionChatHistoryProvider : ChatHistoryProvider
 
         if (context.ResponseMessages == null) return;
 
-        // 流式通道可能在句子中间插入空行（把一句正文按帧切碎），落库前先收拢碎片空行，
-        // 否则前端按 Markdown 渲染会把一句话摊成十几个段落。正常文档原样保留。
-        // 判定在整段正文上做，各自正文再逐段收拢：保证正文列 == 段落列拼接，两列口径一致。
-        var textContents = context.ResponseMessages
-            .SelectMany(m => m.Contents?.OfType<TextContent>() ?? Enumerable.Empty<TextContent>())
-            .ToList();
-        var rawResponseText = string.Concat(textContents.Select(c => c.Text));
-        var fragmentsNormalized = FragmentedTextNormalizer.LooksFragmented(rawResponseText);
-        var responseText = fragmentsNormalized
-            ? string.Concat(textContents.Select(c => FragmentedTextNormalizer.Normalize(c.Text, force: true)))
-            : rawResponseText;
-        // 提取 AI 思考内容（reasoning），持久化以便切换会话后恢复展示
-        var thinkingText = string.Concat(context.ResponseMessages
-            .SelectMany(m => m.Contents?.OfType<TextReasoningContent>() ?? Enumerable.Empty<TextReasoningContent>())
-            .Select(c => c.Text));
+        // 段落是正文与思考的唯一真相源：先按顺序合并同类型段并逐段收拢碎片空行，
+        // 再由它拼出 Content 列与思考列，三处口径天然一致（跨 Content 边界的空行也能处理）。
+        var segments = BuildSegments(context.ResponseMessages);
+        var responseText = string.Concat(segments.Where(s => s.Kind == SegmentKinds.Text).Select(s => s.Text));
+        var thinkingText = string.Concat(segments.Where(s => s.Kind == SegmentKinds.Thinking).Select(s => s.Text));
+        var segmentsJson = segments.Count == 0
+            ? null
+            : System.Text.Json.JsonSerializer.Serialize(segments, SegmentJsonOptions);
         // 提取本轮工具调用（名称/调用ID/参数），持久化以便事后定位"模型漏传参数"等调用问题
         var toolCallsJson = SerializeToolCalls(context.ResponseMessages);
-        // 提取本轮有序段落（思考/正文/工具调用按 Contents 原始顺序），供前端按时间铺开回放
-        var segmentsJson = SerializeSegments(context.ResponseMessages, fragmentsNormalized);
         if (!string.IsNullOrWhiteSpace(responseText))
         {
             // 真实用量优先：本轮采集到 usage 时用其 token 与耗时；否则退回文本估算（耗时仍可用）
@@ -340,6 +336,10 @@ public class SessionChatHistoryProvider : ChatHistoryProvider
     private async Task<ChatMessage> RebuildMessageAsync(
         SessionMessage m, bool isUser, int userTurnsFromEnd, CancellationToken ct)
     {
+        // 中断轮次：只回放正文，并在尾部标注本轮被截断；工具调用没有配对结果，一律不带进上下文
+        if (IsInterrupted(m))
+            return new ChatMessage(ChatRole.Assistant, BuildInterruptedReplay(m.Content));
+
         var role = MapRole(m.Role);
         if (!isUser || string.IsNullOrWhiteSpace(m.Attachments))
             return new ChatMessage(role, m.Content);
@@ -467,22 +467,18 @@ public class SessionChatHistoryProvider : ChatHistoryProvider
 
     /// <summary>
     /// 提取本轮响应的有序段落（思考 / 正文 / 工具调用按 Contents 原始顺序），
-    /// 序列化为 JSON 供前端按时间铺开回放。
+    /// 逐段收拢碎片空行；正文列与思考列由这些段落拼接得出。
     /// </summary>
     /// <param name="responseMessages">本轮响应消息。</param>
-    /// <param name="normalizeTextFragments">
-    /// 是否收拢正文段落的碎片空行。整段正文已判定为被流式空行切碎时传 true，
-    /// 保证正文列与段落列按同一口径落库。
-    /// </param>
-    private string? SerializeSegments(IEnumerable<ChatMessage>? responseMessages, bool normalizeTextFragments)
+    private List<SessionMessageSegment> BuildSegments(IEnumerable<ChatMessage>? responseMessages)
     {
+        var segments = new List<SessionMessageSegment>();
         if (responseMessages == null)
-            return null;
+            return segments;
 
         // 思考区间耗时按发生顺序与段落一一对应（Frame 侧与段落侧都按「连续同类型合并」口径）
         var thinkingDurations = _turnMetrics?.ThinkingDurationsMs;
         var thinkingIndex = 0;
-        var segments = new List<SessionMessageSegment>();
         foreach (var message in responseMessages)
         {
             if (message.Contents == null)
@@ -527,19 +523,16 @@ public class SessionChatHistoryProvider : ChatHistoryProvider
             }
         }
 
-        // 正文段落与 Content 列同口径：整段已判定被切碎时，逐段收拢碎片空行
-        if (normalizeTextFragments)
+        // 逐段独立判定：一段回复只被切了几处时，整段判定会漏；按段各自收拢后，
+        // 正文列与思考列再由这些段落拼接，三处口径天然一致。
+        for (var i = 0; i < segments.Count; i++)
         {
-            for (var i = 0; i < segments.Count; i++)
-            {
-                if (segments[i].Kind == SegmentKinds.Text && segments[i].Text is { Length: > 0 } segmentText)
-                    segments[i] = segments[i] with { Text = FragmentedTextNormalizer.Normalize(segmentText, force: true) };
-            }
+            if (segments[i].Kind is SegmentKinds.Text or SegmentKinds.Thinking
+                && segments[i].Text is { Length: > 0 } segmentText)
+                segments[i] = segments[i] with { Text = FragmentedTextNormalizer.Normalize(segmentText) };
         }
 
-        return segments.Count == 0
-            ? null
-            : System.Text.Json.JsonSerializer.Serialize(segments, SegmentJsonOptions);
+        return segments;
     }
 
     /// <summary>追加文本段落；与末段同类型时并入，保持「一段连续的思考 / 正文」。</summary>
@@ -557,6 +550,34 @@ public class SessionChatHistoryProvider : ChatHistoryProvider
     }
 
     private static int EstimateTokens(string text) => Math.Max(1, text.Length / 4);
+
+    /// <summary>是否为被中断的轮次（只落库了部分输出）。</summary>
+    private static bool IsInterrupted(SessionMessage message)
+        => string.Equals(message.Status, SessionMessageStatus.Interrupted, StringComparison.Ordinal);
+
+    /// <summary>
+    /// 把中断轮次重建为 assistant 消息：保留中断前已输出的正文，尾部标注「本轮被截断、工具结果未知」。
+    /// 目的是让模型接着往下写，而不是拿同一份历史从头重跑；工具调用不回放，避免出现没有结果的孤立调用。
+    /// </summary>
+    private static string BuildInterruptedReplay(string? content)
+    {
+        const string tail = "\n\n[本轮回复被中断] 以上内容在中断（用户停止或连接断开）时被截断，本轮并未完成；"
+            + "其中提到的工具调用结果未知，不要假定已经成功。";
+
+        var text = content?.Trim() ?? "";
+        if (text.Length == 0)
+            return "[本轮回复被中断] 上一轮在产出正文前就被中断（用户停止或连接断开），若其中有工具调用，其结果未知。";
+
+        if (text.Length > MaxInterruptedReplayChars)
+        {
+            // 别把代理对劈成两半，否则会产出非法 UTF-16
+            var cut = MaxInterruptedReplayChars;
+            if (char.IsHighSurrogate(text[cut - 1])) cut--;
+            text = text[..cut] + "\n（后续内容被截断）";
+        }
+
+        return text + tail;
+    }
 
     private static ChatRole MapRole(string role) => role switch
     {

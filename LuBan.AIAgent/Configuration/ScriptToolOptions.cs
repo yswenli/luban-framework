@@ -57,6 +57,12 @@ public class ScriptToolOptions
     public int DefaultTimeout { get; set; } = 120000;
 
     /// <summary>
+    /// 单次调用允许申请的超时上限（毫秒）。工具参数 <c>timeoutMs</c> 会收敛到 [1000, MaxTimeout]，
+    /// 防止模型传入过大值把一次调用挂住整个回合。默认 1200000（20 分钟），足够长编译。
+    /// </summary>
+    public int MaxTimeout { get; set; } = 1200000;
+
+    /// <summary>
     /// 单会话同时存活的后台进程上限（<c>Bash</c> 的 <c>runInBackground</c>）。默认 8。
     /// </summary>
     public int MaxBackgroundProcesses { get; set; } = 8;

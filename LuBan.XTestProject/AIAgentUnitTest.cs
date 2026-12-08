@@ -359,6 +359,62 @@ public class AIAgentUnitTest
     }
 
     /// <summary>
+    /// timeoutMs 必须真正生效：默认超时很长时，显式传入的小超时要先触发，
+    /// 且超时后不能陪等被杀的残留进程（否则调用会挂到命令自然结束）。
+    /// </summary>
+    [TestMethod]
+    public async Task TestScriptTool_TimeoutMsOverridesDefault()
+    {
+        var context = new ToolConfirmationContext { Mode = ToolPermissionMode.BypassPermissions };
+        var confirmation = new ToolConfirmationService(context);
+        using var lua = new LuaScriptRunner();
+        var group = new ScriptToolGroup(
+            new ScriptToolOptions { Shell = string.Empty, DefaultTimeout = 60000 },
+            new ProcessRunner(),
+            lua,
+            new ShellEnvironmentDetector(),
+            confirmation);
+
+        var longRunning = OperatingSystem.IsWindows()
+            ? "'BEFORE-TIMEOUT'; Start-Sleep -Seconds 10"
+            : "echo BEFORE-TIMEOUT; sleep 10";
+
+        var startedAt = DateTimeOffset.UtcNow;
+        var result = await group.RunShellAsync(longRunning, timeoutMs: 3000);
+        var elapsed = DateTimeOffset.UtcNow - startedAt;
+
+        Assert.IsTrue(result.IsSuccess, result.Message);
+        Assert.IsTrue(result.Data!.Contains("\"timedOut\":true"), "小超时未生效：默认 60s 优先级压过了传入的 timeoutMs");
+        Assert.IsTrue(elapsed < TimeSpan.FromSeconds(8), $"超时后仍在陪等残留进程：{elapsed.TotalSeconds:F1}s");
+        Assert.IsTrue(ReadStdout(result.Data!).Contains("BEFORE-TIMEOUT"), "超时后应把已产生的输出一并返回");
+    }
+
+    /// <summary>
+    /// timeoutMs 收敛：模型传入超大值时按 MaxTimeout 截断，不能让它把回合挂住。
+    /// </summary>
+    [TestMethod]
+    public void TestScriptTool_TimeoutMsIsClampedByMaxTimeout()
+    {
+        var resolver = typeof(ScriptToolGroup).GetMethod("ResolveTimeoutMs",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        Assert.IsNotNull(resolver, "ResolveTimeoutMs 不存在");
+
+        var context = new ToolConfirmationContext { Mode = ToolPermissionMode.BypassPermissions };
+        var confirmation = new ToolConfirmationService(context);
+        using var lua = new LuaScriptRunner();
+        var group = new ScriptToolGroup(
+            new ScriptToolOptions { Shell = string.Empty, DefaultTimeout = 120000, MaxTimeout = 600000 },
+            new ProcessRunner(),
+            lua,
+            new ShellEnvironmentDetector(),
+            confirmation);
+
+        Assert.AreEqual(600000, (int)resolver.Invoke(group, [1200000])!, "超过 MaxTimeout 时应截断");
+        Assert.AreEqual(1000, (int)resolver.Invoke(group, [1])!, "过小的值应收敛到 1s 下限");
+        Assert.AreEqual(120000, (int)resolver.Invoke(group, [null])!, "未传时应回落到默认超时");
+    }
+
+    /// <summary>
     /// 取消链路端到端（框架层）：宿主 InvokeAsync 时传入的取消令牌必须能穿透 AIFunction
     /// 注入到工具方法，进而终止正在执行的外部进程 —— 这是 Esc 能真正中断长命令的前提。
     /// </summary>

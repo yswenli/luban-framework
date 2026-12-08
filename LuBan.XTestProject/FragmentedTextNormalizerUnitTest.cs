@@ -63,6 +63,16 @@ public class FragmentedTextNormalizerUnitTest
         Assert.AreEqual(expected, FragmentedTextNormalizer.Normalize(input));
     }
 
+    /// <summary>数字被空行切开时直接拼接，不补空格：不能把「462」还原成「4 62」。</summary>
+    [TestMethod]
+    public void Normalize_Rejoins_Split_Number_Without_Space()
+    {
+        const string input = "The build passed with 4\n\n62 insertions in\n\n13 files\n\nand\n\nno warnings\n\nat all";
+        const string expected = "The build passed with 462 insertions in 13 files and no warnings at all";
+
+        Assert.AreEqual(expected, FragmentedTextNormalizer.Normalize(input));
+    }
+
     [TestMethod]
     public void Normalize_Single_Line_Returns_Same_Instance()
     {
@@ -105,10 +115,46 @@ public class FragmentedTextNormalizerUnitTest
     [TestMethod]
     public void Normalize_Force_Skips_Fragmentation_Gate()
     {
-        const string input = "第一\n\n段"; // 段数不足，默认判定不会出手
+        const string input = "已经完成了第一部分内容\n\n接着做第二部分内容"; // 无碎片特征，默认判定不出手
 
         Assert.AreSame(input, FragmentedTextNormalizer.Normalize(input));
-        Assert.AreEqual("第一段", FragmentedTextNormalizer.Normalize(input, force: true));
+        Assert.AreEqual("已经完成了第一部分内容接着做第二部分内容", FragmentedTextNormalizer.Normalize(input, force: true));
+    }
+
+    /// <summary>
+    /// 整段只有一处切点时也要收拢：段落数到不了门槛，但切出了「4」这种孤立的极短残句。
+    /// </summary>
+    [TestMethod]
+    public void Normalize_Collapses_When_Only_One_Split_Point()
+    {
+        const string input = "4\n\n处主要代码已修改完成。\n\n现在查看现有单测的写法，然后补充断言。";
+        const string expected = "4处主要代码已修改完成。\n\n现在查看现有单测的写法，然后补充断言。";
+
+        Assert.IsTrue(FragmentedTextNormalizer.LooksFragmented(input));
+        Assert.AreEqual(expected, FragmentedTextNormalizer.Normalize(input));
+    }
+
+    /// <summary>
+    /// 段落数不足门槛、但过半段落都是碎片时也要收拢（一条回复只被切了几处）。
+    /// </summary>
+    [TestMethod]
+    public void Normalize_Collapses_When_Most_Parts_Are_Fragments()
+    {
+        const string input = "文档\n\n已更新完成\n\n。现在重跑\n\n测试来验证\n\n改动。";
+        const string expected = "文档已更新完成。现在重跑测试来验证改动。";
+
+        Assert.AreEqual(expected, FragmentedTextNormalizer.Normalize(input));
+    }
+
+    /// <summary>代码行与正常英文短句不能被当作「极短残句」误收拢。</summary>
+    [TestMethod]
+    public void Normalize_Keeps_Code_Line_And_English_Sentence_Split()
+    {
+        const string codeLine = "}\n\n@Override\npublic void Run()";
+        const string english = "Good.\n\nNow let me run the tests.";
+
+        Assert.AreSame(codeLine, FragmentedTextNormalizer.Normalize(codeLine));
+        Assert.AreSame(english, FragmentedTextNormalizer.Normalize(english));
     }
 
     [TestMethod]

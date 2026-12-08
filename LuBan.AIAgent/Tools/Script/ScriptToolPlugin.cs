@@ -192,7 +192,7 @@ public class ScriptToolGroup
     /// <param name="workingDirectory">工作目录（可选）</param>
     /// <param name="cancellationToken">取消令牌（由框架注入）。按 Esc 取消时须终止外部进程，否则残留进程会占住会话回合。</param>
     /// <returns>执行结果</returns>
-    [Description("执行 Shell 命令。执行环境自动探测（Windows 优先 pwsh > powershell > cmd，类 Unix 优先 bash），返回值中的 shell/shellPath/platform 字段会告知实际使用的解释器；命令请按该解释器语法编写（工具名虽为 Bash，Windows 下通常是 pwsh，不要假设存在 bash 专属语法）。若因 bash 专属写法失败，返回结果会附带 syntaxHint（命中片段 + 原因 + 等价写法）并给出纠正提示：请按提示改写后重试，不要原样重复执行。长驻进程（本地 HTTP 服务、watcher 等）用 runInBackground=true 启动：调用会立即返回 shellId 与 pid，进程不随回合结束而终止；之后用 BashOutput 读取增量输出，用 KillShell 结束。")]
+    [Description("执行 Shell 命令。执行环境自动探测（Windows 优先 pwsh > powershell > cmd，类 Unix 优先 bash），返回值中的 shell/shellPath/platform 字段会告知实际使用的解释器；命令请按该解释器语法编写（工具名虽为 Bash，Windows 下通常是 pwsh，不要假设存在 bash 专属语法）。若因 bash 专属写法失败，返回结果会附带 syntaxHint（命中片段 + 原因 + 等价写法）并给出纠正提示：请按提示改写后重试，不要原样重复执行。timeoutMs 可覆盖默认超时（毫秒，最小 1000，上限见宿主配置），超时后命令会被终止并把已产生的输出一并返回；编译/测试等长命令优先拆小，或改用 runInBackground=true 配合 BashOutput 轮询。长驻进程（本地 HTTP 服务、watcher 等）用 runInBackground=true 启动：调用会立即返回 shellId 与 pid，进程不随回合结束而终止；之后用 BashOutput 读取增量输出，用 KillShell 结束。")]
     [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", 
         Justification = "JSON 序列化仅用于简单结果类型，已通过 JsonSerializerOptions 处理")]
     /// <summary>
@@ -202,16 +202,21 @@ public class ScriptToolGroup
     /// <param name="workingDirectory">命令的工作目录；为空时用默认目录。</param>
     /// <param name="runInBackground">
     /// 是否后台执行。为 true 时命令启动后立即返回（shellId/pid），进程存活到 KillShell、自身退出或宿主退出；
-    /// 输出通过 BashOutput 按增量读取。
+    /// 输出通过 BashOutput 按增量读取。后台执行不受 <paramref name="timeoutMs"/> 约束。
+    /// </param>
+    /// <param name="timeoutMs">
+    /// 本次调用允许的执行时长（毫秒）。为空或 ≤0 时用配置的默认值；非空时收敛到 [1000, MaxTimeout]，
+    /// 避免模型传入超大值把一次调用挂死整个回合。
     /// </param>
     /// <param name="cancellationToken">取消令牌，取消时终止外部进程（后台执行不受此令牌影响）。</param>
     /// <returns>包含 shell、exitCode 与标准输出的工具结果。</returns>
     public async Task<ToolResult<string>> RunShellAsync(
         string command, string? workingDirectory = null, bool runInBackground = false,
-        CancellationToken cancellationToken = default)
+        int? timeoutMs = null, CancellationToken cancellationToken = default)
     {
         // 先解析工作目录，确认框里展示的就是实际执行目录
         var resolvedWorkingDirectory = ResolveWorkingDirectory(workingDirectory);
+        var effectiveTimeoutMs = ResolveTimeoutMs(timeoutMs);
 
         // 确认执行
         var outcome = await _confirmationService.EvaluateAsync(nameof(RunShellAsync), null,
@@ -219,7 +224,8 @@ public class ScriptToolGroup
             {
                 ["command"] = command,
                 ["workingDirectory"] = resolvedWorkingDirectory,
-                ["runInBackground"] = runInBackground
+                ["runInBackground"] = runInBackground,
+                ["timeoutMs"] = effectiveTimeoutMs
             });
         if (outcome == EnumConfirmationOutcome.Planned)
         {
@@ -268,7 +274,7 @@ public class ScriptToolGroup
                 shellCommand.Arguments ?? string.Empty,
                 resolvedWorkingDirectory,
                 stdin: null,
-                timeoutMs: _options.DefaultTimeout,
+                timeoutMs: effectiveTimeoutMs,
                 cancellationToken: cancellationToken,
                 argumentList: shellCommand.ArgumentList,
                 outputEncoding: Encoding.UTF8);
@@ -277,6 +283,12 @@ public class ScriptToolGroup
             // 模型可直接在下一轮改写重试，而不是从原始 stderr 里猜。
             var advice = ShellSyntaxAdvisor.Analyze(
                 environment, command, result.ExitCode, result.StandardError, result.TimedOut);
+
+            // 非语法类失败（退出码非 0 / 超时）没有 syntaxHint 时补一条可操作引导：
+            // 否则模型只看到原始 stderr，容易原样重跑或直接放弃，导致同一错误反复出现
+            var guidance = advice.Message
+                ?? BuildFailureGuidance(
+                    result.TimedOut, result.ExitCode, result.StandardError, environment.Name, effectiveTimeoutMs);
 
             return ToolResult.Ok<string>(new
             {
@@ -296,7 +308,7 @@ public class ScriptToolGroup
                     reason = h.Reason,
                     suggestion = h.Suggestion
                 }).ToArray()
-            }.ToJson(), advice.Message);
+            }.ToJson(), guidance);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -319,6 +331,67 @@ public class ScriptToolGroup
                 platform = environment.Platform
             }.ToJson());
         }
+    }
+
+    /// <summary>
+    /// 解析本次调用的生效超时：未指定时用配置默认值，指定时收敛到 [1000, MaxTimeout]。
+    /// 收敛是必须的：模型可能给出远超需要的值（如 1200000），一次调用就能把回合挂住。
+    /// </summary>
+    /// <param name="requested">模型传入的超时（毫秒），可为空。</param>
+    /// <returns>生效的超时（毫秒）。</returns>
+    private int ResolveTimeoutMs(int? requested)
+    {
+        var max = _options.MaxTimeout > 0 ? _options.MaxTimeout : 1200000;
+        var fallback = _options.DefaultTimeout > 0 ? _options.DefaultTimeout : 120000;
+        fallback = Math.Min(fallback, max);
+
+        if (requested is null or <= 0)
+        {
+            return fallback;
+        }
+
+        return Math.Clamp(requested.Value, 1000, max);
+    }
+
+    /// <summary>
+    /// 命令失败但未命中语法差异时，生成给模型的引导：定位原因 → 限定重试次数 → 仍失败则告知用户。
+    /// </summary>
+    /// <param name="timedOut">是否因超时被终止。</param>
+    /// <param name="exitCode">退出码。</param>
+    /// <param name="stderr">标准错误输出。</param>
+    /// <param name="shellName">实际解释器名称。</param>
+    /// <param name="timeoutMs">本工具的超时阈值（毫秒）。</param>
+    /// <returns>引导文案；命令成功时返回 <c>null</c>（保持原有结果不变）。</returns>
+    private static string? BuildFailureGuidance(
+        bool timedOut, int exitCode, string? stderr, string shellName, int timeoutMs)
+    {
+        if (!timedOut && exitCode == 0)
+        {
+            return null;
+        }
+
+        const string RetryRule =
+            "同一问题最多尝试 3 次，每次必须换一种改法，禁止原样重复同一条命令；"
+            + "3 次仍无法解决就停止重试，把失败现象、已尝试的改法和建议一并告诉用户，不要沉默或假装成功。";
+
+        if (timedOut)
+        {
+            return $"命令超过 {timeoutMs}ms 未结束已被终止（shell={shellName}）；已产生的输出已随结果返回，可据此判断卡在哪一步。"
+                + "请缩窄处理范围、拆分命令，或改用 runInBackground=true 启动后用 BashOutput 轮询；"
+                + "确需更长时限时可显式传 timeoutMs（受宿主上限约束），不要原样重跑同一条超时命令。" + RetryRule;
+        }
+
+        var detail = string.IsNullOrWhiteSpace(stderr) ? "（stderr 为空）" : stderr.Trim();
+        const int MaxDetail = 600;
+        if (detail.Length > MaxDetail)
+        {
+            detail = detail[..MaxDetail] + "…";
+        }
+
+        return $"命令执行失败（exitCode={exitCode}，shell={shellName}）。stderr：{detail}\n"
+            + "请先按 stderr 定位原因再调整参数重试：确认路径存在、引号与转义匹配当前解释器、"
+            + "参数顺序与工作目录（默认会话根）正确、编码一致；必要时换成更简单的等价命令。"
+            + RetryRule;
     }
 
     /// <summary>
