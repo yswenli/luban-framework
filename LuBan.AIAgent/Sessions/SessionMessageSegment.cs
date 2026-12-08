@@ -38,6 +38,17 @@ public sealed record SessionMessageSegment
     /// 旧数据或未采集到耗时为空。
     /// </summary>
     public int? DurationMs { get; init; }
+
+    /// <summary>
+    /// 工具调用结果：<c>done</c> / <c>failed</c> / <c>cancelled</c>；仅 tool 段落有值。
+    /// </summary>
+    /// <remarks>
+    /// 落库后可直接按它统计工具失败率；旧数据为空，表示未知。
+    /// </remarks>
+    public string? Status { get; init; }
+
+    /// <summary>工具失败原因（已截断）；仅 <see cref="Status"/> 为 failed/cancelled 时有值。</summary>
+    public string? Error { get; init; }
 }
 
 /// <summary>段落类型常量。</summary>

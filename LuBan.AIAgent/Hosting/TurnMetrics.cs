@@ -46,6 +46,24 @@ public sealed class TurnMetrics
     /// <summary>工具调用耗时（毫秒），按调用标识记录；同一调用重试时以最后一次为准。</summary>
     private readonly Dictionary<string, int> _toolDurationsMs = new(StringComparer.Ordinal);
 
+    /// <summary>工具调用结果（状态 + 失败原因），按调用标识记录。</summary>
+    private readonly Dictionary<string, ToolCallOutcome> _toolOutcomes = new(StringComparer.Ordinal);
+
+    /// <summary>工具调用结果状态常量：成功。</summary>
+    public const string ToolStatusDone = "done";
+
+    /// <summary>工具调用结果状态常量：失败。</summary>
+    public const string ToolStatusFailed = "failed";
+
+    /// <summary>工具调用结果状态常量：被用户停止/拒绝。</summary>
+    public const string ToolStatusCancelled = "cancelled";
+
+    /// <summary>工具调用结果状态常量：Plan 模式下仅记录、未执行。</summary>
+    public const string ToolStatusSkipped = "skipped";
+
+    /// <summary>失败原因在落库前的截断长度。</summary>
+    private const int MaxToolErrorChars = 200;
+
     /// <summary>是否为取消（用户中断）结束：取消时耗时照记，但用量可能不完整。</summary>
     public bool IsCancelled { get; private set; }
 
@@ -66,6 +84,7 @@ public sealed class TurnMetrics
             _thinkingDurationsMs.Clear();
             _toolStartedAt.Clear();
             _toolDurationsMs.Clear();
+            _toolOutcomes.Clear();
         }
     }
 
@@ -189,6 +208,42 @@ public sealed class TurnMetrics
         }
     }
 
+    /// <summary>记录工具调用的结果状态（成功 / 失败 / 被停止）；同一调用重试时以最后一次为准。</summary>
+    /// <param name="callId">调用标识。</param>
+    /// <param name="status">状态，取值见 <see cref="ToolStatusDone"/> / <see cref="ToolStatusFailed"/> / <see cref="ToolStatusCancelled"/>。</param>
+    /// <param name="error">失败原因；成功时为空。</param>
+    public void RecordToolOutcome(string callId, string status, string? error = null)
+    {
+        if (string.IsNullOrEmpty(callId)) return;
+
+        var normalizedStatus = status is ToolStatusFailed or ToolStatusCancelled or ToolStatusSkipped
+            ? status
+            : ToolStatusDone;
+        var boundedError = normalizedStatus == ToolStatusDone
+            ? null
+            : Truncate(error ?? "", MaxToolErrorChars);
+
+        lock (_gate)
+        {
+            _toolOutcomes[callId] = new ToolCallOutcome(normalizedStatus, boundedError);
+        }
+    }
+
+    /// <summary>取指定工具调用的结果；未记录（如落库早于结果帧）时返回 <c>null</c>。</summary>
+    /// <param name="callId">调用标识。</param>
+    public ToolCallOutcome? GetToolOutcome(string callId)
+    {
+        if (string.IsNullOrEmpty(callId)) return null;
+
+        lock (_gate)
+        {
+            return _toolOutcomes.TryGetValue(callId, out var outcome) ? outcome : null;
+        }
+    }
+
+    private static string? Truncate(string value, int maxLength)
+        => value.Length <= maxLength ? value : value[..maxLength] + "…";
+
     /// <summary>落定进行中的思考区间；调用方需持有 <see cref="_gate"/>。</summary>
     private void CloseThinkingLocked()
     {
@@ -238,3 +293,10 @@ public sealed class TurnMetrics
         }
     }
 }
+
+/// <summary>
+/// 一次工具调用的结果。
+/// </summary>
+/// <param name="Status">状态，取值见 <see cref="TurnMetrics.ToolStatusDone"/> / <see cref="TurnMetrics.ToolStatusFailed"/> / <see cref="TurnMetrics.ToolStatusCancelled"/>。</param>
+/// <param name="Error">失败原因（已截断）；成功时为 <c>null</c>。</param>
+public sealed record ToolCallOutcome(string Status, string? Error);

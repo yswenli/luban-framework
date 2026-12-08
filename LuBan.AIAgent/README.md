@@ -139,8 +139,8 @@ Skills、MCPs、Rules 采用三级优先级注册表模式；其中 Skill 允许
 | 工具组 | 分组名 | 核心能力 |
 |--------|--------|----------|
 | **浏览器工具** | `browser` | 导航、点击、输入、截图、获取内容、等待元素、获取 URL（基于 Playwright） |
-| **文件系统工具** | `filesystem` | 读取文本文件（按行分页，自动识别 UTF-8/GBK 等编码并原样回写）、读取表格（`ReadSpreadsheet`：`.xlsx`/`.csv`/`.tsv` 转 markdown、按工作表与行分页）、写入文件、编辑文件（精确字符串替换，支持单处/多处/全部替换）、列出目录、删除文件、删除目录、搜索文件（glob）、内容搜索（regex，跳过项显式提示）、创建目录、复制文件、移动文件、获取文件信息；工作区内直接放行，工作区外路径经用户确认后放行 |
-| **脚本执行工具** | `script` | 执行 Shell（运行环境自适应；失败时对 bash 专属写法附等价改写提示）、Lua（内嵌沙箱，无外部解释器依赖）、Python 脚本；长驻命令用 `Bash` 的 `runInBackground` 启动，配合 `BashOutput` 增量读日志、`KillShell` 结束（进程不随回合取消，宿主退出时统一清理；每会话上限 8、进程内上限 32） |
+| **文件系统工具** | `filesystem` | 读取文本文件（按行分页，自动识别 UTF-8/GBK 等编码并原样回写；路径不存在时回执附最接近的候选）、读取表格（`ReadSpreadsheet`：`.xlsx`/`.csv`/`.tsv` 转 markdown、按工作表与行分页）、写入文件、编辑文件（精确字符串替换，支持单处/多处/全部替换；换行符与缩进不一致时按文件实际形态降级匹配）、列出目录、删除文件、删除目录、搜索文件（glob）、内容搜索（regex，默认跳过 `wwwroot`/`node_modules` 等产物目录并显式提示跳过项）、创建目录、复制文件、移动文件、获取文件信息；工作区内直接放行，工作区外路径经用户确认后放行 |
+| **脚本执行工具** | `script` | 执行 Shell（运行环境自适应，只认真实可执行文件、跳过 `pwsh.cmd` 这类批处理 shim；失败时对 bash 专属写法附等价改写提示；默认超时分层：普通命令 120s、`npm/npx/mvn/gradle/dotnet build` 等长命令 15 分钟）、Lua（内嵌沙箱，无外部解释器依赖）、Python 脚本；长驻命令用 `Bash` 的 `runInBackground` 启动，配合 `BashOutput` 增量读日志、`KillShell` 结束（进程不随回合取消，宿主退出时统一清理；每会话上限 8、进程内上限 32） |
 | **Git 工具** | `git` | 状态/差异/日志/分支/暂存/提交/合并/变基/推送等 26 个 Git 工具 + 4 个 worktree 工具（`EnterWorktreeAsync` / `FinishWorktreeAsync` / `AbandonWorktreeAsync` / `WorktreeStatus`），共 30 个；工作区内免确认，越界逐次确认；冲突时返回文件清单交回 agent 处理 |
 | **Web 工具** | `web` | 发送 HTTP 请求获取网页内容 |
 | **语义检索工具** | `retrieval` | 索引本地代码/文档，按语义搜索相关片段 |

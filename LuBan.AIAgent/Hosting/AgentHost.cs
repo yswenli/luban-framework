@@ -691,6 +691,8 @@ public sealed class AgentHost(
                         metrics?.RecordToolEnd(functionResult.CallId, at);
                         if (functionResult.Exception is not null)
                         {
+                            metrics?.RecordToolOutcome(
+                                functionResult.CallId, TurnMetrics.ToolStatusFailed, functionResult.Exception.Message);
                             yield return new ToolCallFailedEvent(
                                 functionResult.CallId,
                                 functionResult.Exception.Message) { LlmRound = llmRound, At = at };
@@ -700,13 +702,31 @@ public sealed class AgentHost(
                             // 拒绝与取消在结果层不可区分：用中性文案；运行中被停止的另标 cancelled，
                             // 供 UI 显示「已停止」（回合仍在继续）
                             var stopped = ToolResult.IsStopped(functionResult.Result);
+                            var message = stopped ? "工具执行已被用户停止" : "工具调用被拒绝或已取消";
+                            metrics?.RecordToolOutcome(functionResult.CallId, TurnMetrics.ToolStatusCancelled, message);
                             yield return new ToolCallFailedEvent(
                                 functionResult.CallId,
-                                stopped ? "工具执行已被用户停止" : "工具调用被拒绝或已取消",
+                                message,
                                 stopped) { LlmRound = llmRound, At = at };
                         }
                         else
                         {
+                            // 业务失败（未找到匹配内容、路径不存在等）不是异常：一并落进回合指标，
+                            // 否则历史里的工具段落只有「完成」，失败率无法统计
+                            if (ToolResult.IsPlanned(functionResult.Result))
+                            {
+                                metrics?.RecordToolOutcome(functionResult.CallId, TurnMetrics.ToolStatusSkipped);
+                            }
+                            else if (ToolResult.IsFailure(functionResult.Result, out var failure))
+                            {
+                                metrics?.RecordToolOutcome(
+                                    functionResult.CallId, TurnMetrics.ToolStatusFailed, failure);
+                            }
+                            else
+                            {
+                                metrics?.RecordToolOutcome(functionResult.CallId, TurnMetrics.ToolStatusDone);
+                            }
+
                             yield return new ToolCallCompletedEvent(
                                 functionResult.CallId,
                                 SummarizeResult(functionResult.Result)) { LlmRound = llmRound, At = at };

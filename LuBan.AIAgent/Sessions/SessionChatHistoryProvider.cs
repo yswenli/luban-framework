@@ -510,15 +510,20 @@ public class SessionChatHistoryProvider : ChatHistoryProvider
                         break;
 
                     case FunctionCallContent call:
-                        segments.Add(new SessionMessageSegment
                         {
-                            Kind = SegmentKinds.Tool,
-                            Name = call.Name,
-                            CallId = call.CallId,
-                            Arguments = call.Arguments == null ? null : System.Text.Json.JsonSerializer.Serialize(call.Arguments, HistoryJsonOptions),
-                            DurationMs = _turnMetrics?.GetToolDurationMs(call.CallId)
-                        });
-                        break;
+                            var outcome = _turnMetrics?.GetToolOutcome(call.CallId);
+                            segments.Add(new SessionMessageSegment
+                            {
+                                Kind = SegmentKinds.Tool,
+                                Name = call.Name,
+                                CallId = call.CallId,
+                                Arguments = call.Arguments == null ? null : System.Text.Json.JsonSerializer.Serialize(call.Arguments, HistoryJsonOptions),
+                                DurationMs = _turnMetrics?.GetToolDurationMs(call.CallId),
+                                Status = outcome?.Status,
+                                Error = outcome?.Error
+                            });
+                            break;
+                        }
                 }
             }
         }

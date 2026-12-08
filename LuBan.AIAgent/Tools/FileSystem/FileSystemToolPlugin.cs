@@ -159,7 +159,10 @@ public class FileSystemToolGroup
     private static readonly HashSet<string> ExcludedDirectoryNames = new(StringComparer.OrdinalIgnoreCase)
     {
         ".git", "node_modules", "target", "bin", "obj", "dist", "build",
-        ".idea", ".vs", ".vscode", "__pycache__", ".gradle"
+        ".idea", ".vs", ".vscode", "__pycache__", ".gradle",
+        // 产物目录：命中它们只会把打包产物（单行压缩的 JS）灌进结果，
+        // 真机上一次 Grep 被 wwwroot 淹没后模型只能重来一遍
+        "wwwroot", "publish", "out", "coverage", "TestResults", ".next", ".nuxt", ".turbo"
     };
 
     private static readonly HashSet<string> KeyFileNames = new(StringComparer.OrdinalIgnoreCase)
@@ -174,6 +177,14 @@ public class FileSystemToolGroup
     };
 
     private static IEnumerable<string> EnumerateFilesSafe(string rootPath, CancellationToken cancellationToken = default)
+        => EnumerateFilesSafeCore(rootPath, cancellationToken, onExcludedDirectory: null);
+
+    /// <summary>
+    /// 与 <see cref="EnumerateFilesSafe"/> 相同，额外在跳过产物/依赖目录时回调，
+    /// 让 Grep 能把「跳过多少目录」如实告知模型。
+    /// </summary>
+    private static IEnumerable<string> EnumerateFilesSafeCore(
+        string rootPath, CancellationToken cancellationToken, Action? onExcludedDirectory)
     {
         // 根路径本身是文件时直接返回它。模型经常把「文件路径」传给「搜索根目录」，
         // 而 Directory.EnumerateFiles(文件) 会抛 IOException「参数错误」，导致整轮搜索直接失败
@@ -264,7 +275,14 @@ public class FileSystemToolGroup
                 cancellationToken.ThrowIfCancellationRequested();
                 var name = Path.GetFileName(subDir);
                 if (!ExcludedDirectoryNames.Contains(name))
+                {
                     dirs.Enqueue(subDir);
+                }
+                else
+                {
+                    // 跳过产物/依赖目录要能被调用方计数并告知模型，否则「搜不到」会被误判成「不存在」
+                    onExcludedDirectory?.Invoke();
+                }
             }
         }
     }
@@ -472,12 +490,14 @@ public class FileSystemToolGroup
         catch (FileNotFoundException ex)
         {
             Logger.Error("文件读取异常：文件不存在", ex, path);
-            return ToolResult.Fail<string>($"未找到文件: {path}。请检查路径是否正确；若不确定文件位置，请先用 LS 查看目录内容，再传入目录下的具体文件路径。");
+            return ToolResult.Fail<string>($"未找到文件: {path}。请检查路径是否正确；若不确定文件位置，请先用 LS 查看目录内容，再传入目录下的具体文件路径。"
+                + Environment.NewLine + PathAdvisor.Describe(path));
         }
         catch (DirectoryNotFoundException ex)
         {
             Logger.Error("文件读取异常：目录不存在", ex, path);
-            return ToolResult.Fail<string>($"未找到目录: {path}。请检查路径是否正确；若不确定目录位置，请先用 LS 查看上级目录内容。");
+            return ToolResult.Fail<string>($"未找到目录: {path}。请检查路径是否正确；若不确定目录位置，请先用 LS 查看上级目录内容。"
+                + Environment.NewLine + PathAdvisor.Describe(path));
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -725,7 +745,8 @@ public class FileSystemToolGroup
         catch (DirectoryNotFoundException ex)
         {
             Logger.Error("列出目录异常：目录不存在", ex, path);
-            return ToolResult.Fail<string>($"未找到目录: {path}。请检查路径是否正确，或尝试其他路径。");
+            return ToolResult.Fail<string>($"未找到目录: {path}。请检查路径是否正确，或尝试其他路径。"
+                + Environment.NewLine + PathAdvisor.Describe(path));
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -1229,7 +1250,8 @@ public class FileSystemToolGroup
             return ToolResult.Fail<string>(
                 $"路径无效: {rootPath}。该路径既不是文件也不是目录。"
                 + "rootPath 需要是目录（会递归搜索）；若只想搜一个文件，传它所在的目录并用 filePattern 过滤，"
-                + "或直接用 ReadFile 读取该文件。");
+                + "或直接用 ReadFile 读取该文件。"
+                + Environment.NewLine + PathAdvisor.Describe(rootPath));
         }
 
         try
@@ -1247,9 +1269,10 @@ public class FileSystemToolGroup
             var skippedBinary = 0;
             var skippedTooLarge = 0;
             var readErrors = 0;
+            var skippedExcludedDirs = 0;
             const long maxFileBytes = 5 * 1024 * 1024;
 
-            foreach (var file in EnumerateFilesSafe(rootPath, cancellationToken))
+            foreach (var file in EnumerateFilesSafeCore(rootPath, cancellationToken, () => skippedExcludedDirs++))
             {
                 if (filePatternRegex != null && !GlobMatcher.IsMatch(file, filePatternRegex, rootPath, matchFullPath))
                     continue;
@@ -1311,7 +1334,7 @@ public class FileSystemToolGroup
 
             // 跳过项必须显式告知：否则「未找到匹配的内容」会让模型误判"文件里没有"，
             // 进而改用脚本绕过文件工具（历史失败场景之一）。
-            var skipNote = BuildGrepSkipNote(skippedBinary, skippedTooLarge, readErrors);
+            var skipNote = BuildGrepSkipNote(skippedBinary, skippedTooLarge, readErrors, skippedExcludedDirs);
 
             if (results.Count == 0)
             {
@@ -1377,15 +1400,18 @@ public class FileSystemToolGroup
     /// <summary>
     /// 汇总 Grep 跳过/失败的文件数，生成透明提示；无跳过项时返回空串。
     /// </summary>
-    private static string BuildGrepSkipNote(int skippedBinary, int skippedTooLarge, int readErrors)
+    private static string BuildGrepSkipNote(
+        int skippedBinary, int skippedTooLarge, int readErrors, int skippedExcludedDirs = 0)
     {
-        if (skippedBinary == 0 && skippedTooLarge == 0 && readErrors == 0)
+        if (skippedBinary == 0 && skippedTooLarge == 0 && readErrors == 0 && skippedExcludedDirs == 0)
             return string.Empty;
 
-        var parts = new List<string>(3);
+        var parts = new List<string>(4);
         if (skippedBinary > 0) parts.Add($"{skippedBinary} 个二进制文件");
         if (skippedTooLarge > 0) parts.Add($"{skippedTooLarge} 个超过 5MB 的文件");
         if (readErrors > 0) parts.Add($"{readErrors} 个读取失败的文件");
+        if (skippedExcludedDirs > 0)
+            parts.Add($"{skippedExcludedDirs} 个产物/依赖目录（如 wwwroot、node_modules、bin、obj、dist）");
         return $"[提示] 本次搜索未检索：{string.Join("、", parts)}。其中的内容可能被漏掉，必要时改用 Read/ReadSpreadsheet 定向确认。";
     }
 
@@ -1669,29 +1695,32 @@ public class FileSystemToolGroup
         if (Directory.Exists(path))
             return ToolResult.Fail<string>(DirectoryPathMessage(path, "编辑文件需要包含文件名的文件路径"));
         if (!File.Exists(path))
-            return ToolResult.Fail<string>($"未找到文件: {path}。请先用 Read 核对路径。");
+            return ToolResult.Fail<string>($"未找到文件: {path}。请先用 Read 核对路径。"
+                + Environment.NewLine + PathAdvisor.Describe(path));
 
         try
         {
             var (original, format) = await TextFileCodec.ReadAllTextAsync(path, cancellationToken);
-            var count = CountOccurrences(original, old_string);
+            var match = EditMatcher.Apply(original, old_string, new_string, replace_all);
 
-            if (count == 0)
-                return ToolResult.Fail<string>("未找到匹配内容，请用 Read 核对原文（注意空白/换行/缩进）。");
+            if (match.Count == 0)
+                return ToolResult.Fail<string>(EditMatcher.DescribeMiss(original, old_string, path));
             if (old_string == new_string)
                 return ToolResult.Fail<string>("old_string 与 new_string 相同，未做任何修改。");
-            if (count > 1 && !replace_all)
-                return ToolResult.Fail<string>($"匹配到 {count} 处，请扩大 old_string 上下文以唯一定位，或设置 replace_all=true。");
+            if (match.Count > 1 && !replace_all)
+                return ToolResult.Fail<string>($"匹配到 {match.Count} 处，请扩大 old_string 上下文以唯一定位，或设置 replace_all=true。");
 
-            var changeIndex = original.IndexOf(old_string, StringComparison.Ordinal);
-            var updated = replace_all
-                ? original.Replace(old_string, new_string)
-                : ReplaceFirst(original, old_string, new_string);
-
-            await TextFileCodec.WriteAllTextAsync(path, updated, format, cancellationToken);
+            await TextFileCodec.WriteAllTextAsync(path, match.Updated, format, cancellationToken);
+            // 换行/缩进降级命中时明确告知，便于模型确认改的是同一处
+            var degrade = match.Kind switch
+            {
+                EditMatchKind.LineEndingNormalized => "（按文件实际换行符匹配）",
+                EditMatchKind.WhitespaceInsensitive => "（忽略缩进/行尾空白后唯一命中）",
+                _ => string.Empty
+            };
             return ToolResult.Ok<string>(
-                $"已替换 {count} 处。\n{BuildEditContext(updated, changeIndex)}",
-                $"path={path}; replaced={count}");
+                $"已替换 {match.Count} 处{degrade}。\n{BuildEditContext(match.Updated, match.Index)}",
+                $"path={path}; replaced={match.Count}");
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -1730,15 +1759,14 @@ public class FileSystemToolGroup
         if (Directory.Exists(path))
             return ToolResult.Fail<string>(DirectoryPathMessage(path, "编辑文件需要包含文件名的文件路径"));
         if (!File.Exists(path))
-            return ToolResult.Fail<string>($"未找到文件: {path}。请先用 Read 核对路径。");
+            return ToolResult.Fail<string>($"未找到文件: {path}。请先用 Read 核对路径。"
+                + Environment.NewLine + PathAdvisor.Describe(path));
 
         try
         {
             var (current, format) = await TextFileCodec.ReadAllTextAsync(path, cancellationToken);
 
-            var editAnchorIndex = edits[0].OldString.Length > 0
-                ? current.IndexOf(edits[0].OldString, StringComparison.Ordinal)
-                : -1;
+            var editAnchorIndex = -1;
 
             for (var i = 0; i < edits.Count; i++)
             {
@@ -1750,20 +1778,20 @@ public class FileSystemToolGroup
                 if (op.OldString == op.NewString)
                     return ToolResult.Fail<string>($"第 {ordinal} 条失败：old_string 与 new_string 相同。");
 
-                var count = CountOccurrences(current, op.OldString);
-                if (count == 0)
-                    return ToolResult.Fail<string>($"第 {ordinal} 条失败：未找到匹配内容，请用 Read 核对原文。");
-                if (count > 1 && !op.ReplaceAll)
-                    return ToolResult.Fail<string>($"第 {ordinal} 条失败：匹配到 {count} 处，请扩大上下文或设置 replaceAll=true。");
+                var match = EditMatcher.Apply(current, op.OldString, op.NewString, op.ReplaceAll);
+                if (match.Count == 0)
+                    return ToolResult.Fail<string>($"第 {ordinal} 条失败：{EditMatcher.DescribeMiss(current, op.OldString, path)}");
+                if (match.Count > 1 && !op.ReplaceAll)
+                    return ToolResult.Fail<string>($"第 {ordinal} 条失败：匹配到 {match.Count} 处，请扩大上下文或设置 replaceAll=true。");
 
-                current = op.ReplaceAll
-                    ? current.Replace(op.OldString, op.NewString)
-                    : ReplaceFirst(current, op.OldString, op.NewString);
+                if (i == 0)
+                    editAnchorIndex = match.Index;
+                current = match.Updated;
             }
 
             await TextFileCodec.WriteAllTextAsync(path, current, format, cancellationToken);
             return ToolResult.Ok<string>(
-                $"已应用 {edits.Count} 条替换。\n{BuildEditContext(current, editAnchorIndex)}",
+                $"已应用 {edits.Count} 条替换（换行按文件实际约定归一化）。\n{BuildEditContext(current, editAnchorIndex)}",
                 $"path={path}; edits={edits.Count}");
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -1801,25 +1829,6 @@ public class FileSystemToolGroup
             sb.Append(i + 1).Append(" | ").Append(lines[i]).Append('\n');
         }
         return sb.ToString().TrimEnd('\n');
-    }
-
-    private static int CountOccurrences(string text, string token)
-    {
-        if (token.Length == 0) return 0;
-        var count = 0;
-        var idx = 0;
-        while ((idx = text.IndexOf(token, idx, StringComparison.Ordinal)) >= 0)
-        {
-            count++;
-            idx += token.Length;
-        }
-        return count;
-    }
-
-    private static string ReplaceFirst(string text, string oldValue, string newValue)
-    {
-        var idx = text.IndexOf(oldValue, StringComparison.Ordinal);
-        return idx < 0 ? text : text[..idx] + newValue + text[(idx + oldValue.Length)..];
     }
 
     /// <summary>

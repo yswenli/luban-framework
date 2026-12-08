@@ -209,6 +209,83 @@ public class EditToolUnitTest
     }
 
     /// <summary>
+    /// CRLF 文件 + 模型按 LF 给出的 old_string：应命中，并把 new_string 也按 CRLF 写回
+    /// （否则会在 CRLF 文件里留下裸 LF，下一次编辑又匹配失败）。
+    /// </summary>
+    [TestMethod]
+    public async Task EditFileAsync_CrlfFileWithLfOldString_MatchesAndKeepsCrlf()
+    {
+        var p = Path.Combine(_root, "crlf.txt");
+        await File.WriteAllTextAsync(p, "line1\r\nline2\r\nline3\r\n");
+
+        // 模型按 LF 给出 old_string / new_string
+        var result = await _group.EditFileAsync(p, "line1\nline2", "line1\nCHANGED");
+
+        Assert.IsTrue(result.IsSuccess, result.Message);
+        StringAssert.Contains(result.Data!, "按文件实际换行符匹配");
+
+        var text = await File.ReadAllTextAsync(p);
+        StringAssert.Contains(text, "line1\r\nCHANGED\r\nline3");
+        Assert.IsFalse(System.Text.RegularExpressions.Regex.IsMatch(text, "(?<!\r)\n"),
+            "写回后不应出现裸 LF（会与文件既有 CRLF 混用）");
+    }
+
+    /// <summary>
+    /// 缩进比原文少 2 格：唯一命中时接受，并按原文缩进对齐新文本（真机：Chat.tsx 连续 3 次编辑失败）。
+    /// </summary>
+    [TestMethod]
+    public async Task EditFileAsync_IndentMismatch_UniqueMatchAppliesWithActualIndent()
+    {
+        var p = Path.Combine(_root, "indent.txt");
+        await File.WriteAllTextAsync(p, "<span\r\n                      class=\"pill\"\r\n                    >text</span>\r\n");
+
+        // 模型少写 2 格缩进（也用了 LF）
+        var result = await _group.EditFileAsync(
+            p,
+            "<span\n                    class=\"pill\"\n                  >text</span>",
+            "<span\n                    class=\"pill\"\n                  >ICON text</span>");
+
+        Assert.IsTrue(result.IsSuccess, result.Message);
+        StringAssert.Contains(result.Data!, "忽略缩进");
+
+        var text = await File.ReadAllTextAsync(p);
+        StringAssert.Contains(text, "                      class=\"pill\"", "命中行的原缩进应保持 22 空格");
+        StringAssert.Contains(text, "                    >ICON text</span>", "插入内容应按真实缩进对齐");
+    }
+
+    /// <summary>完全对不上时不写文件，并回传最接近的候选行与缩进，供模型直接复制。</summary>
+    [TestMethod]
+    public async Task EditFileAsync_NoMatch_ReportsNearestCandidate()
+    {
+        var p = Path.Combine(_root, "miss.txt");
+        await File.WriteAllTextAsync(p, "line1\r\n  target-line\r\nline3\r\n");
+
+        var result = await _group.EditFileAsync(p, "target-line-typo", "x");
+
+        Assert.IsFalse(result.IsSuccess);
+        StringAssert.Contains(result.Message!, "换行符 CRLF");
+        StringAssert.Contains(result.Message!, "最接近的候选");
+        StringAssert.Contains(result.Message!, "target-line");
+        StringAssert.Contains(result.Message!, "缩进 2 空格");
+        Assert.AreEqual("line1\r\n  target-line\r\nline3\r\n", await File.ReadAllTextAsync(p));
+    }
+
+    /// <summary>
+    /// 模型把整段连末尾换行一起复制：匹配时忽略这个多余换行，替换后也不能多出空行。
+    /// </summary>
+    [TestMethod]
+    public async Task EditFileAsync_TrailingNewlineInOldString_DoesNotAddBlankLine()
+    {
+        var p = Path.Combine(_root, "trailing.txt");
+        await File.WriteAllTextAsync(p, "line1\r\nline2\r\nline3\r\n");
+
+        var result = await _group.EditFileAsync(p, "line1\nline2\n", "X\n");
+
+        Assert.IsTrue(result.IsSuccess, result.Message);
+        Assert.AreEqual("X\r\nline3\r\n", await File.ReadAllTextAsync(p));
+    }
+
+    /// <summary>
     /// 复刻生产路径：FileSystemToolPlugin.GetTools（内部 AIFunctionFactoryHelper → AIFunctionFactory）
     /// 产出 MultiEdit 工具，再套 LuBanAgentFactory.BuildTools 施加的 RequiredArgumentGuardAIFunction。
     /// </summary>

@@ -168,6 +168,64 @@ public class ToolResult
     }
 
     /// <summary>
+    /// 判断工具调用是否失败（业务失败，不含用户取消/拒绝），并取出失败文案。
+    /// 兼容 <see cref="ToolResult"/> 原始形态与 AIFunctionFactory 序列化后的 <see cref="JsonElement"/>。
+    /// </summary>
+    /// <param name="result"><c>FunctionResultContent.Result</c>。</param>
+    /// <param name="message">失败文案（可能为空）。</param>
+    /// <returns>失败返回 true。</returns>
+    public static bool IsFailure(object? result, out string? message)
+    {
+        message = null;
+        switch (result)
+        {
+            case ToolResult toolResult:
+                if (toolResult.IsSuccess) return false;
+                message = toolResult.Message;
+                return true;
+
+            case JsonElement { ValueKind: JsonValueKind.Object } element:
+            {
+                var success = element.TryGetProperty("isSuccess", out var camelSuccess)
+                    ? camelSuccess
+                    : element.TryGetProperty("IsSuccess", out var pascalSuccess) ? pascalSuccess : default;
+                if (success.ValueKind != JsonValueKind.False) return false;
+
+                message = element.TryGetProperty("message", out var camelMessage) && camelMessage.ValueKind == JsonValueKind.String
+                    ? camelMessage.GetString()
+                    : element.TryGetProperty("Message", out var pascalMessage) && pascalMessage.ValueKind == JsonValueKind.String
+                        ? pascalMessage.GetString()
+                        : null;
+                return true;
+            }
+
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>
+    /// 判断工具调用是否只是「Plan 模式已记录、未执行」。
+    /// </summary>
+    /// <param name="result"><c>FunctionResultContent.Result</c>。</param>
+    /// <returns>是计划项返回 true。</returns>
+    public static bool IsPlanned(object? result)
+    {
+        if (result is ToolResult toolResult)
+            return toolResult.Planned;
+
+        if (result is JsonElement { ValueKind: JsonValueKind.Object } element)
+        {
+            if (element.TryGetProperty("planned", out var camel) && camel.ValueKind == JsonValueKind.True)
+                return true;
+            if (element.TryGetProperty("Planned", out var pascal) && pascal.ValueKind == JsonValueKind.True)
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// 创建 Plan 模式下的"已记录计划、未执行"结果。
     /// 与 <see cref="Cancelled{T}"/> 区分开，避免 AI 误以为用户拒绝了操作。
     /// </summary>

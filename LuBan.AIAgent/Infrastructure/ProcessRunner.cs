@@ -66,7 +66,9 @@ public sealed class ProcessRunner
             FileName = executable,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
-            RedirectStandardInput = stdin != null,
+            // 始终重定向 stdin：命令行解释器遇到未闭合引号等残缺语法时会转向 stdin 等续行输入，
+            // 若继承宿主 stdin（调试器/父进程管道永不 EOF）就会一直挂到超时；立即关闭让它拿到 EOF。
+            RedirectStandardInput = true,
             UseShellExecute = false,
             CreateNoWindow = true,
             WorkingDirectory = workingDir ?? AppContext.BaseDirectory
@@ -155,10 +157,20 @@ public sealed class ProcessRunner
 
         try
         {
-            if (stdin != null)
+            try
             {
-                await process.StandardInput.WriteAsync(stdin);
+                if (stdin != null)
+                {
+                    await process.StandardInput.WriteAsync(stdin);
+                }
+
+                // 立即关闭 stdin（含未传 stdin 的场景）：让等待续行输入的子进程马上拿到 EOF 退出，
+                // 而不是继承宿主管道（调试器/父进程管道永不 EOF）一直挂到超时。
                 process.StandardInput.Close();
+            }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
+            {
+                // 子进程已退出或管道已断：stdin 写不进去不影响后续读取输出
             }
 
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

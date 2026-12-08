@@ -52,9 +52,16 @@ public class ScriptToolOptions
     public string PythonPath { get; set; } = "python";
 
     /// <summary>
-    /// 默认超时时间（毫秒）
+    /// 默认超时时间（毫秒）。未显式传 <c>timeoutMs</c> 的普通命令用它。
     /// </summary>
     public int DefaultTimeout { get; set; } = 120000;
+
+    /// <summary>
+    /// 长命令的默认超时（毫秒）：未显式传 <c>timeoutMs</c> 时，命中长命令特征词
+    /// （npm/npx/mvn/gradle/dotnet build、vite/webpack、cargo/go 构建等）的调用用它，
+    /// 避免前端安装依赖、编译、构建被 120s 误杀。默认 900000（15 分钟），受 <see cref="MaxTimeout"/> 约束。
+    /// </summary>
+    public int LongRunningTimeout { get; set; } = 900000;
 
     /// <summary>
     /// 单次调用允许申请的超时上限（毫秒）。工具参数 <c>timeoutMs</c> 会收敛到 [1000, MaxTimeout]，

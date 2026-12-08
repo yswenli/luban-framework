@@ -192,7 +192,7 @@ public class ScriptToolGroup
     /// <param name="workingDirectory">工作目录（可选）</param>
     /// <param name="cancellationToken">取消令牌（由框架注入）。按 Esc 取消时须终止外部进程，否则残留进程会占住会话回合。</param>
     /// <returns>执行结果</returns>
-    [Description("执行 Shell 命令。执行环境自动探测（Windows 优先 pwsh > powershell > cmd，类 Unix 优先 bash），返回值中的 shell/shellPath/platform 字段会告知实际使用的解释器；命令请按该解释器语法编写（工具名虽为 Bash，Windows 下通常是 pwsh，不要假设存在 bash 专属语法）。若因 bash 专属写法失败，返回结果会附带 syntaxHint（命中片段 + 原因 + 等价写法）并给出纠正提示：请按提示改写后重试，不要原样重复执行。timeoutMs 可覆盖默认超时（毫秒，最小 1000，上限见宿主配置），超时后命令会被终止并把已产生的输出一并返回；编译/测试等长命令优先拆小，或改用 runInBackground=true 配合 BashOutput 轮询。长驻进程（本地 HTTP 服务、watcher 等）用 runInBackground=true 启动：调用会立即返回 shellId 与 pid，进程不随回合结束而终止；之后用 BashOutput 读取增量输出，用 KillShell 结束。")]
+    [Description("执行 Shell 命令。执行环境自动探测（Windows 优先 pwsh > powershell > cmd，类 Unix 优先 bash），返回值中的 shell/shellPath/platform 字段会告知实际使用的解释器；命令请按该解释器语法编写（工具名虽为 Bash，Windows 下通常是 pwsh，不要假设存在 bash 专属语法）。若因 bash 专属写法失败，返回结果会附带 syntaxHint（命中片段 + 原因 + 等价写法）并给出纠正提示：请按提示改写后重试，不要原样重复执行。默认超时按命令类型分层：普通命令 120s，npm/npx/mvn/gradle/dotnet build、vite/webpack 等长命令 15 分钟；timeoutMs 可覆盖（毫秒，最小 1000，上限见宿主配置），超时后命令会被终止并把已产生的输出一并返回；编译/测试等长命令优先拆小，或改用 runInBackground=true 配合 BashOutput 轮询。长驻进程（本地 HTTP 服务、watcher 等）用 runInBackground=true 启动：调用会立即返回 shellId 与 pid，进程不随回合结束而终止；之后用 BashOutput 读取增量输出，用 KillShell 结束。")]
     [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", 
         Justification = "JSON 序列化仅用于简单结果类型，已通过 JsonSerializerOptions 处理")]
     /// <summary>
@@ -216,7 +216,7 @@ public class ScriptToolGroup
     {
         // 先解析工作目录，确认框里展示的就是实际执行目录
         var resolvedWorkingDirectory = ResolveWorkingDirectory(workingDirectory);
-        var effectiveTimeoutMs = ResolveTimeoutMs(timeoutMs);
+        var effectiveTimeoutMs = ResolveEffectiveTimeoutMs(timeoutMs, command);
 
         // 确认执行
         var outcome = await _confirmationService.EvaluateAsync(nameof(RunShellAsync), null,
@@ -332,6 +332,65 @@ public class ScriptToolGroup
             }.ToJson());
         }
     }
+
+    /// <summary>
+    /// 解析本次调用的生效超时：未指定时按命令类型取默认值（普通 120s / 长命令 15 分钟），
+    /// 指定时收敛到 [1000, MaxTimeout]。收敛是必须的：模型可能给出远超需要的值（如 1200000），
+    /// 一次调用就能把回合挂住。
+    /// </summary>
+    /// <param name="requested">模型传入的超时（毫秒），可为空。</param>
+    /// <param name="command">命令文本，用于识别长命令（安装依赖、编译、构建）。</param>
+    /// <returns>生效的超时（毫秒）。</returns>
+    private int ResolveEffectiveTimeoutMs(int? requested, string? command)
+    {
+        if ((requested is null or <= 0) && IsLongRunningCommand(command))
+        {
+            var longRunning = _options.LongRunningTimeout > 0 ? _options.LongRunningTimeout : 900000;
+            return ResolveTimeoutMs(longRunning);
+        }
+
+        return ResolveTimeoutMs(requested);
+    }
+
+    /// <summary>
+    /// 命令是否属于「本来就慢」的类型：安装依赖、编译、打包、浏览器驱动安装。
+    /// </summary>
+    /// <remarks>
+    /// 按子串匹配而不是解析命令行：这些命令在不同包管理器下的写法差异很大
+    /// （<c>npm --prefix x run build</c>、<c>pnpm -C x build</c>），关键词命中即可；
+    /// 误判只会让超时更宽松，代价小于把构建半途杀掉（产物不完整、被误判成编译失败）。
+    /// </remarks>
+    /// <param name="command">命令文本，可为空。</param>
+    /// <returns>命中长命令特征返回 true。</returns>
+    private static bool IsLongRunningCommand(string? command)
+    {
+        if (string.IsNullOrWhiteSpace(command))
+        {
+            return false;
+        }
+
+        var text = command.ToLowerInvariant();
+        foreach (var keyword in LongRunningCommandKeywords)
+        {
+            if (text.Contains(keyword, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>长命令特征词：安装 / 编译 / 打包 / 驱动安装。</summary>
+    private static readonly string[] LongRunningCommandKeywords =
+    [
+        "npm ", "pnpm ", "yarn ", "npx ",
+        "vite build", "vite preview", "webpack", "tsc ", "next build", "ng build",
+        "mvn ", "mvnw", "gradle", "msbuild", "dotnet build", "dotnet test", "dotnet publish", "dotnet restore", "dotnet pack",
+        "cargo build", "cargo run", "cargo test", "cargo install", "go build", "go test", "cmake ",
+        "pip install", "poetry install", "composer install", "bundle install", "nuget restore",
+        "docker build", "docker compose", "playwright install"
+    ];
 
     /// <summary>
     /// 解析本次调用的生效超时：未指定时用配置默认值，指定时收敛到 [1000, MaxTimeout]。

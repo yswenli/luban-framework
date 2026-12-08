@@ -82,6 +82,8 @@ public sealed record ShellCommand(
 /// Shell 运行环境探测器。
 /// <para>未显式配置 shell 时按优先级自动探测：Windows 为 pwsh &gt; powershell &gt; cmd，
 /// 类 Unix 为 bash &gt; sh；显式配置时优先使用配置项（需能解析到可执行文件，否则回退自动探测）。</para>
+/// <para>只接受真正的可执行文件（Windows 为 <c>.exe</c> / <c>.com</c>）：批处理 shim（如 dotnet tool 的
+/// <c>pwsh.cmd</c>）会经 cmd.exe 二次解析命令行，引号与管道被拆开，故一律跳过。</para>
 /// <para>探测结果按配置的 shell 名缓存，避免每次调用重复扫描 PATH。</para>
 /// </summary>
 public sealed class ShellEnvironmentDetector
@@ -162,7 +164,11 @@ public sealed class ShellEnvironmentDetector
             if (resolved != null)
                 return Build(KindOf(configuredShell), resolved, platform, warning);
 
-            warning = $"配置的 Shell '{configuredShell}' 未找到，已回退到自动探测。";
+            // 批处理不能当 shell：.NET 启动 .cmd/.bat 时会套一层 cmd.exe，cmd 会按自己的规则
+            // 重新解析整条命令行（引号、|、& 都会被拆开），含引号或管道的命令必然被破坏。
+            warning = IsBatchScript(configuredShell)
+                ? $"配置的 Shell '{configuredShell}' 是批处理脚本，经 cmd.exe 启动会被二次解析而破坏引号与管道，已忽略并回退到自动探测。"
+                : $"配置的 Shell '{configuredShell}' 未找到，已回退到自动探测。";
         }
 
         foreach (var name in OperatingSystem.IsWindows() ? WindowsPriority : UnixPriority)
@@ -202,7 +208,11 @@ public sealed class ShellEnvironmentDetector
     }
 
     /// <summary>
-    /// 解析可执行文件：支持绝对路径与 PATH 搜索
+    /// 解析可执行文件：支持绝对路径与 PATH 搜索。
+    /// <para>只接受真正的可执行文件（Windows 为 <c>.exe</c> / <c>.com</c>）。</para>
+    /// <para>不接受 <c>.cmd</c> / <c>.bat</c>：.NET 启动批处理会经 cmd.exe 中转，cmd 会重新解析
+    /// 整条命令行，<c>-Command</c> 里的引号与 <c>|</c> 会被拆开（如 dotnet tool 的 pwsh.cmd
+    /// 会让 <c>Select-String -Pattern "a|b"</c> 变成跨进程管道），命令必然失败甚至挂起。</para>
     /// </summary>
     /// <param name="name">可执行文件名或路径</param>
     /// <returns>解析到的绝对路径，找不到返回 null</returns>
@@ -212,11 +222,9 @@ public sealed class ShellEnvironmentDetector
             return null;
 
         if (Path.IsPathRooted(name))
-            return File.Exists(name) ? name : null;
+            return File.Exists(name) && IsRunnableExecutable(name) ? name : null;
 
-        var extensions = OperatingSystem.IsWindows()
-            ? new[] { ".exe", ".cmd", ".bat", ".com", ".ps1", "" }
-            : new[] { "" };
+        var extensions = OperatingSystem.IsWindows() ? new[] { ".exe", ".com" } : new[] { "" };
 
         var pathValue = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
         foreach (var directory in pathValue.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
@@ -241,6 +249,32 @@ public sealed class ShellEnvironmentDetector
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// 是否为可直接 CreateProcess 的可执行文件：Windows 只认 <c>.exe</c> / <c>.com</c>，
+    /// 类 Unix 由文件自身决定（无扩展名要求）。
+    /// </summary>
+    /// <param name="path">候选路径。</param>
+    /// <returns>可直接启动返回 true。</returns>
+    private static bool IsRunnableExecutable(string path)
+    {
+        if (!OperatingSystem.IsWindows())
+            return true;
+
+        var extension = Path.GetExtension(path);
+        return extension.Equals(".exe", StringComparison.OrdinalIgnoreCase)
+            || extension.Equals(".com", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>是否批处理脚本（含显式带扩展名与不带扩展名两种情况）。</summary>
+    /// <param name="name">候选名或路径。</param>
+    /// <returns>是批处理脚本返回 true。</returns>
+    private static bool IsBatchScript(string name)
+    {
+        var extension = Path.GetExtension(name);
+        return extension.Equals(".cmd", StringComparison.OrdinalIgnoreCase)
+            || extension.Equals(".bat", StringComparison.OrdinalIgnoreCase);
     }
 
     private static string GetPlatformName()
