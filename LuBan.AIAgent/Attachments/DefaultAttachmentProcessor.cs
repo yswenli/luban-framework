@@ -192,7 +192,7 @@ public sealed class DefaultAttachmentProcessor : IAttachmentProcessor
         var sizeText = $"{info.Length / 1024.0:F1}KB";
         var guidance =
             $"用户附加了文件 {info.Name}（{sizeText}），内容过长未直接注入。" +
-            $"请使用 filesystem 的 Read 工具读取（单次返回前 2000 行/256KB），" +
+            $"请使用 filesystem 的 Read 工具读取（单次默认 800 行/20000 字符，可用 offset/limit 分页续读），" +
             $"如需定位特定内容用 Grep 工具按关键字检索。文件路径: {fullPath}";
         return new ProcessedAttachment
         {

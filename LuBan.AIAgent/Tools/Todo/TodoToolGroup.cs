@@ -88,7 +88,7 @@ public class TodoToolGroup
     /// <param name="mode">replace（默认）= 整体覆盖；merge = 与上次清单按 content 合并。</param>
     /// <param name="removeCompleted">merge 模式下是否顺便移除已完成项，默认 false。</param>
     /// <returns>渲染后的清单文本（含完成计数）。</returns>
-    [Description("更新会话待办清单（供界面展示进度）。默认 replace：必须传完整清单；mode=merge 只传变更项（按 content 匹配更新状态，未提及的项保留），长清单反复更新时更省 token。空数组 + replace 表示清空。")]
+    [Description("更新会话待办清单（供界面展示进度）。默认 replace：必须传完整清单；mode=merge 只传变更项（content 需与已有条目逐字一致才按状态更新，否则按新条目追加），长清单反复更新时更省 token。空数组 + replace 表示清空。")]
     public ToolResult<string> TodoWriteAsync(
         [Description("待办项列表。replace 模式为完整清单；merge 模式只需变更项。每项含 content、status、activeForm；空数组 + replace 表示清空")] List<TodoItem>? todos = null,
         [Description("更新模式：replace（默认，整体覆盖）或 merge（按 content 增量合并）")] string? mode = null,
@@ -187,13 +187,13 @@ public class TodoToolGroup
         foreach (var old in snapshot)
         {
             if (removeCompleted && NormalizeStatus(old.Status) == StatusCompleted) continue;
-            var change = changes.FirstOrDefault(c => string.Equals(c.Content, old.Content, StringComparison.Ordinal));
+            var change = changes.FirstOrDefault(c => string.Equals(c.Content, old.Content, StringComparison.OrdinalIgnoreCase));
             result.Add(change.Content == null ? (old.Content, NormalizeStatus(old.Status), TextOrNull(old.ActiveForm)) : change);
         }
 
         foreach (var change in changes)
         {
-            if (result.Any(r => string.Equals(r.Content, change.Content, StringComparison.Ordinal))) continue;
+            if (result.Any(r => string.Equals(r.Content, change.Content, StringComparison.OrdinalIgnoreCase))) continue;
             result.Add(change);
         }
 
