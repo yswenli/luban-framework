@@ -256,8 +256,10 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
         var callId = context.CallContent.CallId ?? "";
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var registered = invocations.TryRegister(sessionId, callId, context.Function.Name, linked);
-        var previous = ToolInvocationRegistry.CurrentCallId;
+        var previousCallId = ToolInvocationRegistry.CurrentCallId;
+        var previousToolName = ToolInvocationRegistry.CurrentToolName;
         ToolInvocationRegistry.CurrentCallId = callId;
+        ToolInvocationRegistry.CurrentToolName = context.Function.Name;
         try
         {
             return await context.Function.InvokeAsync(context.Arguments, linked.Token).ConfigureAwait(false);
@@ -274,7 +276,8 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
         }
         finally
         {
-            ToolInvocationRegistry.CurrentCallId = previous;
+            ToolInvocationRegistry.CurrentCallId = previousCallId;
+            ToolInvocationRegistry.CurrentToolName = previousToolName;
             if (registered)
             {
                 invocations.Release(sessionId, callId);

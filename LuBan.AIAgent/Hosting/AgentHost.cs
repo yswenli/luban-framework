@@ -326,10 +326,13 @@ public sealed class AgentHost(
                     ConfirmHandlerAsync = async (toolName, arguments, token) =>
                     {
                         var pending = confirmations.Register(runtime.SessionId, toolName, arguments);
+                        // 内部工具名（通常是 C# 方法名）继续用于免确认名单、授权记忆与拒绝回执；
+                        // UI 展示改用 AIFunction.Name，否则弹窗会显示 RunShellAsync / WriteFileAsync 这类后端方法名。
+                        var displayName = ToolInvocationRegistry.CurrentToolName ?? toolName;
                         // 来源在「确认发起处」读取：AskUserAsync 与子代理工具调用同处一条异步链，
                         // 编排节点的 AsyncLocal 来源在此可见；主代理发起的确认取到 null。
                         channel.Writer.TryWrite(new ToolConfirmationRequestedEvent(
-                            pending.ConfirmationId, toolName, arguments, confirmations.TimeoutSeconds,
+                            pending.ConfirmationId, displayName, arguments, confirmations.TimeoutSeconds,
                             ToolConfirmationContext.CurrentOrigin,
                             ToolInvocationRegistry.CurrentCallId));
                         return await confirmations.WaitAsync(pending, token).ConfigureAwait(false);

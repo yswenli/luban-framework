@@ -49,8 +49,8 @@ public class SessionChatHistoryProvider : ChatHistoryProvider
     /// <summary>图片回退源文件时按扩展名解析真实 MIME。</summary>
     private static readonly Attachments.DefaultAttachmentProcessor _mediaTypeResolver = new();
 
-    /// <summary>段落 JSON 传输口径：camelCase，与前端字段一致。</summary>
-    private static readonly System.Text.Json.JsonSerializerOptions SegmentJsonOptions = new(System.Text.Json.JsonSerializerDefaults.Web);
+    /// <summary>历史入库 JSON 口径：与工具返回值同字段命名、不转义中文。</summary>
+    private static readonly System.Text.Json.JsonSerializerOptions HistoryJsonOptions = LuBanAgentJsonOptions.Unescaped;
 
     /// <summary>
     /// 创建会话历史提供者
@@ -265,7 +265,7 @@ public class SessionChatHistoryProvider : ChatHistoryProvider
 
                 records.Add(record);
             }
-            attachmentsJson = System.Text.Json.JsonSerializer.Serialize(records);
+            attachmentsJson = System.Text.Json.JsonSerializer.Serialize(records, LuBanAgentJsonOptions.UnescapedPascalCase);
         }
 
         if (!string.IsNullOrWhiteSpace(newUserText) || attachmentsJson != null)
@@ -282,7 +282,7 @@ public class SessionChatHistoryProvider : ChatHistoryProvider
         var thinkingText = string.Concat(segments.Where(s => s.Kind == SegmentKinds.Thinking).Select(s => s.Text));
         var segmentsJson = segments.Count == 0
             ? null
-            : System.Text.Json.JsonSerializer.Serialize(segments, SegmentJsonOptions);
+            : System.Text.Json.JsonSerializer.Serialize(segments, HistoryJsonOptions);
         // 提取本轮工具调用（名称/调用ID/参数），持久化以便事后定位"模型漏传参数"等调用问题
         var toolCallsJson = SerializeToolCalls(context.ResponseMessages);
         if (!string.IsNullOrWhiteSpace(responseText))
@@ -458,11 +458,11 @@ public class SessionChatHistoryProvider : ChatHistoryProvider
             {
                 name = c.Name,
                 callId = c.CallId,
-                arguments = c.Arguments == null ? null : System.Text.Json.JsonSerializer.Serialize(c.Arguments)
+                arguments = c.Arguments == null ? null : System.Text.Json.JsonSerializer.Serialize(c.Arguments, HistoryJsonOptions)
             })
             .ToList();
 
-        return calls.Count == 0 ? null : System.Text.Json.JsonSerializer.Serialize(calls);
+        return calls.Count == 0 ? null : System.Text.Json.JsonSerializer.Serialize(calls, HistoryJsonOptions);
     }
 
     /// <summary>
@@ -515,7 +515,7 @@ public class SessionChatHistoryProvider : ChatHistoryProvider
                             Kind = SegmentKinds.Tool,
                             Name = call.Name,
                             CallId = call.CallId,
-                            Arguments = call.Arguments == null ? null : System.Text.Json.JsonSerializer.Serialize(call.Arguments),
+                            Arguments = call.Arguments == null ? null : System.Text.Json.JsonSerializer.Serialize(call.Arguments, HistoryJsonOptions),
                             DurationMs = _turnMetrics?.GetToolDurationMs(call.CallId)
                         });
                         break;

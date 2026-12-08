@@ -59,11 +59,23 @@ public sealed class ToolInvocationRegistry
     /// </remarks>
     private static readonly AsyncLocal<string?> _currentCallId = new();
 
+    /// <summary>
+    /// 当前工具对外暴露的名称（AIFunction.Name），与确认回调收到的内部方法名区分。
+    /// </summary>
+    private static readonly AsyncLocal<string?> _currentToolName = new();
+
     /// <summary>当前正在执行的工具调用标识；不在工具内时为 <c>null</c>。</summary>
     public static string? CurrentCallId
     {
         get => _currentCallId.Value;
         set => _currentCallId.Value = value;
+    }
+
+    /// <summary>当前工具对外暴露的名称；不在工具内时为 <c>null</c>。</summary>
+    public static string? CurrentToolName
+    {
+        get => _currentToolName.Value;
+        set => _currentToolName.Value = value;
     }
 
     /// <summary>在跑的工具调用数（诊断用）。</summary>

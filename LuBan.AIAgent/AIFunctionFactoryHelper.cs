@@ -73,12 +73,12 @@ internal static class AIFunctionFactoryHelper
         var method = typeof(T).GetMethod(methodName, BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             ?? throw new ArgumentException($"方法 {methodName} 在类型 {typeof(T).Name} 上不存在", nameof(methodName));
 
-        if (workspaceRootProvider == null && name == null)
+        var options = new AIFunctionFactoryOptions
         {
-            return AIFunctionFactory.Create(method, instance);
-        }
-
-        var options = new AIFunctionFactoryOptions { Name = name };
+            Name = name,
+            // 工具返回值按 camelCase、不转义中文输出，避免模型把 \uXXXX 当成原始文本复制进参数
+            SerializerOptions = LuBanAgentJsonOptions.Unescaped
+        };
         if (workspaceRootProvider != null)
         {
             options.ConfigureParameterBinding = parameter =>
