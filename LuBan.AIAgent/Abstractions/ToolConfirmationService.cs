@@ -612,7 +612,8 @@ public class ToolConfirmationService : IToolConfirmationService
         "ReadFileAsync", "ReadSpreadsheetAsync", "ListDirectoryAsync", "GetWorkspaceOverviewAsync",
         "SearchFilesAsync", "GrepAsync", "GetFileInfoAsync",
         "LogStatsAsync", "LogGrepAsync", "LogSliceAsync",
-        // Git 只读工具（Plan 模式放行）
+        // Git 只读工具（Plan 模式放行）：只读查询已合并为 GitReadAsync（op 仅接受只读子命令）
+        "GitReadAsync",
         "GitStatusAsync", "GitDiffAsync", "GitLogAsync", "GitShowAsync",
         "GitBranchListAsync", "GitRemoteListAsync", "GitBlameAsync", "GitStashListAsync",
         // MCP 资源只读工具

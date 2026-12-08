@@ -43,4 +43,26 @@ public class FileSystemToolOptions
     /// 允许访问的根目录列表
     /// </summary>
     public List<string> AllowedRoots { get; set; } = new();
+
+    /// <summary>
+    /// Read 未显式指定 limit 时返回的默认行数（默认 800）。
+    /// </summary>
+    /// <remarks>
+    /// 2000 行约占 2–4 万 token，是长任务里最贵的一次单调用；先小后补比一次读满更省。
+    /// </remarks>
+    public int DefaultReadLines { get; set; } = 800;
+
+    /// <summary>
+    /// Read 单次允许的最大行数（默认 2000，模型显式要求时生效）。
+    /// </summary>
+    public int MaxReadLines { get; set; } = 2000;
+
+    /// <summary>
+    /// Read 单次返回的最大字符数（默认 20000）；超出按字符预算截断并给出续读 offset。
+    /// </summary>
+    /// <remarks>
+    /// 留出余量：宿主侧的工具结果预算阈值通常是 24000 字符（超出会二次截断成头尾两段），
+    /// 这里先截到 20000，模型拿到的是本层准确的分页提示，而不是被外层糊掉的头尾拼接。
+    /// </remarks>
+    public int MaxReadChars { get; set; } = 20000;
 }

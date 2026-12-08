@@ -66,7 +66,7 @@ public class FileSystemToolPlugin : ILuBanToolPlugin
     public IReadOnlyList<AIFunction> GetTools(DiContainer sp, ToolGroupOptions? toolsOptions = null)
     {
         var confirmationService = sp.GetRequiredService<IToolConfirmationService>();
-        var toolGroup = new FileSystemToolGroup(confirmationService);
+        var toolGroup = new FileSystemToolGroup(confirmationService, _options);
         var options = sp.GetService<IOptions<LuBanAgentOptions>>();
         Func<string?> workspaceRootProvider = () => _sessionContext?.EffectiveRoot ?? options?.Value.WorkspaceRoot;
         // 所有文件工具都接工作区根 provider：模型给出的相对路径（含 "."）一律锚定到工作区根，
@@ -110,14 +110,17 @@ public class FileSystemToolPlugin : ILuBanToolPlugin
 public class FileSystemToolGroup
 {
     private readonly IToolConfirmationService _confirmationService;
+    private readonly FileSystemToolOptions? _options;
 
     /// <summary>
     /// 创建 FileSystemToolGroup 实例
     /// </summary>
     /// <param name="confirmationService">工具调用确认服务</param>
-    public FileSystemToolGroup(IToolConfirmationService confirmationService)
+    /// <param name="options">读取预算配置（可空，空则用内置默认）</param>
+    public FileSystemToolGroup(IToolConfirmationService confirmationService, FileSystemToolOptions? options = null)
     {
         _confirmationService = confirmationService;
+        _options = options;
     }
 
     /// <summary>
@@ -367,11 +370,11 @@ public class FileSystemToolGroup
     /// <param name="limit">本次最多返回的行数</param>
     /// <param name="cancellationToken">取消令牌（用户中止回合时尽快停止长耗时操作）。</param>
     /// <returns>文件内容</returns>
-    [Description("读取文本文件内容，支持按行分页（offset/limit）。二进制文件不可用本工具：表格用 ReadSpreadsheet，其它二进制请说明需求。")]
+    [Description("读取文本文件内容，支持按行分页（offset/limit）。不传 limit 时按配置默认（默认 800 行）。二进制文件不可用本工具：表格用 ReadSpreadsheet，其它二进制请说明需求。")]
     public async Task<ToolResult<string>> ReadFileAsync(
         [Description("文件路径；相对路径基于工作区根目录")] string path,
         [Description("起始行号，从 1 开始，默认 1")] int offset = 1,
-        [Description("本次最多返回的行数，默认 2000，最大 5000")] int limit = 2000,
+        [Description("本次最多返回的行数；0 表示按配置默认（默认 800），上限由配置决定")] int limit = 0,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -395,10 +398,12 @@ public class FileSystemToolGroup
                 return ToolResult.Fail<string>($"错误：文件过大 ({fileInfo.Length / 1024 / 1024}MB)，最大支持 50MB");
 
             // 行级分页：避免把大文件（日志/源码）整体塞进对话上下文撑爆 token。
-            // 单次最多返回 limit 行 / 256KB 字符，超出则截断并给出续读的 offset。
-            const int readFileMaxChars = 256 * 1024;
-            const int readFileDefaultLines = 2000;
-            const int readFileMaxLines = 5000;
+            // 单次最多返回 limit 行 / 字符预算，超出则截断并给出续读的 offset。
+            // 三个上限都可由 FileSystemToolOptions 调整：默认 800 行、96KB 字符，
+            // 大文件先小读再按 offset 补读，比一次读满更省 token。
+            var readFileMaxChars = Math.Max(4 * 1024, _options?.MaxReadChars ?? 20000);
+            var readFileDefaultLines = Math.Max(1, _options?.DefaultReadLines ?? 800);
+            var readFileMaxLines = Math.Max(readFileDefaultLines, _options?.MaxReadLines ?? 2000);
             offset = offset < 1 ? 1 : offset;
             limit = limit <= 0 ? readFileDefaultLines : Math.Min(limit, readFileMaxLines);
 

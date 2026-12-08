@@ -68,6 +68,7 @@ public static class ToolDisplayNames
         ["EditFile"] = "编辑文件",
         ["MultiEditFile"] = "批量编辑",
         // Git
+        ["GitRead"] = "Git 只读查询",
         ["GitStatus"] = "Git 状态",
         ["GitDiff"] = "Git 差异",
         ["GitLog"] = "Git 日志",
@@ -178,6 +179,7 @@ public static class ToolDisplayNames
         ["EditFile"] = "✏️",
         ["MultiEditFile"] = "🛠️",
         // Git
+        ["GitRead"] = "🌿",
         ["GitStatus"] = "🌿",
         ["GitDiff"] = "🌿",
         ["GitLog"] = "🌿",

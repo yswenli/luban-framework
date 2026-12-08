@@ -67,6 +67,14 @@ public abstract class AgentProfileBase : IAgentProfile
     protected virtual bool LoadWorkspaceAgentsMd => false;
 
     /// <summary>
+    /// AGENTS.md 注入系统提示词时的字符上限（默认 20000，&lt;=0 表示不限）。
+    /// </summary>
+    /// <remarks>
+    /// 超限时只注入开头 + 标题大纲，细节让模型按需 Read：规约常驻前缀，越长越贵。
+    /// </remarks>
+    protected virtual int WorkspaceAgentsMdMaxChars => WorkspaceAgentsMd.DefaultPromptMaxChars;
+
+    /// <summary>
     /// 创建 Agent 实例。先加载工作区级别的组件（Skills/MCPs/Rules），再通过工厂创建 Agent。
     /// </summary>
     /// <remarks>
@@ -196,7 +204,7 @@ public abstract class AgentProfileBase : IAgentProfile
                     sb.AppendLine();
                     sb.AppendLine();
                     sb.AppendLine("## 工作区规约 (AGENTS.md)");
-                    sb.AppendLine(content);
+                    sb.AppendLine(WorkspaceAgentsMd.ComposeForPrompt(content, WorkspaceAgentsMdMaxChars));
                 }
             }
             catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)

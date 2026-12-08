@@ -45,7 +45,8 @@ public sealed class TodoItem
 }
 
 /// <summary>
-/// 会话待办清单工具实现。整体覆盖语义：每次调用以传入清单替换上一次结果。
+/// 会话待办清单工具实现。默认整体覆盖语义：每次调用以传入清单替换上一次结果；
+/// 传 <c>mode=merge</c> 时按内容合并，只需发送变更项。
 /// </summary>
 public class TodoToolGroup
 {
@@ -60,13 +61,38 @@ public class TodoToolGroup
     private const string StatusCompleted = "completed";
 
     /// <summary>
-    /// 覆盖式写入会话待办清单。
+    /// 各会话最近一次清单快照，供 <c>mode=merge</c> 合并基线。
     /// </summary>
-    /// <param name="todos">完整清单；空数组表示清空。</param>
+    /// <remarks>
+    /// 只是省 token 的缓存，丢失去不影响正确性（merge 会退化为按传入项重建）；
+    /// 条目数设上限，避免多会话进程里无限增长。
+    /// </remarks>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, List<TodoItem>> _snapshots
+        = new(StringComparer.Ordinal);
+
+    private const int MaxSnapshotScopes = 200;
+
+    private readonly Func<string?>? _scopeKeyProvider;
+
+    /// <summary>创建待办工具组。</summary>
+    /// <param name="scopeKeyProvider">会话标识提供者（用于 merge 基线隔离）；可为 null。</param>
+    public TodoToolGroup(Func<string?>? scopeKeyProvider = null)
+    {
+        _scopeKeyProvider = scopeKeyProvider;
+    }
+
+    /// <summary>
+    /// 写入会话待办清单：默认整体覆盖，<c>mode=merge</c> 时按内容合并。
+    /// </summary>
+    /// <param name="todos">待办项；replace 模式要求完整清单，merge 模式只需变更项。</param>
+    /// <param name="mode">replace（默认）= 整体覆盖；merge = 与上次清单按 content 合并。</param>
+    /// <param name="removeCompleted">merge 模式下是否顺便移除已完成项，默认 false。</param>
     /// <returns>渲染后的清单文本（含完成计数）。</returns>
-    [Description("整体覆盖会话待办清单，供用户界面展示进度。每次都必须传完整清单（不是增量）：完成一项后重发全部项并改其 status。空数组表示清空。")]
+    [Description("更新会话待办清单（供界面展示进度）。默认 replace：必须传完整清单；mode=merge 只传变更项（按 content 匹配更新状态，未提及的项保留），长清单反复更新时更省 token。空数组 + replace 表示清空。")]
     public ToolResult<string> TodoWriteAsync(
-        [Description("完整待办清单（整体覆盖上一次结果）。每项含 content、status、activeForm；空数组表示清空")] List<TodoItem>? todos = null)
+        [Description("待办项列表。replace 模式为完整清单；merge 模式只需变更项。每项含 content、status、activeForm；空数组 + replace 表示清空")] List<TodoItem>? todos = null,
+        [Description("更新模式：replace（默认，整体覆盖）或 merge（按 content 增量合并）")] string? mode = null,
+        [Description("merge 模式下是否同时移除已完成项，默认 false")] bool removeCompleted = false)
     {
         var items = todos ?? [];
         var normalized = new List<(string Content, string Status, string? ActiveForm)>(items.Count);
@@ -91,6 +117,22 @@ public class TodoToolGroup
             normalized.Add((item.Content.Trim(), status, TextOrNull(item.ActiveForm)));
         }
 
+        var isMerge = string.Equals(mode?.Trim(), "merge", StringComparison.OrdinalIgnoreCase);
+        if (!isMerge && !string.Equals(mode?.Trim(), "replace", StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(mode))
+        {
+            return ToolResult.Fail<string>($"未知的 mode「{mode}」：只支持 replace 或 merge。");
+        }
+
+        var merged = false;
+        if (isMerge)
+        {
+            normalized = MergeWithSnapshot(normalized, removeCompleted);
+            merged = true;
+        }
+
+        RememberSnapshot(normalized);
+
         var builder = new StringBuilder();
         if (normalized.Count == 0)
         {
@@ -99,7 +141,9 @@ public class TodoToolGroup
         }
 
         var completed = normalized.Count(item => item.Status == StatusCompleted);
-        builder.Append("待办清单（").Append(completed).Append('/').Append(normalized.Count).Append(" 已完成）：");
+        builder.Append("待办清单（").Append(completed).Append('/').Append(normalized.Count).Append(" 已完成");
+        if (merged) builder.Append("，增量合并");
+        builder.Append("）：");
         foreach (var item in normalized)
         {
             builder.AppendLine();
@@ -127,6 +171,61 @@ public class TodoToolGroup
         return ToolResult.Ok(
             builder.ToString(),
             $"待办已更新：{completed}/{normalized.Count} 已完成");
+    }
+
+    /// <summary>
+    /// 以 content 为键把变更项合并到上次快照：命中则更新状态/activeForm，未命中则追加。
+    /// </summary>
+    private List<(string Content, string Status, string? ActiveForm)> MergeWithSnapshot(
+        IReadOnlyList<(string Content, string Status, string? ActiveForm)> changes,
+        bool removeCompleted)
+    {
+        var snapshot = _snapshots.GetValueOrDefault(ScopeKey()) ?? [];
+        var result = new List<(string Content, string Status, string? ActiveForm)>(snapshot.Count + changes.Count);
+
+        // 旧项在前保持原顺序：界面上的进度条不会因为合并而跳动
+        foreach (var old in snapshot)
+        {
+            if (removeCompleted && NormalizeStatus(old.Status) == StatusCompleted) continue;
+            var change = changes.FirstOrDefault(c => string.Equals(c.Content, old.Content, StringComparison.Ordinal));
+            result.Add(change.Content == null ? (old.Content, NormalizeStatus(old.Status), TextOrNull(old.ActiveForm)) : change);
+        }
+
+        foreach (var change in changes)
+        {
+            if (result.Any(r => string.Equals(r.Content, change.Content, StringComparison.Ordinal))) continue;
+            result.Add(change);
+        }
+
+        return result;
+    }
+
+    private void RememberSnapshot(IReadOnlyList<(string Content, string Status, string? ActiveForm)> items)
+    {
+        var snapshot = items
+            .Select(i => new TodoItem { Content = i.Content, Status = i.Status, ActiveForm = i.ActiveForm })
+            .ToList();
+
+        var key = ScopeKey();
+        if (snapshot.Count == 0)
+        {
+            _snapshots.TryRemove(key, out _);
+            return;
+        }
+
+        if (!_snapshots.ContainsKey(key) && _snapshots.Count >= MaxSnapshotScopes)
+        {
+            // 只丢缓存，不影响正确性：下一次 merge 退化为按传入项重建
+            _snapshots.Clear();
+        }
+
+        _snapshots[key] = snapshot;
+    }
+
+    private string ScopeKey()
+    {
+        var key = _scopeKeyProvider?.Invoke();
+        return string.IsNullOrWhiteSpace(key) ? string.Empty : key;
     }
 
     private static string NormalizeStatus(string? status)

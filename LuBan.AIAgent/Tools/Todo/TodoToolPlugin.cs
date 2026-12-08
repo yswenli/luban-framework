@@ -31,19 +31,22 @@ namespace LuBan.AIAgent.Tools.Todo;
 public class TodoToolPlugin : ILuBanToolPlugin
 {
     private readonly TodoToolOptions _options;
+    private readonly ISessionContext? _sessionContext;
 
     /// <summary>创建插件。</summary>
     /// <param name="options">Agent 配置（读取 <c>Tools:Todo</c>）。</param>
-    public TodoToolPlugin(IOptions<LuBanAgentOptions> options)
+    /// <param name="sessionContext">会话上下文（提供 merge 基线隔离的会话标识；可为 null）。</param>
+    public TodoToolPlugin(IOptions<LuBanAgentOptions> options, ISessionContext? sessionContext = null)
     {
         _options = options.Value.Tools.Todo;
+        _sessionContext = sessionContext;
     }
 
     /// <inheritdoc />
     public string GroupName => TodoToolGroup.GroupName;
 
     /// <inheritdoc />
-    public string? Description => "会话待办清单：整体覆盖式写入待办项，供界面展示进度";
+    public string? Description => "会话待办清单：默认覆盖式写入，merge 模式支持增量更新，供界面展示进度";
 
     /// <inheritdoc />
     public bool IsEnabled(LuBanAgentOptions options) => options.Tools.Todo.Enabled;
@@ -51,7 +54,9 @@ public class TodoToolPlugin : ILuBanToolPlugin
     /// <inheritdoc />
     public IReadOnlyList<AIFunction> GetTools(DiContainer sp, ToolGroupOptions? toolsOptions = null)
     {
-        var group = new TodoToolGroup();
+        // 会话标识用于 merge 基线隔离：每轮 GetTools 都会新建组实例，
+        // 基线必须落在进程级缓存里，否则 merge 拿不到上一次清单。
+        var group = new TodoToolGroup(() => _sessionContext?.SessionId);
         return
         [
             AIFunctionFactoryHelper.Create(

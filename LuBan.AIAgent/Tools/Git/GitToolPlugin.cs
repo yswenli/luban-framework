@@ -67,15 +67,9 @@ public class GitToolPlugin : ILuBanToolPlugin
 
         var tools = new List<AIFunction>
         {
-            // 只读
-            AIFunctionFactoryHelper.Create(group, nameof(GitToolGroup.GitStatusAsync)),
-            AIFunctionFactoryHelper.Create(group, nameof(GitToolGroup.GitDiffAsync)),
-            AIFunctionFactoryHelper.Create(group, nameof(GitToolGroup.GitLogAsync)),
-            AIFunctionFactoryHelper.Create(group, nameof(GitToolGroup.GitShowAsync)),
-            AIFunctionFactoryHelper.Create(group, nameof(GitToolGroup.GitBranchListAsync)),
-            AIFunctionFactoryHelper.Create(group, nameof(GitToolGroup.GitRemoteListAsync)),
-            AIFunctionFactoryHelper.Create(group, nameof(GitToolGroup.GitBlameAsync)),
-            AIFunctionFactoryHelper.Create(group, nameof(GitToolGroup.GitStashListAsync)),
+            // 只读：合并为一个 op 分发工具，减少每轮固定的工具定义开销。
+            // 写操作刻意保持独立：参数差异大、误操作代价高（reset --hard / push），合并得不偿失。
+            AIFunctionFactoryHelper.Create(group, nameof(GitToolGroup.GitReadAsync)),
             // 写
             AIFunctionFactoryHelper.Create(group, nameof(GitToolGroup.GitAddAsync)),
             AIFunctionFactoryHelper.Create(group, nameof(GitToolGroup.GitCommitAsync)),
@@ -376,6 +370,71 @@ public class GitToolGroup
     }
 
     // ─────────────── 只读工具 ───────────────
+
+    /// <summary>
+    /// 只读 Git 操作统一入口：status/diff/log/show/branch/remote/blame/stash 共用一个工具。
+    /// </summary>
+    /// <remarks>
+    /// 只读子命令参数同质（path/staged/maxCount/reference/includeRemote），合并后模型仍按 op 选取，
+    /// 但每轮固定前缀只保留一份工具 schema。写操作不合并，避免参数混用造成误操作。
+    /// </remarks>
+    /// <param name="op">操作：status / diff / log / show / branch / remote / blame / stash。</param>
+    /// <param name="path">限定路径（diff/log/blame 使用）。</param>
+    /// <param name="staged">diff 是否查看已暂存差异。</param>
+    /// <param name="maxCount">log 最大条数（缺省 20）。</param>
+    /// <param name="reference">show 的提交/标签/分支引用（op=show 必填）。</param>
+    /// <param name="includeRemote">branch 是否包含远端分支。</param>
+    /// <param name="workingDirectory">仓库工作目录（缺省工作区根）。</param>
+    /// <param name="timeoutMs">超时毫秒。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    [Description("""
+        只读 Git 操作，按 op 分发：
+        status=工作区状态；diff=差异（可选 path/staged）；log=提交日志（可选 maxCount/path）；
+        show=查看提交（需 reference）；branch=分支列表（includeRemote 含远端）；
+        remote=远端列表；blame=逐行追溯（需 path）；stash=暂存列表。
+        """)]
+    public Task<ToolResult<string>> GitReadAsync(
+        string op,
+        string? path = null,
+        bool? staged = null,
+        int? maxCount = null,
+        string? reference = null,
+        bool? includeRemote = null,
+        string? workingDirectory = null,
+        int? timeoutMs = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(op))
+            return Task.FromResult(ToolResult.Fail<string>(
+                "op 必填，可用 status/diff/log/show/branch/remote/blame/stash"));
+
+        switch (op.Trim().ToLowerInvariant())
+        {
+            case "status":
+                return GitStatusAsync(workingDirectory, timeoutMs, cancellationToken);
+            case "diff":
+                return GitDiffAsync(path, staged, workingDirectory, timeoutMs, cancellationToken);
+            case "log":
+                return GitLogAsync(maxCount, path, workingDirectory, timeoutMs, cancellationToken);
+            case "show":
+                if (string.IsNullOrWhiteSpace(reference))
+                    return Task.FromResult(ToolResult.Fail<string>("op=show 需要 reference（提交/标签/分支）"));
+                return GitShowAsync(reference!, workingDirectory, timeoutMs, cancellationToken);
+            case "branch":
+                return GitBranchListAsync(includeRemote, workingDirectory, timeoutMs, cancellationToken);
+            case "remote":
+                return GitRemoteListAsync(workingDirectory, timeoutMs, cancellationToken);
+            case "blame":
+                if (string.IsNullOrWhiteSpace(path))
+                    return Task.FromResult(ToolResult.Fail<string>("op=blame 需要 path（要追溯的文件）"));
+                return GitBlameAsync(path!, workingDirectory, timeoutMs, cancellationToken);
+            case "stash":
+                return GitStashListAsync(workingDirectory, timeoutMs, cancellationToken);
+            default:
+                return Task.FromResult(ToolResult.Fail<string>(
+                    $"不支持的 op：{op}（可用 status/diff/log/show/branch/remote/blame/stash）"));
+        }
+    }
 
     /// <summary>显示工作区 git 状态。</summary>
     /// <param name="workingDirectory">仓库工作目录（缺省工作区根）。</param>

@@ -196,6 +196,10 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
                 .Select(t => t is AIFunction f ? new RuleCheckedAIFunction(f, ruleEngine) : t)
                 .ToList();
         }
+        // 按工具名排序：同一组工具每轮顺序一致，保证系统提示 + 工具定义构成稳定前缀，
+        // 供应商的前缀缓存才能命中（顺序随注册表变化会让缓存整体失效）。
+        tools = tools.OrderBy(t => t.Name, StringComparer.Ordinal).ToList();
+
         return tools;
     }
 
