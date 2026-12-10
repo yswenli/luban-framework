@@ -83,4 +83,24 @@ public class ScriptToolOptions
     /// 每个输出流保留的内存缓冲上限（KB）。超出部分丢弃（日志文件仍完整）。默认 64。
     /// </summary>
     public int BackgroundOutputLimitKb { get; set; } = 64;
+
+    /// <summary>
+    /// 前台命令输出（stdout + stderr 合计字符数）超过该值时落盘并把内联结果截成头尾两段。默认 16000。
+    /// </summary>
+    /// <remarks>
+    /// 构建/测试日志动辄几十万字符：全量塞进工具结果后只能被宿主 24000 字符截断，
+    /// 中段永久丢失且无法补读，模型往往只能原样重跑命令。落盘后内联只保留头尾，
+    /// 完整内容仍可通过 Read 分页读取。
+    /// </remarks>
+    public int ForegroundOutputSpillChars { get; set; } = 16000;
+
+    /// <summary>
+    /// 前台输出落盘后内联保留的头部字符数（默认 6000）。
+    /// </summary>
+    public int ForegroundOutputHeadChars { get; set; } = 6000;
+
+    /// <summary>
+    /// 前台输出落盘后内联保留的尾部字符数（默认 1500）。
+    /// </summary>
+    public int ForegroundOutputTailChars { get; set; } = 1500;
 }

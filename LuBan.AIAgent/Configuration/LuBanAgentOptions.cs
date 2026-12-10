@@ -58,8 +58,9 @@ public class LuBanAgentOptions
     /// 是否允许同一轮内的多个工具调用并发执行。默认 false（逐个串行）。
     /// <para>
     /// 开启后，模型在一条消息里发出的多个 <c>Task</c> 子代理会真正同时推进；
-    /// 代价是同一文件/同一仓库的并发写（两个 Edit 改同一文件、两个 git 抢 index.lock 等）
-    /// 不再被框架排队，需要由模型或子代理自行规避。
+    /// 文件系统、脚本（Bash/Lua/Python）与 Git 工具仍会按工作区串行排队
+    /// （见 ToolConcurrencyPolicy / ToolConcurrencyGate），避免同一文件/同一仓库的并发写
+    /// 互相覆盖或抢占 .git/index.lock。其余工具不受此开关影响。
     /// </para>
     /// </summary>
     public bool ConcurrentToolInvocation { get; set; }
@@ -74,6 +75,11 @@ public class LuBanAgentOptions
     /// 工具组配置
     /// </summary>
     public ToolGroupOptions Tools { get; set; } = new();
+
+    /// <summary>
+    /// 工具延迟加载：核心工具常驻，其余工具按需加载。
+    /// </summary>
+    public DeferredToolOptions DeferredTools { get; set; } = new();
 
     /// <summary>
     /// MCP 运行期配置。

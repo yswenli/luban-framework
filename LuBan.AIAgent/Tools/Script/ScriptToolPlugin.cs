@@ -192,7 +192,7 @@ public class ScriptToolGroup
     /// <param name="workingDirectory">工作目录（可选）</param>
     /// <param name="cancellationToken">取消令牌（由框架注入）。按 Esc 取消时须终止外部进程，否则残留进程会占住会话回合。</param>
     /// <returns>执行结果</returns>
-    [Description("执行 Shell 命令。执行环境自动探测（Windows 优先 pwsh > powershell > cmd，类 Unix 优先 bash），返回值中的 shell/shellPath/platform 字段会告知实际使用的解释器；命令请按该解释器语法编写（工具名虽为 Bash，Windows 下通常是 pwsh，不要假设存在 bash 专属语法）。若因 bash 专属写法失败，返回结果会附带 syntaxHint（命中片段 + 原因 + 等价写法）并给出纠正提示：请按提示改写后重试，不要原样重复执行。默认超时按命令类型分层：普通命令 120s，npm/npx/mvn/gradle/dotnet build、vite/webpack 等长命令 15 分钟；timeoutMs 可覆盖（毫秒，最小 1000，上限见宿主配置），超时后命令会被终止并把已产生的输出一并返回；编译/测试等长命令优先拆小，或改用 runInBackground=true 配合 BashOutput 轮询。长驻进程（本地 HTTP 服务、watcher 等）用 runInBackground=true 启动：调用会立即返回 shellId 与 pid，进程不随回合结束而终止；之后用 BashOutput 读取增量输出，用 KillShell 结束。")]
+    [Description("执行 Shell 命令（Windows 通常为 pwsh，类 Unix 为 bash；按返回的 shell 字段写语法）。默认超时普通 120s、构建类 15min，timeoutMs 可覆盖（毫秒）；超时会终止并返回已产生输出。长驻进程用 runInBackground=true，返回 shellId 后用 BashOutput 读取、KillShell 结束。失败时按返回的 syntaxHint 修正，不要原样重跑。")]
     [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", 
         Justification = "JSON 序列化仅用于简单结果类型，已通过 JsonSerializerOptions 处理")]
     /// <summary>
@@ -290,11 +290,20 @@ public class ScriptToolGroup
                 ?? BuildFailureGuidance(
                     result.TimedOut, result.ExitCode, result.StandardError, environment.Name, effectiveTimeoutMs);
 
+            // 大输出先落盘再截头尾：全文可补读，内联部分也不会被宿主二次截断丢掉中段路径
+            var output = PrepareForegroundOutput(result.StandardOutput, result.StandardError);
+            if (output.LogPath is not null)
+            {
+                var spillNote = $"命令输出较大（{output.TotalChars:N0} 字符），完整内容已写入 {output.LogPath}；"
+                    + "需要后续内容时用 Read 传 offset/limit 分页读取，不要原样重跑同一条命令。";
+                guidance = string.IsNullOrEmpty(guidance) ? spillNote : $"{guidance}\n{spillNote}";
+            }
+
             return ToolResult.Ok<string>(new
             {
                 exitCode = result.ExitCode,
-                stdout = result.StandardOutput,
-                stderr = result.StandardError,
+                stdout = output.Stdout,
+                stderr = output.Stderr,
                 durationMs = result.DurationMs,
                 timedOut = result.TimedOut,
                 shell = environment.Name,
@@ -302,6 +311,11 @@ public class ScriptToolGroup
                 platform = environment.Platform,
                 commandLine = shellCommand.Display,
                 warning = environment.Warning,
+                stdoutLog = output.StdoutLog,
+                stderrLog = output.StderrLog,
+                stdoutTruncated = output.StdoutTruncated,
+                stderrTruncated = output.StderrTruncated,
+                outputChars = output.TotalChars,
                 syntaxHint = ShellSyntaxAdvisor.ToResultHints(advice)?.Select(h => new
                 {
                     fragment = h.Fragment,
@@ -520,6 +534,106 @@ public class ScriptToolGroup
 
         return Path.Combine(Path.GetTempPath(), "luban-agent", "shells");
     }
+
+    /// <summary>
+    /// 前台命令输出落盘 + 内联头尾截断。
+    /// </summary>
+    /// <param name="stdout">完整标准输出。</param>
+    /// <param name="stderr">完整标准错误。</param>
+    /// <returns>内联输出、日志路径与截断标记。</returns>
+    /// <remarks>
+    /// 超过阈值才落盘：小输出保持原样，避免无意义的磁盘写入。
+    /// 落盘失败时退化为纯头尾截断（内联提示会说明全文不可用），仍比宿主截断后中段永久丢失可控。
+    /// </remarks>
+    private ForegroundOutput PrepareForegroundOutput(string stdout, string stderr)
+    {
+        var total = (long)stdout.Length + stderr.Length;
+        var threshold = _options.ForegroundOutputSpillChars > 0 ? _options.ForegroundOutputSpillChars : 16000;
+        if (total <= threshold)
+        {
+            return new ForegroundOutput(stdout, stderr, null, null, false, false, null, total);
+        }
+
+        var headChars = Math.Max(500, _options.ForegroundOutputHeadChars);
+        var tailChars = Math.Max(0, _options.ForegroundOutputTailChars);
+
+        string? stdoutPath = null;
+        string? stderrPath = null;
+        try
+        {
+            var dir = ResolveShellLogDirectory();
+            Directory.CreateDirectory(dir);
+            var baseName = $"bash-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}";
+            var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+
+            if (stdout.Length > 0)
+            {
+                stdoutPath = Path.Combine(dir, baseName + ".out.log");
+                File.WriteAllText(stdoutPath, stdout, utf8);
+            }
+
+            if (stderr.Length > 0)
+            {
+                stderrPath = Path.Combine(dir, baseName + ".err.log");
+                File.WriteAllText(stderrPath, stderr, utf8);
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("Shell 输出落盘失败，退化为头尾截断", ex);
+            stdoutPath = null;
+            stderrPath = null;
+        }
+
+        var inlineOut = TruncateStream(stdout, headChars, tailChars, stdoutPath, "stdout");
+        var inlineErr = TruncateStream(stderr, headChars, tailChars, stderrPath, "stderr");
+        var logPath = stdoutPath is not null && stderrPath is not null
+            ? $"stdout: {stdoutPath}；stderr: {stderrPath}"
+            : stdoutPath ?? stderrPath;
+
+        return new ForegroundOutput(
+            inlineOut.Text, inlineErr.Text,
+            stdoutPath, stderrPath,
+            inlineOut.Truncated, inlineErr.Truncated,
+            logPath, total);
+    }
+
+    /// <summary>把单段输出截成「头部 + 省略说明 + 尾部」，并写明完整内容位置。</summary>
+    private static (string Text, bool Truncated) TruncateStream(
+        string text, int headChars, int tailChars, string? logPath, string streamName)
+    {
+        if (text.Length <= headChars + tailChars + 200)
+        {
+            return (text, false);
+        }
+
+        var omitted = text.Length - headChars - tailChars;
+        var note = logPath is null
+            ? $"\n\n[... {streamName} 已省略 {omitted:N0} 字符；完整内容未落盘，必要时请缩小命令输出范围后重跑 ...]\n\n"
+            : $"\n\n[... {streamName} 已省略 {omitted:N0} 字符；完整内容见 {logPath}，可用 Read 传 offset/limit 分页读取 ...]\n\n";
+
+        var builder = new StringBuilder(headChars + note.Length + tailChars);
+        builder.Append(text.AsSpan(0, headChars)).Append(note);
+        if (tailChars > 0)
+        {
+            builder.Append(text.AsSpan(text.Length - tailChars));
+        }
+
+        return (builder.ToString(), true);
+    }
+
+    /// <summary>
+    /// 前台输出的内联视图。
+    /// </summary>
+    private sealed record ForegroundOutput(
+        string Stdout,
+        string Stderr,
+        string? StdoutLog,
+        string? StderrLog,
+        bool StdoutTruncated,
+        bool StderrTruncated,
+        string? LogPath,
+        long TotalChars);
 
     /// <summary>
     /// 按标识取<b>本会话</b>的后台进程。

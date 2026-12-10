@@ -123,27 +123,27 @@ public class McpManageToolGroup
     /// <param name="headers">HTTP 头；值支持 <c>$credential:&lt;键&gt;</c>。</param>
     /// <param name="environment">stdio 环境变量；值支持 <c>$credential:&lt;键&gt;</c>。</param>
     /// <returns>写入结果。</returns>
-    [Description("创建或覆盖一个工作区级 MCP 服务器配置：写入 <工作区>/.luban-agent/mcps/<name>.json，下一轮对话生效。写入前会请求用户确认。stdio 需 command，http/sse 需 url；敏感值必须用 $credential:<键> 引用，禁止明文令牌。")]
+    [Description("创建/覆盖工作区级 MCP 配置（.luban-agent/mcps/<name>.json，下一轮生效；写入前确认）。stdio 需 command，http/sse 需 url；敏感值用 $credential:<键>，禁止明文令牌。")]
     public async Task<ToolResult<string>> WriteMcpServerAsync(
-        [Description("MCP 服务器名称（同时作为配置文件名），不能含路径分隔符或 ..")]
+        [Description("服务器名/配置文件名，不能含路径分隔符或 ..")]
         string name,
-        [Description("stdio 传输的启动命令，如 npx；http/sse 传输可省略")]
+        [Description("stdio 启动命令，如 npx")]
         string? command = null,
-        [Description("启动命令参数，如 [\"-y\",\"@modelcontextprotocol/server-filesystem\",\".\"]")]
+        [Description("启动参数 JSON 数组")]
         string[]? args = null,
         [Description("传输方式：stdio（默认）/ http / sse")]
         string? transport = null,
-        [Description("该 MCP 服务器的用途说明（可选）")]
+        [Description("用途说明（可选）")]
         string? description = null,
-        [Description("同名配置已存在时必须传 true 才会覆盖；首次创建可省略（默认 false）")]
+        [Description("已存在时需 true 才覆盖（默认 false）")]
         bool overwrite = false,
-        [Description("工作区根目录；省略时使用宿主当前工作区（推荐省略），相对路径不得越出宿主工作区")]
+        [Description("工作区根；省略用当前工作区")]
         string? workspaceRoot = null,
-        [Description("http / sse 传输的服务器 URL（stdio 传输忽略）")]
+        [Description("http/sse 的 URL（stdio 忽略）")]
         string? url = null,
-        [Description("HTTP 头，如 {\"Authorization\":\"Bearer $credential:connector:demo:token\"}；也允许明文")]
+        [Description("HTTP 头；敏感值用 $credential:<键>")]
         Dictionary<string, string>? headers = null,
-        [Description("stdio 进程环境变量，如 {\"MYSQL_PASSWORD\":\"secret\"}；也允许明文")]
+        [Description("stdio 环境变量；敏感值用 $credential:<键>")]
         Dictionary<string, string>? environment = null)
     {
         var normalizedTransport = NormalizeTransport(transport);

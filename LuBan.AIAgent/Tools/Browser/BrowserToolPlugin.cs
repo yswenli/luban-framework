@@ -66,7 +66,8 @@ public class BrowserToolPlugin : ILuBanToolPlugin
         var session = sp.GetRequiredService<PlaywrightSession>();
         session.SetOptions(toolsOptions?.Browser ?? _options);
         var confirmationService = sp.GetRequiredService<IToolConfirmationService>();
-        var toolGroup = new BrowserToolGroup(session, confirmationService);
+        var toolGroup = new BrowserToolGroup(
+            session, confirmationService, sp.GetService<LuBan.AIAgent.Abstractions.ISessionContext>());
         return new List<AIFunction>
         {
             AIFunctionFactoryHelper.Create(toolGroup, nameof(BrowserToolGroup.NavigateAsync)),
@@ -94,16 +95,22 @@ public class BrowserToolGroup
 {
     private readonly PlaywrightSession _session;
     private readonly IToolConfirmationService _confirmationService;
+    private readonly LuBan.AIAgent.Abstractions.ISessionContext? _sessionContext;
 
     /// <summary>
     /// 创建 BrowserToolGroup 实例
     /// </summary>
     /// <param name="session">Playwright 会话</param>
     /// <param name="confirmationService">工具确认服务</param>
-    public BrowserToolGroup(PlaywrightSession session, IToolConfirmationService confirmationService)
+    /// <param name="sessionContext">会话上下文（可空；用于解析截图默认目录与相对路径）</param>
+    public BrowserToolGroup(
+        PlaywrightSession session,
+        IToolConfirmationService confirmationService,
+        LuBan.AIAgent.Abstractions.ISessionContext? sessionContext = null)
     {
         _session = session;
         _confirmationService = confirmationService;
+        _sessionContext = sessionContext;
     }
 
     /// <summary>
@@ -309,33 +316,55 @@ public class BrowserToolGroup
     /// <summary>
     /// 截取页面截图
     /// </summary>
-    /// <param name="path">截图保存路径（可选）</param>
+    /// <param name="path">截图保存路径；相对路径按会话工作区根解析，留空写入会话临时目录。</param>
+    /// <param name="includeBase64">是否同时返回 base64 文本（默认 false）。</param>
     /// <param name="cancellationToken">取消令牌。</param>
-    /// <returns>截图结果（base64 编码）</returns>
-    [Description("截取页面截图，返回 base64 编码的图片数据")]
-    public async Task<ToolResult<string>> ScreenshotAsync(string? path = null, CancellationToken cancellationToken = default)
+    /// <returns>截图文件路径与大小。</returns>
+    /// <remarks>
+    /// 默认只落盘、不回传 base64：纯文本模型无法把 base64 当图片解码，100KB base64 约合
+    /// 2–3 万 token 却拿不到任何可用信息；需要排查编解码时才显式打开。
+    /// </remarks>
+    [Description("截取当前页面可视区域截图并保存为文件，返回文件路径与大小。默认不返回图片数据（base64 文本无法被模型解码且极占 token）；排查编解码问题时可传 includeBase64=true。")]
+    public async Task<ToolResult<string>> ScreenshotAsync(
+        [Description("保存路径；相对路径按会话工作区根解析，留空则写入会话临时目录 screenshots/")] string? path = null,
+        [Description("是否同时返回 base64 文本（默认 false；会占用大量上下文，仅排查时使用）")] bool includeBase64 = false,
+        CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!string.IsNullOrEmpty(path) && !LuBan.AIAgent.Infrastructure.PathGuard.IsPathSafe(path))
+        var target = ResolveScreenshotPath(path);
+        if (!LuBan.AIAgent.Infrastructure.PathGuard.IsPathSafe(target))
             return ToolResult.Fail<string>($"截图路径不安全: {path}");
 
         try
         {
+            var targetDirectory = Path.GetDirectoryName(target);
+            if (!string.IsNullOrEmpty(targetDirectory))
+            {
+                Directory.CreateDirectory(targetDirectory);
+            }
+
             var page = await _session.GetPageAsync(cancellationToken);
             var bytes = await RunCancelableAsync(() => page.ScreenshotAsync(new Microsoft.Playwright.PageScreenshotOptions
             {
-                Path = path,
+                Path = target,
                 FullPage = false  // 只截取可视区域，避免图片过大
             }), cancellationToken);
-            
-            // 限制 base64 数据大小（最多 100KB）
-            var base64 = Convert.ToBase64String(bytes);
-            if (base64.Length > 100 * 1024)
+
+            var sizeKb = Math.Round(bytes.Length / 1024.0, 1);
+            var text = $"截图成功：{target}（{sizeKb:N1} KB，{bytes.Length:N0} 字节）。"
+                + "图片已保存为文件，上下文只保留路径；需要查看时在界面中打开该文件。";
+
+            if (includeBase64)
             {
-                base64 = base64.Substring(0, 100 * 1024) + "\n\n[截图数据已截断]";
+                // 仍保留一个上限：排查用途，不能把整个会话预算一次吃光
+                const int maxBase64Chars = 24_000;
+                var base64 = Convert.ToBase64String(bytes);
+                text += base64.Length > maxBase64Chars
+                    ? $"\n\nBase64 数据（已截断，原始 {base64.Length:N0} 字符）:\n{base64[..maxBase64Chars]}"
+                    : $"\n\nBase64 数据:\n{base64}";
             }
-            
-            return ToolResult.Ok<string>($"截图成功，Base64 数据:\n{base64}");
+
+            return ToolResult.Ok<string>(text);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -351,6 +380,29 @@ public class BrowserToolGroup
             Logger.Error("浏览器截图异常", ex, path ?? "");
             return ToolResult.Fail<string>($"截图失败: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// 解析截图保存路径：留空用会话临时目录，相对路径按会话工作区根展开。
+    /// </summary>
+    private string ResolveScreenshotPath(string? path)
+    {
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            if (Path.IsPathFullyQualified(path))
+            {
+                return path;
+            }
+
+            var root = _sessionContext?.EffectiveRoot;
+            return string.IsNullOrWhiteSpace(root)
+                ? path
+                : Path.GetFullPath(Path.Combine(root, path));
+        }
+
+        var temp = _sessionContext?.ResolveTempDirectory()
+                   ?? Path.Combine(Path.GetTempPath(), "luban-agent");
+        return Path.Combine(temp, "screenshots", $"screenshot-{DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.png");
     }
 
     /// <summary>

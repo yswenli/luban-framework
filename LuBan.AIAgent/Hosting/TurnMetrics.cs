@@ -27,8 +27,12 @@ public sealed class TurnMetrics
     private long _startTimestamp;
     private long _elapsedMs;
     private long _inputTokens;
+    private long _cachedInputTokens;
+    private long _reasoningTokens;
     private long _outputTokens;
     private long _totalTokens;
+    private long _lastInputTokens;
+    private long _requestCount;
     private bool _hasUsage;
 
     /// <summary>当前思考区间起点；<see cref="DateTimeOffset.MinValue"/> 表示没有进行中的思考区间。</summary>
@@ -75,8 +79,12 @@ public sealed class TurnMetrics
             _startTimestamp = Stopwatch.GetTimestamp();
             _elapsedMs = 0;
             _inputTokens = 0;
+            _cachedInputTokens = 0;
+            _reasoningTokens = 0;
             _outputTokens = 0;
             _totalTokens = 0;
+            _lastInputTokens = 0;
+            _requestCount = 0;
             _hasUsage = false;
             IsCancelled = false;
             _thinkingStartedAt = DateTimeOffset.MinValue;
@@ -105,10 +113,18 @@ public sealed class TurnMetrics
             var input = details.InputTokenCount ?? 0;
             var output = details.OutputTokenCount ?? 0;
             var total = details.TotalTokenCount ?? (input + output);
+            var cachedInput = details.CachedInputTokenCount ?? 0;
+            var reasoning = details.ReasoningTokenCount ?? 0;
 
             _inputTokens += input;
+            _cachedInputTokens += cachedInput;
+            _reasoningTokens += reasoning;
             _outputTokens += output;
             _totalTokens += total;
+            // 当前上下文 = 最近一次请求的输入；不是本轮累计，也不是会话累计。
+            // 工具循环里每次往返都会重发完整上下文，只有最后一次的 input 代表当前占用。
+            _lastInputTokens = input;
+            _requestCount++;
             if (total > 0 || input > 0 || output > 0) _hasUsage = true;
         }
     }
@@ -266,6 +282,18 @@ public sealed class TurnMetrics
         get { lock (_gate) return _inputTokens; }
     }
 
+    /// <summary>本轮累计输入中命中供应商缓存的 token；未采集到时为 0。</summary>
+    public long CachedInputTokens
+    {
+        get { lock (_gate) return _cachedInputTokens; }
+    }
+
+    /// <summary>本轮累计思考（reasoning）token；未采集到时为 0。</summary>
+    public long ReasoningTokens
+    {
+        get { lock (_gate) return _reasoningTokens; }
+    }
+
     /// <summary>本轮累计输出 token；未采集到用量时为 0。</summary>
     public long OutputTokens
     {
@@ -276,6 +304,18 @@ public sealed class TurnMetrics
     public long TotalTokens
     {
         get { lock (_gate) return _hasUsage ? _totalTokens : 0; }
+    }
+
+    /// <summary>最近一次 LLM 请求的输入 token（当前上下文占用）；未采集到时为 0。</summary>
+    public long LastInputTokens
+    {
+        get { lock (_gate) return _lastInputTokens; }
+    }
+
+    /// <summary>本轮 LLM 请求次数（工具循环往返数）；未采集到用量时为 0。</summary>
+    public int RequestCount
+    {
+        get { lock (_gate) return (int)_requestCount; }
     }
 
     /// <summary>本轮耗时（毫秒）；未采集到时为 0。</summary>

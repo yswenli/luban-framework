@@ -105,6 +105,8 @@ public static class LuBanAgentExtensions
         services.AddScoped<SkillRegistry>();
 
         services.AddScoped<ILuBanAgentFactory, LuBanAgentFactory>();
+        // 固定上下文开销（系统提示 + 工具定义）：Agent 构建时写入，宿主压缩器读取
+        services.AddScoped<Hosting.AgentContextFootprint>();
 
         services.AddScoped<PlaywrightSession>();
         services.AddSingleton<ProcessRunner>();

@@ -1152,6 +1152,8 @@ public class FileSystemToolGroup
 
         try
         {
+            // 收敛到一个有界上限：模型可能给出上万，结果集会直接撑爆上下文
+            maxResults = Math.Clamp(maxResults, 1, Math.Max(1, _options?.MaxSearchResults ?? 500));
             var globRegex = GlobMatcher.CompileGlobPattern(pattern);
             var matchFullPath = !GlobMatcher.IsFileNameOnly(pattern);
             var results = new List<string>();
@@ -1254,6 +1256,11 @@ public class FileSystemToolGroup
                 + Environment.NewLine + PathAdvisor.Describe(rootPath));
         }
 
+        // 结果条数收敛：模型给出的 maxResults 可能没有上限，匹配集会把上下文挤爆
+        var maxGrepResults = Math.Max(1, _options?.MaxGrepResults ?? 500);
+        maxResults = Math.Clamp(maxResults, 1, maxGrepResults);
+        var maxLineChars = Math.Max(0, _options?.MaxGrepLineChars ?? 500);
+
         try
         {
             var regex = new Regex(pattern, RegexOptions.IgnoreCase, TimeSpan.FromSeconds(5));
@@ -1312,7 +1319,14 @@ public class FileSystemToolGroup
                         lineNumber++;
                         if (regex.IsMatch(line))
                         {
-                            results.Add($"{file}:{lineNumber}: {line.Trim()}");
+                            // 单行也必须有上限：压缩后的 JS/JSON 一行就可能上百万字符
+                            var matched = line.Trim();
+                            if (maxLineChars > 0 && matched.Length > maxLineChars)
+                            {
+                                matched = matched[..maxLineChars]
+                                    + $"…[单行已截断，原始 {matched.Length:N0} 字符]";
+                            }
+                            results.Add($"{file}:{lineNumber}: {matched}");
                             if (results.Count >= maxResults)
                                 break;
                         }
@@ -1350,7 +1364,7 @@ public class FileSystemToolGroup
                 output.AppendLine(match);
 
             if (results.Count >= maxResults)
-                output.AppendLine($"\n结果已截断，当前显示前 {maxResults} 处匹配。缩小搜索范围或增大 maxResults 参数查看更多。");
+                output.AppendLine($"\n结果已截断，当前显示前 {maxResults} 处匹配（单次上限 {maxGrepResults}）。缩小搜索范围或按文件过滤查看更多。");
             if (skipNote.Length > 0)
                 output.AppendLine(skipNote);
 

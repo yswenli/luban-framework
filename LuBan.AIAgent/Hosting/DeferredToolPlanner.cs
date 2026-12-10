@@ -1,0 +1,441 @@
+/****************************************************************************
+  _           ____                ______                     __          __        _
+ | |         |  _ \              |  ____|                    \ \        / /       | |
+ | |     _   | |_) | __ _ _ __   | |__ _ __ __ _ _ __ ___   __\ \  /\  / /__ _ __| | __
+ | |    | |  |  _ < / _` | '_ \  |  __| '__/ _` | '_ ` _ \ / _ \\ \/  \/ / _ \| '__|/ /
+ | |____| |__| |_) | (_| | | | |_| |  | | | (_| | | | | | |  __/ \  /\  / (_) | |  |   <
+ |______\__,_|____/ \__,_|_| |_(_)_|  |_|  \__,_|_| |_| |_|\___| \/  \/ \___/|_|  |_|\_\
+ *Copyright @ yswenli All Rights Reserved.
+ *CLR版本： .net10.0
+ *命名空间：LuBan.AIAgent.Hosting
+ *文件名： DeferredToolPlanner
+ *描述：核心工具常驻 + 其余工具按需加载的规划器与请求侧注入器
+ *
+ *****************************************************************************/
+namespace LuBan.AIAgent.Hosting;
+
+/// <summary>一个工具分组（用于目录展示与按组加载）。</summary>
+/// <param name="Group">分组名（插件 GroupName）。</param>
+/// <param name="Description">分组说明（插件 Description）。</param>
+/// <param name="Tools">该组已装饰、已排序的工具。</param>
+/// <param name="AlwaysInjected">该组是否必须常驻（框架的 AlwaysInjected 语义）。</param>
+public sealed record DeferredToolGroupInfo(
+    string Group,
+    string? Description,
+    IReadOnlyList<AITool> Tools,
+    bool AlwaysInjected = false);
+
+/// <summary>一个可延迟加载的工具。</summary>
+/// <param name="Group">所属分组。</param>
+/// <param name="GroupDescription">分组说明。</param>
+/// <param name="Tool">工具实例。</param>
+public sealed record DeferredToolEntry(
+    string Group,
+    string? GroupDescription,
+    AITool Tool);
+
+/// <summary>
+/// 工具延迟加载规划器：决定首轮发哪些工具、如何搜索/加载其余工具。
+/// </summary>
+/// <remarks>
+/// 全量工具 schema 是每轮固定开销（实测 88 个工具约 3.7 万字符），
+/// 其中大部分与当前会话主题无关。这里只常驻核心工具与两个元工具（search_tools / load_tools），
+/// 其余工具在模型需要时按组或按名加入本会话后续请求。
+/// </remarks>
+public sealed class DeferredToolPlanner
+{
+    private readonly DeferredToolOptions _options;
+    private readonly List<DeferredToolEntry> _entries = [];
+    private readonly List<AITool> _coreTools = [];
+    private readonly List<AITool> _metaTools = [];
+    private readonly HashSet<string> _loaded = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>创建规划器。</summary>
+    /// <param name="groups">按插件分组后的工具。</param>
+    /// <param name="options">延迟加载配置。</param>
+    public DeferredToolPlanner(IReadOnlyList<DeferredToolGroupInfo> groups, DeferredToolOptions options)
+    {
+        _options = options;
+        var coreNames = new HashSet<string>(
+            options.CoreTools.Where(name => !string.IsNullOrWhiteSpace(name)).Select(name => name.Trim()),
+            StringComparer.OrdinalIgnoreCase);
+
+        // 核心工具优先按名字命中；同名工具只保留第一个（装饰器已保证名称唯一）
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var group in groups)
+        {
+            foreach (var tool in group.Tools)
+            {
+                if ((coreNames.Contains(tool.Name) || group.AlwaysInjected) && seen.Add(tool.Name))
+                {
+                    _coreTools.Add(tool);
+                }
+            }
+        }
+
+        foreach (var group in groups)
+        {
+            foreach (var tool in group.Tools)
+            {
+                if (coreNames.Contains(tool.Name) || group.AlwaysInjected || !seen.Add(tool.Name))
+                {
+                    continue;
+                }
+
+                _entries.Add(new DeferredToolEntry(group.Group, group.Description, tool));
+            }
+        }
+
+        if (_entries.Count == 0)
+        {
+            // 没有可延迟的工具：退化为全量，避免出现“提示可加载但一个都加载不到”的空目录
+            foreach (var tool in groups.SelectMany(g => g.Tools))
+            {
+                if (!_coreTools.Any(item => string.Equals(item.Name, tool.Name, StringComparison.OrdinalIgnoreCase)))
+                {
+                    _coreTools.Add(tool);
+                }
+            }
+
+            return;
+        }
+
+        var groupHost = new DeferredToolGroup(this);
+        // 元工具同样走必填参数守卫：模型漏传 query 时返回可读提示，而不是底层参数绑定异常
+        _metaTools.Add(new RequiredArgumentGuardAIFunction(
+            AIFunctionFactoryHelper.Create(groupHost, nameof(DeferredToolGroup.SearchTools), name: "search_tools")));
+        _metaTools.Add(new RequiredArgumentGuardAIFunction(
+            AIFunctionFactoryHelper.Create(groupHost, nameof(DeferredToolGroup.LoadTools), name: "load_tools")));
+    }
+
+    /// <summary>首轮发送的工具：核心工具 + 元工具；没有可延迟工具时为全量。</summary>
+    public IReadOnlyList<AITool> InitialTools => [.. _coreTools, .. _metaTools];
+
+    /// <summary>是否实际发生了延迟（没有可延迟工具时为 false）。</summary>
+    public bool IsActive => _entries.Count > 0;
+
+    /// <summary>当前已加载（本会话持续可用）的延迟工具名。</summary>
+    public IReadOnlyCollection<string> LoadedToolNames => _loaded;
+
+    /// <summary>
+    /// 把工具目录追加到系统提示词。
+    /// </summary>
+    /// <param name="instructions">已构建的完整系统提示词。</param>
+    /// <returns>追加目录后的提示词；无可延迟工具时原样返回。</returns>
+    public string AppendCatalog(string instructions)
+    {
+        if (!IsActive)
+        {
+            return instructions;
+        }
+
+        var groupSummaries = _entries
+            .GroupBy(entry => entry.Group, StringComparer.OrdinalIgnoreCase)
+            .Select(group => new
+            {
+                Name = group.Key,
+                Count = group.Count(),
+                Description = Trim(group.First().GroupDescription, _options.GroupDescriptionMaxChars)
+            })
+            .OrderBy(group => group.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var builder = new StringBuilder(instructions);
+        builder.AppendLine();
+        builder.AppendLine();
+        builder.AppendLine("## 延迟加载工具");
+        builder.AppendLine("为控制上下文开销，除核心工具外的工具按需加载：");
+        builder.AppendLine("- `search_tools(query)`：按关键词或工具组搜索尚未加载的工具；");
+        builder.AppendLine("- `load_tools(group)` 或 `load_tools(\"ToolName,ToolName\")`：加载工具组或指定工具；");
+        builder.AppendLine("- 加载后本会话后续请求可直接调用，无需重复加载。");
+        builder.AppendLine("可用工具组：");
+        foreach (var group in groupSummaries)
+        {
+            builder.Append("- ").Append(group.Name).Append("（").Append(group.Count).Append(" 个）");
+            if (group.Description.Length > 0)
+            {
+                builder.Append("：").Append(group.Description);
+            }
+
+            builder.AppendLine();
+        }
+
+        return builder.ToString();
+    }
+
+    /// <summary>
+    /// 构造本次请求的工具列表：核心 + 元工具 + 已加载工具 + 调用方额外工具。
+    /// </summary>
+    /// <param name="existing">调用方现有工具（可能包含已加载工具或运行时追加工具）。</param>
+    /// <returns>去重后的工具列表。</returns>
+    public List<AITool> BuildRequestTools(IEnumerable<AITool>? existing = null)
+    {
+        var result = new List<AITool>(_coreTools.Count + _metaTools.Count + _loaded.Count);
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void Add(AITool tool)
+        {
+            if (names.Add(tool.Name))
+            {
+                result.Add(tool);
+            }
+        }
+
+        foreach (var tool in _coreTools.Concat(_metaTools))
+        {
+            Add(tool);
+        }
+
+        foreach (var tool in existing ?? [])
+        {
+            Add(tool);
+        }
+
+        foreach (var entry in _entries)
+        {
+            if (_loaded.Contains(entry.Tool.Name))
+            {
+                Add(entry.Tool);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>搜索尚未加载的工具。</summary>
+    /// <param name="query">关键词、工具名或分组名。</param>
+    /// <returns>候选列表文本。</returns>
+    public string Search(string? query)
+    {
+        if (!IsActive)
+        {
+            return "当前没有可延迟加载的工具，核心工具已全部可用。";
+        }
+
+        var keyword = (query ?? "").Trim();
+        if (keyword.Length == 0)
+        {
+            return GroupCatalogText();
+        }
+
+        var matches = _entries
+            .Where(entry => Contains(entry.Tool.Name, keyword)
+                            || Contains(entry.Tool.Description, keyword)
+                            || Contains(entry.Group, keyword))
+            .OrderBy(entry => entry.Group, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(entry => entry.Tool.Name, StringComparer.OrdinalIgnoreCase)
+            .Take(Math.Max(1, _options.MaxSearchResults))
+            .ToList();
+
+        if (matches.Count == 0)
+        {
+            return $"未找到与「{keyword}」匹配的工具。\n{GroupCatalogText()}";
+        }
+
+        var builder = new StringBuilder();
+        builder.AppendLine($"找到 {matches.Count} 个工具（用 load_tools(group) 或 load_tools(\"ToolName\") 加载）：");
+        foreach (var entry in matches)
+        {
+            builder.Append("- [").Append(entry.Group).Append("] ").Append(entry.Tool.Name);
+            var description = Trim(entry.Tool.Description, 90);
+            if (description.Length > 0)
+            {
+                builder.Append("：").Append(description);
+            }
+
+            builder.AppendLine();
+        }
+
+        return builder.ToString().TrimEnd();
+    }
+
+    /// <summary>按分组名或工具名加载工具。</summary>
+    /// <param name="query">分组名（如 git）或逗号/空格分隔的工具名。</param>
+    /// <returns>加载结果文本。</returns>
+    public string Load(string? query)
+    {
+        var keyword = (query ?? "").Trim().Trim('"', '\'', '`');
+        if (keyword.Length == 0)
+        {
+            return "请传入工具组名（如 git）或工具名（如 \"GitCommitAsync,GitPushAsync\"）。";
+        }
+
+        var selected = new List<DeferredToolEntry>();
+
+        // 1) 整组加载：分组名大小写不敏感
+        var groupMatches = _entries
+            .Where(entry => string.Equals(entry.Group, keyword, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (groupMatches.Count > 0)
+        {
+            selected.AddRange(groupMatches);
+        }
+        else
+        {
+            // 2) 按工具名加载：支持逗号、分号、空白分隔
+            var tokens = keyword
+                .Split([',', ';', '，', '；', ' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            foreach (var token in tokens)
+            {
+                // 兼容模型按 C# 方法名（带 Async）或模型可见名（M.E.AI 已裁掉 Async）书写
+                var normalized = NormalizeToolName(token);
+                var exact = _entries.FirstOrDefault(entry =>
+                    string.Equals(NormalizeToolName(entry.Tool.Name), normalized, StringComparison.OrdinalIgnoreCase));
+                if (exact is not null && !selected.Contains(exact))
+                {
+                    selected.Add(exact);
+                }
+            }
+        }
+
+        if (selected.Count == 0)
+        {
+            return $"未找到工具或工具组「{keyword}」。\n{Search(keyword)}";
+        }
+
+        var added = new List<string>();
+        foreach (var entry in selected)
+        {
+            if (_loaded.Add(entry.Tool.Name))
+            {
+                added.Add(entry.Tool.Name);
+            }
+        }
+
+        AddToCurrentRequest(selected.Select(entry => entry.Tool));
+
+        var builder = new StringBuilder();
+        builder.AppendLine(added.Count > 0
+            ? $"已加载 {added.Count} 个工具：{string.Join(", ", added)}。"
+            : "所选工具已加载，可直接调用。");
+        builder.Append("加载后本会话后续请求可直接调用，无需重复加载。");
+        return builder.ToString();
+    }
+
+    private string GroupCatalogText()
+    {
+        var builder = new StringBuilder("可加载的工具组：");
+        foreach (var group in _entries
+                     .GroupBy(entry => entry.Group, StringComparer.OrdinalIgnoreCase)
+                     .OrderBy(group => group.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            builder.Append("\n- ").Append(group.Key).Append("（").Append(group.Count()).Append(" 个）");
+            var description = Trim(group.First().GroupDescription, _options.GroupDescriptionMaxChars);
+            if (description.Length > 0)
+            {
+                builder.Append("：").Append(description);
+            }
+        }
+
+        return builder.ToString();
+    }
+
+    /// <summary>
+    /// 把刚加载的工具补进当前工具循环的 ChatOptions。
+    /// </summary>
+    /// <param name="tools">工具集合。</param>
+    /// <remarks>
+    /// 当前回合由 FunctionInvokingChatClient 持有 options；下一回合由 DeferredToolChatClient 重新合并。
+    /// 两边都做，模型加载后能立刻在下一轮工具调用里看到新 schema。
+    /// </remarks>
+    private static void AddToCurrentRequest(IEnumerable<AITool> tools)
+    {
+        var options = FunctionInvokingChatClient.CurrentContext?.Options;
+        if (options is null)
+        {
+            return;
+        }
+
+        options.Tools ??= new List<AITool>();
+        foreach (var tool in tools)
+        {
+            if (options.Tools.Any(existing => string.Equals(existing.Name, tool.Name, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            try
+            {
+                options.Tools.Add(tool);
+            }
+            catch (NotSupportedException)
+            {
+                // 只读集合：下一回合由 DeferredToolChatClient 负责补上
+                return;
+            }
+        }
+    }
+
+    private static bool Contains(string? text, string keyword)
+        => !string.IsNullOrEmpty(text) && text.Contains(keyword, StringComparison.OrdinalIgnoreCase);
+
+    private static string NormalizeToolName(string name)
+        => name.EndsWith("Async", StringComparison.OrdinalIgnoreCase) ? name[..^5] : name;
+
+    private static string Trim(string? text, int maxChars)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return string.Empty;
+        }
+
+        var compact = string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return compact.Length <= maxChars ? compact : compact[..maxChars] + "…";
+    }
+}
+
+/// <summary>
+/// 延迟加载的元工具组：search_tools / load_tools。
+/// </summary>
+/// <param name="planner">规划器。</param>
+public sealed class DeferredToolGroup(DeferredToolPlanner planner)
+{
+    /// <summary>按关键词或分组搜索尚未加载的工具。</summary>
+    /// <param name="query">关键词、工具名或分组名。</param>
+    /// <returns>候选工具列表与加载提示。</returns>
+    [Description("搜索尚未加载的工具（按关键词、工具名或分组名）。用 load_tools 加载命中的工具组或工具名。")]
+    public ToolResult<string> SearchTools(
+        [Description("关键词、工具名或分组名，如 git、commit、浏览器")] string query)
+        => ToolResult.Ok(planner.Search(query));
+
+    /// <summary>按分组名或工具名加载工具，加载后本会话持续可用。</summary>
+    /// <param name="query">分组名（如 git）或逗号分隔的工具名。</param>
+    /// <returns>加载结果。</returns>
+    [Description("加载工具组或指定工具，加载后本会话后续请求可直接调用。例如 load_tools(\"git\") 或 load_tools(\"GitCommitAsync,GitPushAsync\")。")]
+    public ToolResult<string> LoadTools(
+        [Description("工具组名（如 git、browser、retrieval）或逗号分隔的工具名")] string query)
+        => ToolResult.Ok(planner.Load(query));
+}
+
+/// <summary>
+/// 每次请求前把「核心 + 已加载」工具合并进 ChatOptions 的装饰器。
+/// </summary>
+/// <param name="inner">内层客户端（通常是 FunctionInvokingChatClient）。</param>
+/// <param name="planner">延迟加载规划器。</param>
+public sealed class DeferredToolChatClient(IChatClient inner, DeferredToolPlanner planner) : DelegatingChatClient(inner)
+{
+    /// <inheritdoc />
+    public override Task<ChatResponse> GetResponseAsync(
+        IEnumerable<ChatMessage> messages,
+        ChatOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        var merged = (options ?? new ChatOptions()).Clone();
+        merged.Tools = planner.BuildRequestTools(options?.Tools);
+        return base.GetResponseAsync(messages, merged, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public override async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+        IEnumerable<ChatMessage> messages,
+        ChatOptions? options = null,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        var merged = (options ?? new ChatOptions()).Clone();
+        merged.Tools = planner.BuildRequestTools(options?.Tools);
+        await foreach (var update in base.GetStreamingResponseAsync(messages, merged, cancellationToken).ConfigureAwait(false))
+        {
+            yield return update;
+        }
+    }
+}

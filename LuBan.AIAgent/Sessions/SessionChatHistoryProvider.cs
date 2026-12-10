@@ -288,9 +288,28 @@ public class SessionChatHistoryProvider : ChatHistoryProvider
         if (!string.IsNullOrWhiteSpace(responseText))
         {
             // 真实用量优先：本轮采集到 usage 时用其 token 与耗时；否则退回文本估算（耗时仍可用）
-            var tokens = _turnMetrics is { HasUsage: true } m ? (int)m.TotalTokens : EstimateTokens(responseText);
+            var metrics = _turnMetrics is { HasUsage: true } ? _turnMetrics : null;
+            var tokens = metrics is not null ? (int)metrics.TotalTokens : EstimateTokens(responseText);
             var durationMs = _turnMetrics?.ElapsedMs;
-            await _sessionManager.AddMessageAsync(sessionId, "assistant", responseText, tokens, thinkingText, toolCalls: toolCallsJson, segments: segmentsJson, durationMs: durationMs);
+
+            // 明细（输入/缓存/思考/输出）只在存储实现支持时落库；不支持时保持只写合计，避免接口破坏
+            if (metrics is not null && _sessionManager is ISessionUsageStore usageStore)
+            {
+                await usageStore.AddMessageWithUsageAsync(
+                    sessionId, "assistant", responseText, tokens, thinkingText,
+                    attachments: null, toolCalls: toolCallsJson, segments: segmentsJson, durationMs: durationMs,
+                    new TurnUsageDetails(
+                        (int)metrics.InputTokens,
+                        (int)metrics.CachedInputTokens,
+                        (int)metrics.ReasoningTokens,
+                        (int)metrics.OutputTokens,
+                        LastInputTokens: (int)metrics.LastInputTokens,
+                        RequestCount: metrics.RequestCount)).ConfigureAwait(false);
+            }
+            else
+            {
+                await _sessionManager.AddMessageAsync(sessionId, "assistant", responseText, tokens, thinkingText, toolCalls: toolCallsJson, segments: segmentsJson, durationMs: durationMs).ConfigureAwait(false);
+            }
         }
     }
 
@@ -554,7 +573,10 @@ public class SessionChatHistoryProvider : ChatHistoryProvider
         return false;
     }
 
-    private static int EstimateTokens(string text) => Math.Max(1, text.Length / 4);
+    // CJK 按 1 字符 1 token、其余 4 字符 1 token：与宿主预算口径一致。
+    // 原来的 len/4 会把中文历史低估约 4 倍，条数压缩的估算因此失真。
+    private static int EstimateTokens(string text)
+        => Math.Max(1, Hosting.TokenEstimation.EstimateTokens(text));
 
     /// <summary>是否为被中断的轮次（只落库了部分输出）。</summary>
     private static bool IsInterrupted(SessionMessage message)

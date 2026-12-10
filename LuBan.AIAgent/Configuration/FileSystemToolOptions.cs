@@ -65,4 +65,23 @@ public class FileSystemToolOptions
     /// 这里先截到 20000，模型拿到的是本层准确的分页提示，而不是被外层糊掉的头尾拼接。
     /// </remarks>
     public int MaxReadChars { get; set; } = 20000;
+
+    /// <summary>
+    /// Grep 单行最多返回的字符数（默认 500）。超出部分截断并标注省略字符数。
+    /// </summary>
+    /// <remarks>
+    /// 压缩后的单行 JS/JSON 命中一次就可能上千到上百万字符，只靠宿主 24000 字符兜底
+    /// 会把整批匹配结果挤成头尾两段；在工具层按行截断，至少保住其余匹配行的可见性。
+    /// </remarks>
+    public int MaxGrepLineChars { get; set; } = 500;
+
+    /// <summary>
+    /// Grep 单次允许返回的最大匹配行数（默认 500）。模型传入更大的 maxResults 时收敛到此值。
+    /// </summary>
+    public int MaxGrepResults { get; set; } = 500;
+
+    /// <summary>
+    /// 按文件名搜索（Glob）单次允许返回的最大路径数（默认 500）。
+    /// </summary>
+    public int MaxSearchResults { get; set; } = 500;
 }

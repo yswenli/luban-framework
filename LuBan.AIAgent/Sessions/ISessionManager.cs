@@ -194,6 +194,16 @@ public class SessionInfo
     /// 总 Token 数
     /// </summary>
     public int TotalTokens { get; set; }
+
+    /// <summary>
+    /// 自动命名（标题生成）消耗的 Token；未触发自动命名或未采集到时为 null。
+    /// </summary>
+    public int? TitleTokens { get; set; }
+
+    /// <summary>
+    /// 最近一次 LLM 请求的输入 Token（当前上下文占用）；未采集到时为 null。
+    /// </summary>
+    public int? LastInputTokens { get; set; }
 }
 
 /// <summary>
@@ -242,9 +252,30 @@ public class SessionMessage
     public string? Segments { get; set; }
 
     /// <summary>
-    /// Token 数量
+    /// Token 数量（本轮合计；含多次 LLM 往返）
     /// </summary>
     public int? Tokens { get; set; }
+
+    /// <summary>本轮输入 Token 合计；未采集到时为 null。</summary>
+    public int? InputTokens { get; set; }
+
+    /// <summary>本轮输入中命中供应商缓存的 Token；未采集到时为 null。</summary>
+    public int? CachedInputTokens { get; set; }
+
+    /// <summary>本轮思考（reasoning）Token；未采集到时为 null。</summary>
+    public int? ReasoningTokens { get; set; }
+
+    /// <summary>本轮输出 Token 合计；未采集到时为 null。</summary>
+    public int? OutputTokens { get; set; }
+
+    /// <summary>本轮输出中命中供应商缓存的 Token；多数供应商不提供，未采集到时为 null。</summary>
+    public int? CachedOutputTokens { get; set; }
+
+    /// <summary>最近一次 LLM 请求的输入 Token（当前上下文占用）；未采集到时为 null。</summary>
+    public int? LastInputTokens { get; set; }
+
+    /// <summary>本轮 LLM 请求次数（工具循环往返数）；未采集到时为 null。</summary>
+    public int? RequestCount { get; set; }
 
     /// <summary>
     /// 本轮助手回复的耗时（毫秒，仅 assistant 消息可能有）
@@ -260,6 +291,59 @@ public class SessionMessage
     /// 创建时间
     /// </summary>
     public DateTime CreatedAt { get; set; }
+}
+
+/// <summary>
+/// 单轮（一次用户输入到助手最终回复）的真实用量明细。
+/// </summary>
+/// <param name="InputTokens">输入 Token 合计（跨多次 LLM 往返累加）。</param>
+/// <param name="CachedInputTokens">输入中命中供应商缓存的 Token。</param>
+/// <param name="ReasoningTokens">思考（reasoning）Token。</param>
+/// <param name="OutputTokens">输出 Token 合计。</param>
+/// <param name="CachedOutputTokens">输出中命中缓存的 Token；多数供应商不提供。</param>
+public sealed record TurnUsageDetails(
+    int InputTokens,
+    int CachedInputTokens,
+    int ReasoningTokens,
+    int OutputTokens,
+    int? CachedOutputTokens = null,
+    int LastInputTokens = 0,
+    int RequestCount = 0);
+
+/// <summary>
+/// 可选能力：持久化单轮用量明细。
+/// </summary>
+/// <remarks>
+/// 独立于 <see cref="ISessionManager"/>，避免所有宿主实现（含测试替身）都被迫改签名。
+/// 历史提供者检测到实现时写入明细，否则退化为只写合计 <c>Tokens</c>。
+/// </remarks>
+public interface ISessionUsageStore
+{
+    /// <summary>
+    /// 写入助手消息并同时持久化本轮用量明细。
+    /// </summary>
+    /// <param name="sessionId">会话标识。</param>
+    /// <param name="role">消息角色。</param>
+    /// <param name="content">正文。</param>
+    /// <param name="tokens">本轮合计 Token。</param>
+    /// <param name="thinking">思考内容。</param>
+    /// <param name="attachments">附件元数据 JSON。</param>
+    /// <param name="toolCalls">工具调用 JSON。</param>
+    /// <param name="segments">有序段落 JSON。</param>
+    /// <param name="durationMs">本轮耗时（毫秒）。</param>
+    /// <param name="usage">用量明细。</param>
+    /// <returns>落库后的消息。</returns>
+    Task<SessionMessage> AddMessageWithUsageAsync(
+        string sessionId,
+        string role,
+        string content,
+        int? tokens,
+        string? thinking,
+        string? attachments,
+        string? toolCalls,
+        string? segments,
+        int? durationMs,
+        TurnUsageDetails usage);
 }
 
 /// <summary>

@@ -94,9 +94,36 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
             }
         }
 
-        var tools = BuildTools(toolGroups, toolsOptions);
+        var toolGroupInfos = BuildToolGroups(toolGroups, toolsOptions);
 
-        var functionClient = BuildFunctionClient(tools, opts, modelName);
+        // 工具延迟加载：只常驻核心工具 + search_tools/load_tools，其余按需加载。
+        // 关闭或没有可延迟工具时退化为全量，行为与旧版一致。
+        DeferredToolPlanner? deferredPlanner = null;
+        List<AITool> tools;
+        if (opts.DeferredTools.Enabled)
+        {
+            deferredPlanner = new DeferredToolPlanner(toolGroupInfos, opts.DeferredTools);
+            if (deferredPlanner.IsActive)
+            {
+                instructions = deferredPlanner.AppendCatalog(instructions);
+                tools = deferredPlanner.InitialTools.ToList();
+                Logger.Info($"工具延迟加载已启用：常驻 {tools.Count} 个，按需 {toolGroupInfos.Sum(g => g.Tools.Count) - tools.Count} 个");
+            }
+            else
+            {
+                deferredPlanner = null;
+                tools = FlattenTools(toolGroupInfos);
+            }
+        }
+        else
+        {
+            tools = FlattenTools(toolGroupInfos);
+        }
+
+        // 记录本次构建的固定上下文开销，供宿主压缩器把系统提示与工具定义计入预算
+        SetContextFootprint(instructions, tools);
+
+        var functionClient = BuildFunctionClient(tools, opts, modelName, deferred: deferredPlanner);
         var historyProvider = BuildHistoryProvider(useSessionHistory, opts);
 
         var agent = new ChatClientAgent(
@@ -169,38 +196,115 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
     }
 
     /// <summary>
+    /// 把系统提示词与工具定义的 token 估算写入会话级上下文足迹。
+    /// </summary>
+    /// <param name="instructions">最终系统提示词（含 Skill 目录）。</param>
+    /// <param name="tools">装饰、排序后的工具列表。</param>
+    /// <remarks>
+    /// 只做预算口径修正，不改变请求内容。写入失败（如孤立容器未注册）时静默跳过：
+    /// 压缩器退化为只估历史正文，与改动前一致。
+    /// </remarks>
+    private void SetContextFootprint(string instructions, List<AITool> tools)
+    {
+        var footprint = _serviceProvider.GetService<Hosting.AgentContextFootprint>();
+        if (footprint is null)
+        {
+            return;
+        }
+
+        var toolsTokens = 0;
+        foreach (var tool in tools)
+        {
+            toolsTokens += Hosting.TokenEstimation.EstimateTokens(tool.Name);
+            toolsTokens += Hosting.TokenEstimation.EstimateTokens(tool.Description);
+            if (tool is AIFunction function)
+            {
+                try
+                {
+                    toolsTokens += Hosting.TokenEstimation.EstimateTokens(function.JsonSchema.GetRawText());
+                }
+                catch
+                {
+                    // schema 读取失败不影响 Agent 构建；少算的部分由压缩留白兜住
+                }
+            }
+        }
+
+        footprint.Set(Hosting.TokenEstimation.EstimateTokens(instructions), toolsTokens);
+    }
+
+    /// <summary>
     /// 构建工具列表，应用规则装饰。
     /// </summary>
     /// <param name="toolGroups">工具组筛选，null 表示全部已启用组（不含 opt-in 组）。</param>
     /// <returns>装饰后的工具列表。</returns>
     private List<AITool> BuildTools(IEnumerable<string>? toolGroups, ToolGroupOptions? toolsOptions = null)
+        => FlattenTools(BuildToolGroups(toolGroups, toolsOptions));
+
+    /// <summary>
+    /// 按插件分组构建工具，并逐个应用必填参数守卫与规则装饰。
+    /// </summary>
+    /// <param name="toolGroups">工具组筛选，null 表示全部已启用组（不含 opt-in 组）。</param>
+    /// <param name="toolsOptions">本轮工具参数覆盖。</param>
+    /// <returns>分组后的装饰工具；空组不返回。</returns>
+    private List<DeferredToolGroupInfo> BuildToolGroups(
+        IEnumerable<string>? toolGroups,
+        ToolGroupOptions? toolsOptions = null)
     {
         var plugins = _pluginRegistry.GetPlugins(toolGroups);
+        var ruleEngine = _serviceProvider.GetService<RuleEngine>();
+        var groups = new List<DeferredToolGroupInfo>();
 
-        var tools = plugins
-            .SelectMany(p => p.GetTools(_serviceProvider, toolsOptions))
-            .Cast<AITool>()
+        foreach (var plugin in plugins)
+        {
+            var tools = plugin.GetTools(_serviceProvider, toolsOptions).Cast<AITool>().ToList();
+            if (tools.Count == 0)
+            {
+                continue;
+            }
+
+            var decorated = tools.Select(tool => DecorateTool(tool, ruleEngine)).ToList();
+            // 组内按名排序：同一组工具每轮顺序一致，保证系统提示 + 工具定义构成稳定前缀，
+            // 供应商的前缀缓存才能命中（顺序随注册表变化会让缓存整体失效）。
+            decorated.Sort((left, right) => string.CompareOrdinal(left.Name, right.Name));
+            groups.Add(new DeferredToolGroupInfo(
+                plugin.GroupName,
+                plugin.Description,
+                decorated,
+                plugin.IsAlwaysInjected));
+        }
+
+        return groups;
+    }
+
+    /// <summary>把分组工具拍平并按名称排序（不使用延迟加载时的顺序）。</summary>
+    private static List<AITool> FlattenTools(IReadOnlyList<DeferredToolGroupInfo> groups)
+        => groups
+            .SelectMany(group => group.Tools)
+            .OrderBy(tool => tool.Name, StringComparer.Ordinal)
             .ToList();
 
-        var ruleEngine = _serviceProvider.GetService<RuleEngine>();
+    /// <summary>
+    /// 应用必填参数守卫与规则装饰。
+    /// </summary>
+    /// <param name="tool">原始工具。</param>
+    /// <param name="ruleEngine">规则引擎；null 时只加参数守卫。</param>
+    /// <returns>装饰后的工具。</returns>
+    private static AITool DecorateTool(AITool tool, RuleEngine? ruleEngine)
+    {
         // 必填参数守卫在内层：先经规则评估（deny/modify）后，再校验最终参数是否齐全。
         // 已具备工作区根兜底的只读发现类工具（WorkspaceRootFallbackAIFunction）跳过守卫，保留原兜底语义。
-        tools = tools
-            .Select(t => t is AIFunction f && f is not WorkspaceRootFallbackAIFunction
-                ? (AITool)new RequiredArgumentGuardAIFunction(f)
-                : t)
-            .ToList();
-        if (ruleEngine != null)
+        if (tool is AIFunction function && function is not WorkspaceRootFallbackAIFunction)
         {
-            tools = tools
-                .Select(t => t is AIFunction f ? new RuleCheckedAIFunction(f, ruleEngine) : t)
-                .ToList();
+            tool = new RequiredArgumentGuardAIFunction(function);
         }
-        // 按工具名排序：同一组工具每轮顺序一致，保证系统提示 + 工具定义构成稳定前缀，
-        // 供应商的前缀缓存才能命中（顺序随注册表变化会让缓存整体失效）。
-        tools = tools.OrderBy(t => t.Name, StringComparer.Ordinal).ToList();
 
-        return tools;
+        if (ruleEngine != null && tool is AIFunction inner)
+        {
+            tool = new RuleCheckedAIFunction(inner, ruleEngine);
+        }
+
+        return tool;
     }
 
     /// <summary>
@@ -209,8 +313,15 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
     /// <param name="tools">工具列表。</param>
     /// <param name="opts">配置选项。</param>
     /// <param name="modelName">模型名称（格式 "provider:model"），null 表示默认模型。</param>
-    /// <returns>FunctionInvokingChatClient 实例。</returns>
-    private FunctionInvokingChatClient BuildFunctionClient(List<AITool> tools, LuBanAgentOptions opts, string? modelName = null, string? timingTag = null)
+    /// <param name="timingTag">计时标签（子代理用）。</param>
+    /// <param name="deferred">延迟加载规划器；null 表示不启用。</param>
+    /// <returns>FunctionInvokingChatClient（启用延迟加载时外层再包一层工具注入器）。</returns>
+    private IChatClient BuildFunctionClient(
+        List<AITool> tools,
+        LuBanAgentOptions opts,
+        string? modelName = null,
+        string? timingTag = null,
+        DeferredToolPlanner? deferred = null)
     {
         IChatClient sanitizedClient = new SanitizingChatClient(
             ChatClientResilience.Wrap(ResolveChatClient(modelName), opts));
@@ -223,27 +334,33 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
         {
             MaximumIterationsPerRequest = Math.Max(1, opts.MaxToolLoopIterations),
             // 同轮多工具并发：默认关闭保持串行；Web 宿主开启后并行的多个 Task 子代理才会真正同时推进。
+            // 文件系统/脚本/Git 由 ToolConcurrencyGate 按工作区额外串行，不受此开关放开。
             AllowConcurrentInvocation = opts.ConcurrentToolInvocation
         };
 
         // 接管工具调用：按「会话 + callId」建「可与回合分离取消」的令牌，供宿主停止单个工具；
         // 同时把 callId 写进异步上下文，让确认回调能把它带回 tool.confirm 帧。
+        // 即使登记表未注册也保留这层包装：文件类工具串行闸门必须对所有宿主生效。
         var invocations = _serviceProvider.GetService<ToolInvocationRegistry>();
-        if (invocations is not null)
-        {
-            // 会话标识参与登记键：模型给的 callId 有的端点只是请求内序号，单用它会跨会话撞车
-            var sessionId = _serviceProvider.GetService<Abstractions.ISessionContext>()?.SessionId;
-            client.FunctionInvoker = (context, ct) => InvokeToolAsync(invocations, sessionId, context, ct);
-        }
+        // 会话标识参与登记键：模型给的 callId 有的端点只是请求内序号，单用它会跨会话撞车
+        var sessionContext = _serviceProvider.GetService<Abstractions.ISessionContext>();
+        var sessionId = sessionContext?.SessionId;
+        client.FunctionInvoker = (context, ct) =>
+            InvokeToolAsync(invocations, sessionId, () => sessionContext?.EffectiveRoot, context, ct);
 
-        return client;
+        // 装饰器必须在 FunctionInvokingChatClient 外层：它在每次 LLM 请求前把「核心 + 已加载」工具
+        // 合并进 ChatOptions，FICC 才能把新加载的 schema 发给模型。
+        return deferred is { IsActive: true }
+            ? new DeferredToolChatClient(client, deferred)
+            : client;
     }
 
     /// <summary>
     /// 工具调用包装：登记可单独取消的令牌后执行工具。
     /// </summary>
-    /// <param name="invocations">工具调用登记表。</param>
+    /// <param name="invocations">工具调用登记表；为 null 时只执行串行闸门与工具本身。</param>
     /// <param name="sessionId">会话标识（登记键的一部分，用于隔离不同会话的同名 callId）。</param>
+    /// <param name="workspaceRootProvider">工作区根提供者（文件类工具串行的资源键）；可为 null。</param>
     /// <param name="context">调用上下文（含工具与实参）。</param>
     /// <param name="ct">回合令牌。</param>
     /// <returns>工具返回值。</returns>
@@ -252,20 +369,31 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
     /// 而不是抛异常中断整轮；回合取消一律原样抛出，保持既有的取消语义。
     /// </remarks>
     private static async ValueTask<object?> InvokeToolAsync(
-        ToolInvocationRegistry invocations,
+        ToolInvocationRegistry? invocations,
         string? sessionId,
+        Func<string?>? workspaceRootProvider,
         FunctionInvocationContext context,
         CancellationToken ct)
     {
         var callId = context.CallContent.CallId ?? "";
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var registered = invocations.TryRegister(sessionId, callId, context.Function.Name, linked);
+        var registered = invocations?.TryRegister(sessionId, callId, context.Function.Name, linked) == true;
         var previousCallId = ToolInvocationRegistry.CurrentCallId;
         var previousToolName = ToolInvocationRegistry.CurrentToolName;
         ToolInvocationRegistry.CurrentCallId = callId;
         ToolInvocationRegistry.CurrentToolName = context.Function.Name;
+        IDisposable? lease = null;
         try
         {
+            // 文件系统 / 脚本 / Git 共享同一份磁盘资源：即使允许同轮并发，也必须按工作区排队。
+            // 其他工具（尤其 Task 子代理）不受影响，仍可同时推进。
+            if (ToolConcurrencyPolicy.RequiresSerialization(context.Function.Name))
+            {
+                var resourceKey = workspaceRootProvider?.Invoke();
+                if (string.IsNullOrWhiteSpace(resourceKey)) resourceKey = sessionId;
+                lease = await ToolConcurrencyGate.AcquireAsync(resourceKey, linked.Token).ConfigureAwait(false);
+            }
+
             return await context.Function.InvokeAsync(context.Arguments, linked.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -280,11 +408,12 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
         }
         finally
         {
+            lease?.Dispose();
             ToolInvocationRegistry.CurrentCallId = previousCallId;
             ToolInvocationRegistry.CurrentToolName = previousToolName;
             if (registered)
             {
-                invocations.Release(sessionId, callId);
+                invocations!.Release(sessionId, callId);
             }
         }
     }
