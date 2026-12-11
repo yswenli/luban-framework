@@ -158,7 +158,10 @@ public class GitToolUnitTest
         StringAssert.Contains(merge.Message!, "conflict.txt");
     }
 
-    private static GitToolGroup CreateGroup(string repo)
+    private static GitToolGroup CreateGroup(
+        string repo,
+        IGitProcessEnvironmentProvider? environmentProvider = null,
+        ISessionContext? sessionContext = null)
     {
         var opts = Options.Create(new LuBanAgentOptions
         {
@@ -174,10 +177,50 @@ public class GitToolUnitTest
             opts.Value.Tools.Git,
             new ProcessRunner(),
             new ToolConfirmationService(ctx, opts),
-            () => repo);
+            () => repo,
+            sessionContext: sessionContext,
+            gitEnvironment: environmentProvider);
     }
 
-    private static async Task CommitRaw(string repo, string message)
+    // ---- 凭据环境注入 ----
+
+[TestMethod]
+public async Task NetworkCommand_InvokesEnvironmentProvider_WithSessionUser()
+{
+    var provider = new RecordingEnvironmentProvider();
+    var group = CreateGroup(_repo, provider, new FakeSessionContext { SessionId = "s1", UserId = "user-1" });
+    await group.GitInitAsync(workingDirectory: _repo);
+
+    var status = await group.GitStatusAsync(workingDirectory: _repo);
+    Assert.IsTrue(status.IsSuccess);
+    Assert.AreEqual(0, provider.Requests.Count, "本地命令不应准备 Git 凭据环境");
+
+    // 无远端时 fetch 仍会执行（退出码 0），关键是提供者必须先被调用；返回 null 表示沿用全局配置
+    var fetch = await group.GitFetchAsync(workingDirectory: _repo);
+    Assert.IsTrue(fetch.IsSuccess);
+    Assert.AreEqual(1, provider.Requests.Count);
+    Assert.AreEqual("user-1", provider.Requests[0].UserId);
+    Assert.AreEqual(Path.GetFullPath(_repo), Path.GetFullPath(provider.Requests[0].WorkingDirectory));
+}
+
+[TestMethod]
+public async Task NetworkCommand_WithEnvironment_InjectsIntoChildProcess()
+{
+    // 提供者返回 GIT_TRACE=1：git 把 trace 写到 stderr，能证明子进程确实带上了注入的环境
+    var provider = new RecordingEnvironmentProvider
+    {
+        Environment = new Dictionary<string, string>(StringComparer.Ordinal) { ["GIT_TRACE"] = "1" }
+    };
+    var group = CreateGroup(_repo, provider, new FakeSessionContext { SessionId = "s1", UserId = "user-1" });
+    await group.GitInitAsync(workingDirectory: _repo);
+
+    var fetch = await group.GitFetchAsync(workingDirectory: _repo);
+
+    Assert.IsTrue(fetch.IsSuccess);
+    StringAssert.Contains(fetch.Data!, "trace:");
+}
+
+private static async Task CommitRaw(string repo, string message)
     {
         var psi = new System.Diagnostics.ProcessStartInfo("git", $"commit -m \"{message}\"")
         {
@@ -191,5 +234,34 @@ public class GitToolUnitTest
         psi.Environment["GIT_COMMITTER_EMAIL"] = "t@t";
         using var p = System.Diagnostics.Process.Start(psi)!;
         await p.WaitForExitAsync();
+    }
+
+    /// <summary>记录调用并按需返回进程环境的假提供者。</summary>
+    private sealed class RecordingEnvironmentProvider : IGitProcessEnvironmentProvider
+    {
+        public List<GitProcessRequest> Requests { get; } = new();
+
+        public IReadOnlyDictionary<string, string>? Environment { get; init; }
+
+        public Task<IGitProcessEnvironment?> CreateAsync(
+            GitProcessRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            Requests.Add(request);
+            return Task.FromResult<IGitProcessEnvironment?>(
+                Environment is null ? null : new FakeEnvironment(Environment));
+        }
+    }
+
+    /// <summary>原样透传输出的假进程环境。</summary>
+    private sealed class FakeEnvironment(IReadOnlyDictionary<string, string> environment) : IGitProcessEnvironment
+    {
+        public IReadOnlyDictionary<string, string> Environment { get; } = environment;
+
+        public string SanitizeOutput(string text) => text;
+
+        public void Dispose()
+        {
+        }
     }
 }

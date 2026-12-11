@@ -22,6 +22,7 @@ namespace LuBan.XTestProject;
 internal sealed class FakeSessionContext : ISessionContext
 {
     public string? SessionId { get; init; }
+    public string? UserId { get; init; }
     public string EffectiveRoot { get; init; } = @"C:\ws";
     public WorktreeSession? ActiveWorktree => null;
     public IReadOnlyList<string> AllowedRoots { get; init; } = [];

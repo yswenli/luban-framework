@@ -61,9 +61,11 @@ public class GitToolPlugin : ILuBanToolPlugin
         var runner = sp.GetRequiredService<ProcessRunner>();
         var confirmationService = sp.GetRequiredService<IToolConfirmationService>();
         var agentOptions = sp.GetService<IOptions<LuBanAgentOptions>>();
+        // 可选：宿主按会话用户提供一次性 Git 凭据环境；未注册时沿用全局 git 配置
+        var gitEnvironment = sp.GetService<IGitProcessEnvironmentProvider>();
         Func<string?> workspaceRootProvider = () => _sessionContext?.EffectiveRoot ?? agentOptions?.Value.WorkspaceRoot;
 
-        var group = new GitToolGroup(opts, runner, confirmationService, workspaceRootProvider, _worktrees, _sessionContext);
+        var group = new GitToolGroup(opts, runner, confirmationService, workspaceRootProvider, _worktrees, _sessionContext, gitEnvironment);
 
         var tools = new List<AIFunction>
         {
@@ -119,6 +121,7 @@ public class GitToolGroup
     private readonly Func<string?> _workspaceRootProvider;
     private readonly IWorktreeCoordinator? _worktrees;
     private readonly ISessionContext? _sessionContext;
+    private readonly IGitProcessEnvironmentProvider? _gitEnvironment;
 
     /// <summary>
     /// 创建 GitToolGroup 实例。
@@ -128,14 +131,16 @@ public class GitToolGroup
     /// <param name="confirmationService">工具调用确认服务。</param>
     /// <param name="workspaceRootProvider">工作区根目录提供者（缺省工作目录）。</param>
     /// <param name="worktrees">worktree 协调器（宿主提供，可选）。</param>
-    /// <param name="sessionContext">会话上下文（可选，用于 worktree 状态查询）。</param>
+    /// <param name="sessionContext">会话上下文（可选，用于 worktree 状态查询与用户身份）。</param>
+    /// <param name="gitEnvironment">git 网络命令的进程环境提供者（宿主提供，可选；null 表示沿用全局 git 配置）。</param>
     public GitToolGroup(
         GitToolOptions options,
         ProcessRunner processRunner,
         IToolConfirmationService confirmationService,
         Func<string?> workspaceRootProvider,
         IWorktreeCoordinator? worktrees = null,
-        ISessionContext? sessionContext = null)
+        ISessionContext? sessionContext = null,
+        IGitProcessEnvironmentProvider? gitEnvironment = null)
     {
         _options = options;
         _processRunner = processRunner;
@@ -143,6 +148,7 @@ public class GitToolGroup
         _workspaceRootProvider = workspaceRootProvider;
         _worktrees = worktrees;
         _sessionContext = sessionContext;
+        _gitEnvironment = gitEnvironment;
     }
 
     /// <summary>
@@ -252,7 +258,8 @@ public class GitToolGroup
         bool detectConflict,
         Dictionary<string, object?> arguments,
         CancellationToken cancellationToken = default,
-        string? confirmPath = null)
+        string? confirmPath = null,
+        string? remote = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var dir = ResolveWorkingDirectory(workingDirectory);
@@ -271,18 +278,38 @@ public class GitToolGroup
             // 命令行会写入 ToolResult 并进入会话记录，同样必须脱敏
             var commandLine = SecretMasker.MaskUrlCredentials("git " + string.Join(" ", args));
 
-            var result = await _processRunner.RunAsync(
-                "git", string.Empty, dir,
-                stdin: null, timeoutMs: timeout,
-                cancellationToken: cancellationToken,
-                argumentList: args, outputEncoding: Encoding.UTF8);
+            // 网络命令按会话用户注入一次性凭据；返回 null 时不干预，沿用全局 git 配置
+            using var environment = await CreateEnvironmentAsync(args, dir, remote, cancellationToken).ConfigureAwait(false);
+            IReadOnlyList<string> effectiveArgs = args;
+            if (environment is not null)
+            {
+                var injected = new List<string>(args.Count + 2) { "-c", "credential.helper=" };
+                injected.AddRange(args);
+                effectiveArgs = injected;
+            }
+
+            var result = environment is null
+                ? await _processRunner.RunAsync(
+                    "git", string.Empty, dir,
+                    stdin: null, timeoutMs: timeout,
+                    cancellationToken: cancellationToken,
+                    argumentList: effectiveArgs, outputEncoding: Encoding.UTF8).ConfigureAwait(false)
+                : await _processRunner.RunWithEnvironmentAsync(
+                    "git", string.Empty, environment.Environment,
+                    workingDir: dir,
+                    stdin: null, timeoutMs: timeout,
+                    cancellationToken: cancellationToken,
+                    argumentList: effectiveArgs, outputEncoding: Encoding.UTF8).ConfigureAwait(false);
+
+            var standardOutput = SanitizeOutput(environment, result.StandardOutput);
+            var standardError = SanitizeOutput(environment, result.StandardError);
 
             if (result.ExitCode == -1 &&
-                (result.StandardError.Contains("可执行文件不存在") || result.StandardError.Contains("无法启动")))
+                (standardError.Contains("可执行文件不存在") || standardError.Contains("无法启动")))
             {
                 return ToolResult.Fail<string>(
                     "Git 工具不可用：未找到 git 可执行文件。请先安装 Git 并确保其在 PATH 中。",
-                    new { exitCode = -1, stdout = "", stderr = result.StandardError, commandLine, workingDirectory = dir }.ToJson());
+                    new { exitCode = -1, stdout = "", stderr = standardError, commandLine, workingDirectory = dir }.ToJson());
             }
 
             if (detectConflict && result.ExitCode != 0)
@@ -295,8 +322,8 @@ public class GitToolGroup
                         new
                         {
                             exitCode = result.ExitCode,
-                            stdout = result.StandardOutput,
-                            stderr = result.StandardError,
+                            stdout = standardOutput,
+                            stderr = standardError,
                             commandLine,
                             workingDirectory = dir,
                             conflicts
@@ -307,8 +334,8 @@ public class GitToolGroup
             var payload = new
             {
                 exitCode = result.ExitCode,
-                stdout = result.StandardOutput,
-                stderr = result.StandardError,
+                stdout = standardOutput,
+                stderr = standardError,
                 durationMs = result.DurationMs,
                 timedOut = result.TimedOut,
                 commandLine,
@@ -317,7 +344,9 @@ public class GitToolGroup
 
             return result.ExitCode == 0
                 ? ToolResult.Ok<string>(payload, "exitCode=0")
-                : ToolResult.Fail<string>($"git 命令执行失败（exitCode={result.ExitCode}）：{result.StandardError}", payload);
+                : ToolResult.Fail<string>(
+                    FailureMessage(result.ExitCode, standardError, environment is not null),
+                    payload);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -329,6 +358,75 @@ public class GitToolGroup
         {
             return ToolResult.Fail<string>($"执行失败: {ex.Message}");
         }
+    }
+
+    /// <summary>网络命令按会话用户准备一次性凭据环境；未注册提供者或未命中凭据时返回 null。</summary>
+    private async Task<IGitProcessEnvironment?> CreateEnvironmentAsync(
+        IReadOnlyList<string> args,
+        string? dir,
+        string? remote,
+        CancellationToken cancellationToken)
+    {
+        if (_gitEnvironment is null
+            || dir is null
+            || args.Count == 0
+            || !IsNetworkCommand(args[0]))
+        {
+            return null;
+        }
+
+        var request = new GitProcessRequest(_sessionContext?.UserId, dir, remote);
+        try
+        {
+            return await _gitEnvironment
+                .CreateAsync(request, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // 凭据环境准备失败不阻断命令：退回全局 git 配置（失败原因由 git 自身的 stderr 呈现）
+            Logger.Warn($"准备 Git 凭据环境失败，回退全局配置（{dir}）：{ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>会访问远端的 git 子命令。</summary>
+    private static bool IsNetworkCommand(string command)
+        => command is "clone" or "fetch" or "pull" or "push";
+
+    /// <summary>注入凭据时对输出脱敏，避免凭据被上游回显后进入会话记录。</summary>
+    private static string SanitizeOutput(IGitProcessEnvironment? environment, string text)
+        => environment is null || string.IsNullOrEmpty(text) ? text : environment.SanitizeOutput(text);
+
+    /// <summary>失败文案：认证类失败补一句可操作提示（区分「凭据失效」与「没有凭据」）。</summary>
+    private static string FailureMessage(int exitCode, string stderr, bool credentialApplied)
+    {
+        var message = $"git 命令执行失败（exitCode={exitCode}）：{stderr}";
+        if (!LooksLikeAuthFailure(stderr))
+            return message;
+
+        return message + Environment.NewLine + (credentialApplied
+            ? "认证失败：本次使用的 Git 凭据无效或已过期，请更新该仓库域名的凭据。"
+            : "认证失败：未找到可用凭据。请保存该仓库域名的 Git 凭据，或在运行环境配置全局 git 凭据。");
+    }
+
+    /// <summary>stderr 是否为认证失败特征。</summary>
+    private static bool LooksLikeAuthFailure(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+            return false;
+
+        return text.Contains("Authentication failed", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("could not read Username", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("could not read Password", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("terminal prompts disabled", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("Access denied", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("returned error: 401", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("returned error: 403", StringComparison.OrdinalIgnoreCase);
     }
 
     private async Task<List<string>> DetectConflictsAsync(string? dir, int timeout, CancellationToken cancellationToken = default)
@@ -732,7 +830,7 @@ public class GitToolGroup
         if (!string.IsNullOrWhiteSpace(directory)) args.Add(directory!);
         return RunGitAsync(nameof(GitCloneAsync), args, workingDirectory, timeoutMs, false,
             new Dictionary<string, object?> { ["url"] = url, ["branch"] = branch, ["directory"] = target, ["workingDirectory"] = workingDirectory },
-            confirmPath: target, cancellationToken: cancellationToken);
+            confirmPath: target, cancellationToken: cancellationToken, remote: url);
     }
 
     /// <summary>抓取远端。</summary>
@@ -749,7 +847,7 @@ public class GitToolGroup
         if (!string.IsNullOrWhiteSpace(remote)) args.Add(remote!);
         if (prune == true) args.Add("--prune");
         return RunGitAsync(nameof(GitFetchAsync), args, workingDirectory, timeoutMs, false,
-            new Dictionary<string, object?> { ["remote"] = remote, ["workingDirectory"] = workingDirectory }, cancellationToken: cancellationToken);
+            new Dictionary<string, object?> { ["remote"] = remote, ["workingDirectory"] = workingDirectory }, cancellationToken: cancellationToken, remote: remote);
     }
 
     /// <summary>拉取。</summary>
@@ -769,7 +867,7 @@ public class GitToolGroup
         if (!string.IsNullOrWhiteSpace(remote)) args.Add(remote!);
         if (!string.IsNullOrWhiteSpace(branch)) args.Add(branch!);
         return RunGitAsync(nameof(GitPullAsync), args, workingDirectory, timeoutMs, true,
-            new Dictionary<string, object?> { ["remote"] = remote, ["workingDirectory"] = workingDirectory }, cancellationToken: cancellationToken);
+            new Dictionary<string, object?> { ["remote"] = remote, ["workingDirectory"] = workingDirectory }, cancellationToken: cancellationToken, remote: remote);
     }
 
     /// <summary>推送。</summary>
@@ -789,7 +887,7 @@ public class GitToolGroup
         if (!string.IsNullOrWhiteSpace(remote)) args.Add(remote!);
         if (!string.IsNullOrWhiteSpace(branch)) args.Add(branch!);
         return RunGitAsync(nameof(GitPushAsync), args, workingDirectory, timeoutMs, false,
-            new Dictionary<string, object?> { ["remote"] = remote, ["workingDirectory"] = workingDirectory }, cancellationToken: cancellationToken);
+            new Dictionary<string, object?> { ["remote"] = remote, ["workingDirectory"] = workingDirectory }, cancellationToken: cancellationToken, remote: remote);
     }
 
     /// <summary>重置。</summary>

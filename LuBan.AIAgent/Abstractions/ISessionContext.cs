@@ -29,6 +29,12 @@ public interface ISessionContext
     /// <summary>当前会话标识。</summary>
     string? SessionId { get; }
 
+    /// <summary>
+    /// 当前会话归属的用户标识；未归属用户（单用户宿主 / 测试）时为 null。
+    /// </summary>
+    /// <remarks>宿主按用户隔离的资源（如 Git 凭据）据此取身份，缺省实现返回 null。</remarks>
+    string? UserId => null;
+
     /// <summary>有活动 worktree 即 worktree 路径，否则工作区根。</summary>
     string EffectiveRoot { get; }
 

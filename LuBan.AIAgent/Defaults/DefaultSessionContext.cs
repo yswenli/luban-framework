@@ -38,6 +38,9 @@ public sealed class DefaultSessionContext(DefaultContextState state, IOptions<Lu
     public string? SessionId => state.SessionId;
 
     /// <inheritdoc />
+    public string? UserId => state.UserId;
+
+    /// <inheritdoc />
     public string EffectiveRoot
         => state.ActiveWorktree?.WorktreePath
            ?? NonEmpty(state.WorkspaceRoot)

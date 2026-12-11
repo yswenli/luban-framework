@@ -51,7 +51,7 @@ public sealed class ProcessRunner
     /// 标准输出/错误流解码编码。为 null 时使用平台默认（cmd 已通过 chcp 保证 UTF-8，可传 UTF-8）。
     /// </param>
     /// <returns>执行结果</returns>
-    public async Task<ProcessResult> RunAsync(
+    public Task<ProcessResult> RunAsync(
         string executable,
         string arguments,
         string? workingDir = null,
@@ -60,6 +60,51 @@ public sealed class ProcessRunner
         CancellationToken cancellationToken = default,
         IReadOnlyList<string>? argumentList = null,
         Encoding? outputEncoding = null)
+        => RunCoreAsync(
+            executable, arguments, workingDir, stdin, timeoutMs, cancellationToken, argumentList, outputEncoding, null);
+
+    /// <summary>
+    /// 异步执行命令，并为子进程追加 / 覆盖环境变量。
+    /// </summary>
+    /// <param name="executable">可执行文件</param>
+    /// <param name="arguments">命令行参数</param>
+    /// <param name="environment">
+    /// 追加 / 覆盖到子进程的环境变量（如一次性 Git 凭据所需的 <c>GIT_CONFIG_GLOBAL</c>）。
+    /// </param>
+    /// <param name="workingDir">工作目录</param>
+    /// <param name="stdin">标准输入</param>
+    /// <param name="timeoutMs">超时时间（毫秒）</param>
+    /// <param name="cancellationToken">取消令牌</param>
+    /// <param name="argumentList">参数列表（语义同 <see cref="RunAsync"/>）</param>
+    /// <param name="outputEncoding">标准输出 / 错误流解码编码</param>
+    /// <returns>执行结果</returns>
+    public Task<ProcessResult> RunWithEnvironmentAsync(
+        string executable,
+        string arguments,
+        IReadOnlyDictionary<string, string> environment,
+        string? workingDir = null,
+        string? stdin = null,
+        int timeoutMs = 120000,
+        CancellationToken cancellationToken = default,
+        IReadOnlyList<string>? argumentList = null,
+        Encoding? outputEncoding = null)
+    {
+        ArgumentNullException.ThrowIfNull(environment);
+        return RunCoreAsync(
+            executable, arguments, workingDir, stdin, timeoutMs, cancellationToken, argumentList, outputEncoding, environment);
+    }
+
+    /// <summary>执行命令；<paramref name="environment"/> 非 null 时向子进程追加环境变量。</summary>
+    private async Task<ProcessResult> RunCoreAsync(
+        string executable,
+        string arguments,
+        string? workingDir,
+        string? stdin,
+        int timeoutMs,
+        CancellationToken cancellationToken,
+        IReadOnlyList<string>? argumentList,
+        Encoding? outputEncoding,
+        IReadOnlyDictionary<string, string>? environment)
     {
         var startInfo = new ProcessStartInfo
         {
@@ -88,6 +133,12 @@ public sealed class ProcessRunner
         {
             startInfo.StandardOutputEncoding = outputEncoding;
             startInfo.StandardErrorEncoding = outputEncoding;
+        }
+
+        if (environment != null)
+        {
+            foreach (var pair in environment)
+                startInfo.Environment[pair.Key] = pair.Value;
         }
 
         using var process = new Process { StartInfo = startInfo };
