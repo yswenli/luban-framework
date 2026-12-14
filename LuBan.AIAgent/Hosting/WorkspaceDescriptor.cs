@@ -29,4 +29,8 @@ namespace LuBan.AIAgent.Hosting;
 /// <param name="Name">工作区名称。</param>
 /// <param name="RootPath">工作区根目录绝对路径。</param>
 /// <param name="Type">工作区类型（产品自定义，如 <c>normal</c> / <c>llmwiki</c>）。</param>
-public sealed record WorkspaceDescriptor(string Id, string Name, string RootPath, string Type);
+public sealed record WorkspaceDescriptor(string Id, string Name, string RootPath, string Type)
+{
+    /// <summary>本次运行是否只能读取该工作区；默认 false。</summary>
+    public bool ReadOnly { get; init; }
+}
