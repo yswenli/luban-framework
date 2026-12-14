@@ -564,7 +564,7 @@ services.AddConnector<MyVendorConnector>("myVendor", ctx => new MyVendorConnecto
 | `IAgentProfileResolver` / `IAgentUserResolver` / `IAgentModelSelection` | Profile 选择、用户标识（默认读 `IUserContext.UserId`，回落 `local`）、模型限定名（默认读 `LuBanAgent:DefaultModel`；`ResolveQualifiedModelNameAsync(sessionId)` 供产品按会话覆盖，默认忽略会话直接返回全局值） |
 | `IAgentAttachmentOrchestrator` / `AgentAttachmentResolver` | `@引用` 解析、附件处理与能力门禁、UI 路径与引用合并去重；解析规则由编排器提供，因此 CLI / 桌面 / Web / A2A 行为一致 |
 | `IModelCapabilityGate` / `IModelCapabilityProbe` | 模型对附件的能力判定与单轮视觉能力探测（默认一律放行、不探测） |
-| `ISessionRuntimeInitializer` / `IAgentSessionExtension` | 会话 scope 创建后的初始化扩展点、建 Agent 前的会话扩展点（插件贡献、连接器启用等） |
+| `ISessionRuntimeInitializer` / `IAgentSessionExtension` | 会话 scope 创建后的初始化扩展点、建 Agent 前的会话扩展点（插件贡献、连接器启用等）；产品应在 `WorkspaceDescriptor.ReadOnly` 为 true 时跳过会写工作区或加载作者连接器的扩展 |
 | `ICommandCatalog` / `SlashCommandDefinition` | 两端共享的斜杠命令清单（名称 / 别名 / 描述 / 分类 / 用法 / 可用客户端），避免 CLI 与桌面端漂移 |
 | `ToolConfirmationContextExtensions` | 每轮确认上下文装配（权限模式、取消令牌、确认回调、计划项与拒绝回调） |
 
