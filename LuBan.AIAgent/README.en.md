@@ -562,7 +562,7 @@ Brings "session scope + run loop + profile + attachment orchestration + capabili
 | `IUserQuestionBroker` / `DefaultUserQuestionBroker` | Cross-request question registry (singleton): SSE pushes `tool.question`, a separate HTTP request submits answers or a cancel, timeout ends as "cancelled"; answers are validated by question text so missing/duplicate/unknown questions are rejected; each label must belong to that question's options, and free-form input goes in a separate `freeText` field |
 | `SessionRuntimeManager` / `SessionRuntime` | Per-session DI scope with a serial run loop (`EnqueueAsync`), reload flag (`RequestReload`), last-active tracking and disposal |
 | `IAgentProfile` / `AgentProfileBase` | Agent configuration (system prompt, tool groups, retrieval mode) and agent creation flow; `DefaultAgentProfile` is the general-purpose assistant |
-| `IAgentWorkspaceResolver` / `WorkspaceDescriptor` | Resolves the workspace per session (`Id` / `Name` / `RootPath` / `Type`); defaults to `LuBanAgent:WorkspaceRoot`, falling back to the process working directory (Web hosts go through `LuBan.Web.Core`, which resolves relative values against the site `ContentRootPath`) |
+| `IAgentWorkspaceResolver` / `WorkspaceDescriptor` | Resolves the workspace per session (`Id` / `Name` / `RootPath` / `Type` / `ReadOnly`); `ReadOnly` defaults to false and, when true, means this run may only read the workspace, with the product profile choosing a read-only tool set; defaults to `LuBanAgent:WorkspaceRoot`, falling back to the process working directory (Web hosts go through `LuBan.Web.Core`, which resolves relative values against the site `ContentRootPath`) |
 | `IAgentProfileResolver` / `IAgentUserResolver` / `IAgentModelSelection` | Profile selection, user id (defaults to `IUserContext.UserId`, falling back to `local`), qualified model name (defaults to `LuBanAgent:DefaultModel`); `ResolveQualifiedModelNameAsync(sessionId)` lets a product override per session and defaults to ignoring the session and returning the global value |
 | `IAgentAttachmentOrchestrator` / `AgentAttachmentResolver` | `@reference` extraction, attachment processing and capability gate, merge/dedup of UI paths and references; parsing rules come from the orchestrator, so CLI / desktop / web / A2A behave identically |
 | `IModelCapabilityGate` / `IModelCapabilityProbe` | Model attachment-capability check and one-turn vision probe (default: allow all, no probe) |
@@ -1343,7 +1343,7 @@ LuBan.AIAgent/
 │   ├── DefaultAgentProfile.cs         # Default general-purpose profile
 │   ├── IAgentProfileResolver.cs       # Profile resolver contract
 │   ├── IAgentWorkspaceResolver.cs     # Workspace resolver contract
-│   ├── WorkspaceDescriptor.cs         # Workspace descriptor (Id/Name/RootPath/Type)
+│   ├── WorkspaceDescriptor.cs         # Workspace descriptor (Id/Name/RootPath/Type/ReadOnly)
 │   ├── IAgentUserResolver.cs          # User id resolver contract
 │   ├── IAgentModelSelection.cs        # Model selection contract
 │   ├── DefaultSeams.cs                # Default workspace/profile/user/model-selection implementations

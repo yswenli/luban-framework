@@ -560,7 +560,7 @@ services.AddConnector<MyVendorConnector>("myVendor", ctx => new MyVendorConnecto
 | `IUserQuestionBroker` / `DefaultUserQuestionBroker` | 跨请求提问登记簿（Singleton）：SSE 推 `tool.question`，另一个 HTTP 请求回答案或取消，超时按「用户取消」收尾；按问题正文校验逐题回答，缺题/重复/越界一律拒收；`labels` 必须属于该题选项，自由输入走 `freeText` 独立字段 |
 | `SessionRuntimeManager` / `SessionRuntime` | 按会话维护独立 DI scope 与串行运行循环（`EnqueueAsync`）、重载标记（`RequestReload`）、活动时间与释放 |
 | `IAgentProfile` / `AgentProfileBase` | Agent 配置（系统提示词、工具组、检索模式）与建 Agent 流程；`DefaultAgentProfile` 为通用助手 |
-| `IAgentWorkspaceResolver` / `WorkspaceDescriptor` | 按会话解析工作区（`Id` / `Name` / `RootPath` / `Type`）；默认读 `LuBanAgent:WorkspaceRoot`，缺省为进程当前目录（Web 宿主经 `LuBan.Web.Core` 归一化：相对值按站点 `ContentRootPath`） |
+| `IAgentWorkspaceResolver` / `WorkspaceDescriptor` | 按会话解析工作区（`Id` / `Name` / `RootPath` / `Type` / `ReadOnly`）；`ReadOnly` 默认 false，为 true 时表示本次运行只读该工作区，由产品 Profile 选择只读工具集；默认读 `LuBanAgent:WorkspaceRoot`，缺省为进程当前目录（Web 宿主经 `LuBan.Web.Core` 归一化：相对值按站点 `ContentRootPath`） |
 | `IAgentProfileResolver` / `IAgentUserResolver` / `IAgentModelSelection` | Profile 选择、用户标识（默认读 `IUserContext.UserId`，回落 `local`）、模型限定名（默认读 `LuBanAgent:DefaultModel`；`ResolveQualifiedModelNameAsync(sessionId)` 供产品按会话覆盖，默认忽略会话直接返回全局值） |
 | `IAgentAttachmentOrchestrator` / `AgentAttachmentResolver` | `@引用` 解析、附件处理与能力门禁、UI 路径与引用合并去重；解析规则由编排器提供，因此 CLI / 桌面 / Web / A2A 行为一致 |
 | `IModelCapabilityGate` / `IModelCapabilityProbe` | 模型对附件的能力判定与单轮视觉能力探测（默认一律放行、不探测） |
@@ -1337,7 +1337,7 @@ LuBan.AIAgent/
 │   ├── DefaultAgentProfile.cs         # 默认通用助手 Profile
 │   ├── IAgentProfileResolver.cs       # Profile 解析契约
 │   ├── IAgentWorkspaceResolver.cs     # 工作区解析契约
-│   ├── WorkspaceDescriptor.cs         # 工作区描述（Id/Name/RootPath/Type）
+│   ├── WorkspaceDescriptor.cs         # 工作区描述（Id/Name/RootPath/Type/ReadOnly）
 │   ├── IAgentUserResolver.cs          # 用户标识解析契约
 │   ├── IAgentModelSelection.cs        # 模型选择契约
 │   ├── DefaultSeams.cs                # 工作区/Profile/用户/模型选择的默认实现
