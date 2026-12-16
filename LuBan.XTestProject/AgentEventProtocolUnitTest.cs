@@ -32,6 +32,7 @@ using LuBan.AIAgent.Abstractions;
 using LuBan.AIAgent.Hosting;
 using LuBan.AIAgent.Orchestration.Models;
 using LuBan.AIAgent.Protocol;
+using LuBan.AIAgent.Tools.Todo;
 
 namespace LuBan.XTestProject;
 
@@ -110,6 +111,32 @@ public class AgentEventProtocolUnitTest
     public void ErrorEvent_MapsToError()
     {
         Assert.AreEqual("error", AgentEventProtocol.ToFrame(new ErrorEvent("bad"))!.Name);
+    }
+
+    [TestMethod]
+    public void TodoUpdatedEvent_MapsToTodoUpdated_WithFullSnapshotPayload()
+    {
+        var snapshot = new TodoSnapshot
+        {
+            Revision = 3,
+            UpdatedAt = 1_750_000_000_000,
+            Todos =
+            [
+                new TodoItem { Id = "t1", Content = "补单元测试", Status = "completed" },
+                new TodoItem { Id = "t2", Content = "跑集成测试", Status = "in_progress", ActiveForm = "正在跑集成测试" }
+            ]
+        };
+
+        var frame = AgentEventProtocol.ToFrame(new TodoUpdatedEvent(snapshot));
+
+        Assert.IsNotNull(frame);
+        Assert.AreEqual("todo.updated", frame!.Name);
+        var payload = AgentEventProtocol.SerializePayload(frame.Payload);
+        StringAssert.Contains(payload, "\"revision\":3");
+        StringAssert.Contains(payload, "\"updatedAt\":1750000000000");
+        StringAssert.Contains(payload, "\"id\":\"t1\"");
+        StringAssert.Contains(payload, "\"id\":\"t2\"");
+        StringAssert.Contains(payload, "\"activeForm\":\"正在跑集成测试\"");
     }
 
     [TestMethod]

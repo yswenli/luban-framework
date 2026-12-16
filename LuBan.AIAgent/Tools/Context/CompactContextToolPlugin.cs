@@ -136,7 +136,8 @@ public class CompactContextToolGroup
         var active = (await _sessionManager.GetActiveMessagesAsync(sessionId)).ToList();
 
         var summaries = active.Where(m => m.Role == "summary").OrderByDescending(m => m.Id).ToList();
-        var messages = active.Where(m => m.Role != "summary").ToList();
+        // Skill 记录（role=skill）是会话级上下文元数据，不参与摘要归约与归档
+        var messages = active.Where(m => m.Role != "summary" && m.Role != "skill").ToList();
         var oldSummary = summaries.FirstOrDefault();
 
         // 入参防护：targetCount 由 LLM 提供，可能为 0 / 负数 / 极大值，

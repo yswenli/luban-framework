@@ -42,8 +42,8 @@ public class TaskToolGroup
     /// <summary>对外暴露的工具名。</summary>
     public const string ToolName = "Task";
 
-    /// <summary>子代理不得继承的工具组：<c>task</c> 防递归，<c>orchestration</c> 防绕过主代理调度。</summary>
-    private static readonly string[] ExcludedGroups = [GroupName, "orchestration"];
+    /// <summary>子代理不得继承的工具组：<c>task</c> 防递归，<c>orchestration</c> 防绕过主代理调度，<c>todo</c> 防改写主会话待办清单。</summary>
+    private static readonly string[] ExcludedGroups = [GroupName, "orchestration", "todo"];
 
     private readonly ISubAgentTaskRunner _runner;
     private readonly ToolPluginRegistry _registry;
@@ -116,7 +116,7 @@ public class TaskToolGroup
     }
 
     /// <summary>
-    /// 解析子代理可用工具组：全部已启用、非 opt-in 组，剔除 <c>task</c> 与 <c>orchestration</c>。
+    /// 解析子代理可用工具组：全部已启用、非 opt-in 组，剔除 <c>task</c>、<c>orchestration</c> 与 <c>todo</c>。
     /// </summary>
     /// <returns>工具组名列表（去重、忽略大小写）。</returns>
     public IReadOnlyList<string> ResolveToolGroups()

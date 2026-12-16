@@ -30,23 +30,40 @@ namespace LuBan.AIAgent.Tools.Todo;
 /// </summary>
 public class TodoToolPlugin : ILuBanToolPlugin
 {
+    private static int _inMemoryWarningLogged;
+
     private readonly TodoToolOptions _options;
     private readonly ISessionContext? _sessionContext;
+    private readonly ITodoStateStore _stateStore;
+    private readonly TodoChangeNotifier? _notifier;
 
     /// <summary>创建插件。</summary>
     /// <param name="options">Agent 配置（读取 <c>Tools:Todo</c>）。</param>
-    /// <param name="sessionContext">会话上下文（提供 merge 基线隔离的会话标识；可为 null）。</param>
-    public TodoToolPlugin(IOptions<LuBanAgentOptions> options, ISessionContext? sessionContext = null)
+    /// <param name="stateStore">待办权威状态存储；未注册时使用进程内存兜底实现。</param>
+    /// <param name="notifier">会话级待办变更通知队列。</param>
+    /// <param name="sessionContext">会话上下文（提供会话标识隔离；可为 null）。</param>
+    public TodoToolPlugin(
+        IOptions<LuBanAgentOptions> options,
+        ITodoStateStore? stateStore = null,
+        TodoChangeNotifier? notifier = null,
+        ISessionContext? sessionContext = null)
     {
         _options = options.Value.Tools.Todo;
+        _stateStore = stateStore ?? new InMemoryTodoStateStore();
+        _notifier = notifier;
         _sessionContext = sessionContext;
+
+        if (_stateStore is InMemoryTodoStateStore && Interlocked.Exchange(ref _inMemoryWarningLogged, 1) == 0)
+        {
+            Logger.Warn("待办状态存储未注册持久化实现，当前使用进程内存兜底（重启后待办状态会丢失）；生产宿主应注册 ITodoStateStore 的持久化实现。");
+        }
     }
 
     /// <inheritdoc />
     public string GroupName => TodoToolGroup.GroupName;
 
     /// <inheritdoc />
-    public string? Description => "会话待办清单：默认覆盖式写入，merge 模式支持增量更新，供界面展示进度";
+    public string? Description => "会话待办清单：replace 提交完整新清单/清空，merge 按 id 或原文只更新已有项状态，供界面展示进度";
 
     /// <inheritdoc />
     public bool IsEnabled(LuBanAgentOptions options) => options.Tools.Todo.Enabled;
@@ -54,9 +71,7 @@ public class TodoToolPlugin : ILuBanToolPlugin
     /// <inheritdoc />
     public IReadOnlyList<AIFunction> GetTools(DiContainer sp, ToolGroupOptions? toolsOptions = null)
     {
-        // 会话标识用于 merge 基线隔离：每轮 GetTools 都会新建组实例，
-        // 基线必须落在进程级缓存里，否则 merge 拿不到上一次清单。
-        var group = new TodoToolGroup(() => _sessionContext?.SessionId);
+        var group = new TodoToolGroup(_stateStore, _notifier, () => _sessionContext?.SessionId);
         return
         [
             AIFunctionFactoryHelper.Create(

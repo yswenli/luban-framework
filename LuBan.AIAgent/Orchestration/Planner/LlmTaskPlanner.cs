@@ -471,12 +471,15 @@ public class LlmTaskPlanner : ITaskPlanner
     }
 
     /// <summary>
-    /// 获取所有已启用的工具组名称。
+    /// 获取所有已启用的工具组名称（剔除 <c>todo</c>：编排节点不得改写主会话待办清单）。
     /// </summary>
     /// <returns>工具组名称列表。</returns>
     private List<string> GetAvailableToolGroups()
         => _serviceProvider.GetRequiredService<ToolPluginRegistry>()
-            .GetPlugins(null).Select(p => p.GroupName).ToList();
+            .GetPlugins(null)
+            .Select(p => p.GroupName)
+            .Where(group => !string.Equals(group, "todo", StringComparison.OrdinalIgnoreCase))
+            .ToList();
 
     /// <summary>
     /// 解析规划/反思响应时的 JSON 选项：属性名大小写不敏感。

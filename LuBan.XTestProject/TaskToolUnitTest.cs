@@ -24,13 +24,14 @@ namespace LuBan.XTestProject;
 public class TaskToolUnitTest
 {
     [TestMethod]
-    public void ResolveToolGroups_SkipsOptInAndExcludesTaskAndOrchestration()
+    public void ResolveToolGroups_SkipsOptInAndExcludesTaskOrchestrationAndTodo()
     {
         var registry = BuildRegistry(
             new FakePlugin("filesystem"),
             new FakePlugin("web"),
             new FakePlugin("task"),
             new FakePlugin("orchestration"),
+            new FakePlugin("todo"),
             new FakePlugin("browser", isOptIn: true));
         var group = new TaskToolGroup(new RecordingRunner(), registry, new TaskToolOptions());
 

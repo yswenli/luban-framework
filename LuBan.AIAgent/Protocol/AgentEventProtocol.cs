@@ -51,6 +51,9 @@ public static class AgentEventProtocol
     /// <summary>错误帧事件名（载荷 <c>{ message }</c>）。</summary>
     public const string Error = "error";
 
+    /// <summary>会话待办清单变更帧事件名（载荷为完整快照 <c>{ revision, updatedAt, todos }</c>）。</summary>
+    public const string TodoUpdated = "todo.updated";
+
     /// <summary>载荷序列化口径：camelCase、不缩进、不转义中文。</summary>
     public static readonly JsonSerializerOptions PayloadJsonOptions = new()
     {
@@ -69,6 +72,7 @@ public static class AgentEventProtocol
         ToolCallStartedEvent e => new("tool.started", new { callId = e.CallId, name = e.Name, arguments = e.Arguments, llmRound = e.LlmRound, at = EpochMs(e.At) }),
         ToolCallCompletedEvent e => new("tool.completed", new { callId = e.CallId, resultSummary = e.ResultSummary, llmRound = e.LlmRound, at = EpochMs(e.At) }),
         ToolCallFailedEvent e => new("tool.failed", new { callId = e.CallId, error = e.Error, cancelled = e.Cancelled, llmRound = e.LlmRound, at = EpochMs(e.At) }),
+        TodoUpdatedEvent e => new(TodoUpdated, e.Snapshot),
         ToolConfirmationRequestedEvent e => new("tool.confirm", new
         {
             confirmationId = e.ConfirmationId,

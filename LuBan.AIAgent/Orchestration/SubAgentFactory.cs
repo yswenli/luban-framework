@@ -96,11 +96,12 @@ public class SubAgentFactory : ISubAgentExecutor
                 $"已回退到配置默认值 [{(resolvedToolGroups.Count == 0 ? "无工具" : string.Join(",", resolvedToolGroups))}]");
         }
 
-        // Filter out orchestration to prevent recursion
+        // Filter out orchestration to prevent recursion, and todo so sub agents cannot rewrite the main session todo list
         if (resolvedToolGroups != null)
         {
             resolvedToolGroups = resolvedToolGroups
-                .Where(g => !string.Equals(g, "orchestration", StringComparison.OrdinalIgnoreCase))
+                .Where(g => !string.Equals(g, "orchestration", StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(g, "todo", StringComparison.OrdinalIgnoreCase))
                 .ToList();
         }
 

@@ -20,6 +20,8 @@
 *描述：基于 ISessionManager 的会话历史提供者
 *
 *****************************************************************************/
+using LuBan.AIAgent.Tools.Skill;
+
 namespace LuBan.AIAgent.Sessions;
 
 /// <summary>
@@ -34,8 +36,27 @@ public class SessionChatHistoryProvider : ChatHistoryProvider
     private readonly int _threshold;
     private readonly ContextInjectBuilder _contextInjectBuilder;
     private readonly Hosting.TurnMetrics? _turnMetrics;
+    private readonly DiContainer? _services;
     private string? _pendingRawUserInput;
     private IReadOnlyList<Attachments.ProcessedAttachment>? _pendingAttachments;
+
+    /// <summary>会话消息表中承载「已加载 Skill」的专用 role。</summary>
+    private const string SkillRole = "skill";
+
+    /// <summary>用户输入中的技能引用（与输入区胶囊序列化口径一致：行首或空白后的 @id）。</summary>
+    private static readonly Regex SkillMentionPattern = new(
+        @"(?:^|\s)@([^\s@\\/:~<>]+)",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    /// <summary>Skill 记录入库 JSON 口径（PascalCase，中文不转义）。</summary>
+    private static readonly JsonSerializerOptions SkillJsonOptions = new()
+    {
+        TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver(),
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    /// <summary>本会话已持久化（或本轮已识别）的 Skill Id，避免重复写库。</summary>
+    private readonly HashSet<string> _persistedSkillIds = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>历史重建时，仅最近 1 轮 user 消息的图片会被重新附加；更早轮次的图片降级为占位文本（文本附件不受轮次限制）。</summary>
     private const int RecentImageReattachTurns = 1;
@@ -78,6 +99,7 @@ public class SessionChatHistoryProvider : ChatHistoryProvider
         _targetCount = targetCount;
         _threshold = threshold;
         _contextInjectBuilder = new ContextInjectBuilder(ruleEngine, services);
+        _services = services;
         // 用量与耗时采集器（可选）：与 AgentHost 同 scope，取不到时退回文本估算
         _turnMetrics = services?.GetService<Hosting.TurnMetrics>();
     }
@@ -97,11 +119,13 @@ public class SessionChatHistoryProvider : ChatHistoryProvider
 
         var active = (await _sessionManager.GetActiveMessagesAsync(sessionId)).ToList();
 
-        // 分离摘要消息与正文消息（摘要在库中按 CreateTime 排序，位置不固定）。
+        // 分离摘要消息、已加载 Skill 记录与正文消息（摘要在库中按 CreateTime 排序，位置不固定；
+        // Skill 记录以专用 role="skill" 持久化，不进入正文历史也不参与摘要压缩）。
         // 中断轮次保留在序列里：整条丢弃会留下「用户说了话、助手没回」的悬空轮次，
         // 重发「继续」时模型只能把同一段内容从头再跑一遍；改由 BuildHistoryAsync 转成带中断标记的 assistant 消息。
         var summaries = active.Where(m => m.Role == "summary").OrderByDescending(m => m.Id).ToList();
-        var messages = active.Where(m => m.Role != "summary").ToList();
+        var persistedSkills = active.Where(m => m.Role == SkillRole).ToList();
+        var messages = active.Where(m => m.Role != "summary" && m.Role != SkillRole).ToList();
         SessionMessage? latestSummary = summaries.FirstOrDefault();
 
         // context-build 规则注入（如记忆召回），仅消费 Inject，忽略 Allow。
@@ -111,9 +135,18 @@ public class SessionChatHistoryProvider : ChatHistoryProvider
             .Select(s => new ChatMessage(ChatRole.System, s))
             .ToList();
 
-        // 无历史消息：仍返回召回内容
+        // 已加载 Skill：恢复库中记录并识别本轮输入里的 @skillId（新识别的补写 role="skill"），
+        // 每轮都以 System 消息注入，避免技能模板在下一轮丢失。
+        var skillMessages = await LoadSkillMessagesAsync(sessionId, persistedSkills, lastUserText);
+
+        // 无历史消息：仍返回已加载 Skill 与召回内容
         if (active.Count == 0)
-            return recallMessages;
+        {
+            var emptyFeed = new List<ChatMessage>();
+            emptyFeed.AddRange(skillMessages);
+            emptyFeed.AddRange(recallMessages);
+            return emptyFeed;
+        }
 
         var history = await BuildHistoryAsync(messages, cancellationToken);
 
@@ -196,6 +229,7 @@ public class SessionChatHistoryProvider : ChatHistoryProvider
         var feed = new List<ChatMessage>();
         if (latestSummary != null && !string.IsNullOrWhiteSpace(latestSummary.Content))
             feed.Add(new ChatMessage(ChatRole.System, "[对话摘要] " + latestSummary.Content));
+        feed.AddRange(skillMessages);
         feed.AddRange(recallMessages);
         feed.AddRange(history);
         return feed;
@@ -273,6 +307,9 @@ public class SessionChatHistoryProvider : ChatHistoryProvider
             await _sessionManager.AddMessageAsync(sessionId, "user", newUserText ?? "", EstimateTokens(newUserText ?? ""), attachments: attachmentsJson);
         }
 
+        // 模型本轮通过 Skill 工具加载的技能同样落库，下一轮继续以 System 消息注入
+        await PersistToolLoadedSkillsAsync(sessionId, context.ResponseMessages);
+
         if (context.ResponseMessages == null) return;
 
         // 段落是正文与思考的唯一真相源：先按顺序合并同类型段并逐段收拢碎片空行，
@@ -331,6 +368,162 @@ public class SessionChatHistoryProvider : ChatHistoryProvider
     public void SetPendingAttachments(IReadOnlyList<Attachments.ProcessedAttachment> attachments)
     {
         _pendingAttachments = attachments.Count > 0 ? attachments : null;
+    }
+
+    /// <summary>
+    /// 载入会话中已持久化的 Skill，并识别当前用户输入里的 @skillId（输入区技能胶囊序列化形式），
+    /// 新识别到的 Skill 以 role="skill" 写入会话消息表并在本轮一并注入。
+    /// </summary>
+    private async Task<List<ChatMessage>> LoadSkillMessagesAsync(
+        string sessionId, IReadOnlyList<SessionMessage> persistedSkills, string? userText)
+    {
+        var entries = new List<SkillDetail>();
+        _persistedSkillIds.Clear();
+
+        foreach (var row in persistedSkills)
+        {
+            var detail = DeserializeSkill(row.Content);
+            if (detail != null && _persistedSkillIds.Add(detail.Id))
+                entries.Add(detail);
+        }
+
+        foreach (var detail in ResolveMentionedSkills(userText))
+        {
+            if (!_persistedSkillIds.Add(detail.Id))
+                continue;
+
+            await PersistSkillAsync(sessionId, detail);
+            entries.Add(detail);
+        }
+
+        return entries.Select(detail => new ChatMessage(ChatRole.System, RenderSkillPrompt(detail))).ToList();
+    }
+
+    /// <summary>
+    /// 识别用户文本中的 @skillId 引用（与输入区胶囊序列化口径一致），解析为 Skill 详情。
+    /// </summary>
+    private List<SkillDetail> ResolveMentionedSkills(string? userText)
+    {
+        var result = new List<SkillDetail>();
+        if (string.IsNullOrWhiteSpace(userText))
+            return result;
+
+        var registry = _services?.GetService<SkillRegistry>();
+        if (registry == null)
+            return result;
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (Match match in SkillMentionPattern.Matches(userText))
+        {
+            var token = match.Groups[1].Value;
+            if (!seen.Add(token))
+                continue;
+
+            var detail = ResolveSkillDetail(registry, token);
+            if (detail != null)
+                result.Add(detail);
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// 按 Skill 工具同口径解析指定 Id 的 Skill 详情（模板替换 {input}、附带目录与附属文件）。
+    /// </summary>
+    private static SkillDetail? ResolveSkillDetail(SkillRegistry registry, string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+            return null;
+
+        var result = new SkillToolGroup(registry, new SkillToolOptions()).UseSkillAsync(id);
+        return result.IsSuccess ? result.Data : null;
+    }
+
+    /// <summary>将 Skill 详情以 role="skill" 持久化到会话消息表；写库失败不打断当前回合。</summary>
+    private async Task PersistSkillAsync(string sessionId, SkillDetail detail)
+    {
+        try
+        {
+            var payload = JsonSerializer.Serialize(detail, SkillJsonOptions);
+            await _sessionManager.AddMessageAsync(
+                sessionId, SkillRole, payload, EstimateTokens(detail.PromptTemplate)).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // 本轮仍会注入该 Skill；移除去重标记，后续轮次可重试落库
+            _persistedSkillIds.Remove(detail.Id);
+            Logger.Warn($"持久化 Skill 记录失败，本轮仍注入但不跨轮保存：sessionId={sessionId}, skill={detail.Id}", ex);
+        }
+    }
+
+    private static SkillDetail? DeserializeSkill(string? payload)
+    {
+        if (string.IsNullOrWhiteSpace(payload))
+            return null;
+
+        try
+        {
+            var detail = JsonSerializer.Deserialize<SkillDetail>(payload, SkillJsonOptions);
+            return string.IsNullOrEmpty(detail?.Id) || string.IsNullOrEmpty(detail.PromptTemplate)
+                ? null
+                : detail;
+        }
+        catch (JsonException ex)
+        {
+            Logger.Warn("会话中持久化的 Skill 记录解析失败，已忽略", ex);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// 扫描本轮响应里的 Skill 工具调用，把加载的 Skill 以 role="skill" 持久化（已存在的跳过）。
+    /// </summary>
+    private async Task PersistToolLoadedSkillsAsync(string sessionId, IEnumerable<ChatMessage>? responseMessages)
+    {
+        if (responseMessages == null)
+            return;
+
+        var registry = _services?.GetService<SkillRegistry>();
+        if (registry == null)
+            return;
+
+        foreach (var call in responseMessages
+                     .SelectMany(m => m.Contents?.OfType<FunctionCallContent>() ?? Enumerable.Empty<FunctionCallContent>()))
+        {
+            if (!string.Equals(call.Name, "Skill", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (call.Arguments == null || !call.Arguments.TryGetValue("id", out var raw))
+                continue;
+
+            var id = raw is JsonElement element && element.ValueKind == JsonValueKind.String
+                ? element.GetString()
+                : raw?.ToString();
+
+            var detail = ResolveSkillDetail(registry, id);
+            if (detail == null || !_persistedSkillIds.Add(detail.Id))
+                continue;
+
+            await PersistSkillAsync(sessionId, detail);
+        }
+    }
+
+    /// <summary>把 Skill 详情渲染为注入模型的 System 消息正文。</summary>
+    private static string RenderSkillPrompt(SkillDetail detail)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"[已加载 Skill：{detail.Name}（{detail.Id}）]");
+        sb.AppendLine("以下是该 Skill 的完整指令模板，在本会话后续轮次中持续有效，请严格按其流程执行，直至当前任务完成：");
+        sb.AppendLine(detail.PromptTemplate);
+        if (!string.IsNullOrWhiteSpace(detail.SkillDirectory))
+        {
+            sb.AppendLine();
+            sb.AppendLine($"技能目录：{detail.SkillDirectory}");
+            if (detail.Files is { Count: > 0 })
+                sb.AppendLine($"附属文件（相对技能目录）：{string.Join("、", detail.Files)}");
+        }
+
+        return sb.ToString().TrimEnd();
     }
 
     /// <summary>

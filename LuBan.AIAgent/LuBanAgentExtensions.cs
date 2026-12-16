@@ -73,6 +73,11 @@ public static class LuBanAgentExtensions
         services.AddScoped<ILuBanToolPlugin, Tools.SubAgent.TaskToolPlugin>();
         services.AddScoped<ILuBanToolPlugin, Tools.Todo.TodoToolPlugin>();
 
+        // 待办权威状态存储：默认进程内存兜底（宿主应覆盖注册持久化实现，如 DbTodoStateStore）；
+        // 变更通知队列为会话级 scoped，与 TodoToolPlugin 和 AgentHost 共用同一会话容器实例
+        services.TryAddSingleton<Tools.Todo.ITodoStateStore, Tools.Todo.InMemoryTodoStateStore>();
+        services.AddScoped<Tools.Todo.TodoChangeNotifier>();
+
         LoadExternalPlugins(services, configuration);
 
         services.AddScoped<ToolPluginRegistry>();

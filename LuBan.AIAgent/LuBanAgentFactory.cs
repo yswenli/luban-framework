@@ -27,6 +27,7 @@
 *描述：提取共享逻辑，新增 CreateSubAgentAsync
 *
 *****************************************************************************/
+using LuBan.AIAgent.Tools.Todo;
 namespace LuBan.AIAgent;
 
 /// <summary>
@@ -324,7 +325,7 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
         DeferredToolPlanner? deferred = null)
     {
         IChatClient sanitizedClient = new SanitizingChatClient(
-            ChatClientResilience.Wrap(ResolveChatClient(modelName), opts));
+            ChatClientResilience.Wrap(ResolveChatClient(modelName), opts), opts.LoopGuard);
         if (!string.IsNullOrEmpty(timingTag))
         {
             sanitizedClient = new TimingChatClient(sanitizedClient, timingTag);
@@ -355,6 +356,9 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
             : client;
     }
 
+    /// <summary>TodoWrite 按会话排队入口（同回复并发多个 TodoWrite 时保持调用发起顺序）。</summary>
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> TodoWriteGates = new(StringComparer.Ordinal);
+
     /// <summary>
     /// 工具调用包装：登记可单独取消的令牌后执行工具。
     /// </summary>
@@ -383,8 +387,18 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
         ToolInvocationRegistry.CurrentCallId = callId;
         ToolInvocationRegistry.CurrentToolName = context.Function.Name;
         IDisposable? lease = null;
+        SemaphoreSlim? todoGate = null;
         try
         {
+            // 同一回复的多个 TodoWrite 可能并发启动：按会话排队，保证按调用发起的先来先执行
+            if (string.Equals(context.Function.Name, TodoToolGroup.ToolName, StringComparison.OrdinalIgnoreCase))
+            {
+                var key = string.IsNullOrWhiteSpace(sessionId) ? "default" : sessionId!;
+                var gate = TodoWriteGates.GetOrAdd(key, static _ => new SemaphoreSlim(1, 1));
+                await gate.WaitAsync(linked.Token).ConfigureAwait(false);
+                todoGate = gate;
+            }
+
             // 文件系统 / 脚本 / Git 共享同一份磁盘资源：即使允许同轮并发，也必须按工作区排队。
             // 其他工具（尤其 Task 子代理）不受影响，仍可同时推进。
             if (ToolConcurrencyPolicy.RequiresSerialization(context.Function.Name))
@@ -409,6 +423,7 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
         finally
         {
             lease?.Dispose();
+            todoGate?.Release();
             ToolInvocationRegistry.CurrentCallId = previousCallId;
             ToolInvocationRegistry.CurrentToolName = previousToolName;
             if (registered)

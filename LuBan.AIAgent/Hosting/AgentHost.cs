@@ -28,6 +28,7 @@
 *
 *****************************************************************************/
 using LuBan.AIAgent.Attachments;
+using LuBan.AIAgent.Tools.Todo;
 namespace LuBan.AIAgent.Hosting;
 
 /// <summary>
@@ -601,6 +602,10 @@ public sealed class AgentHost(
     {
         var sp = runtime.Services;
 
+        // 会话级待办变更通知：轮次开始先清空上一轮/被取消轮次的残留，再在工具结果后与轮次结束按序排空
+        var todoNotifier = sp.GetService<TodoChangeNotifier>();
+        todoNotifier?.Clear();
+
         // 单回合用量/耗时采集：本轮所有 LLM 往返累加，供会话历史提供者落库时读取
         var metrics = sp.GetService<TurnMetrics>();
         metrics?.BeginTurn();
@@ -731,6 +736,15 @@ public sealed class AgentHost(
                                 functionResult.CallId,
                                 SummarizeResult(functionResult.Result)) { LlmRound = llmRound, At = at };
                         }
+
+                        // 工具成功提交待办变更后，把入队的完整快照按 revision 顺序转为流事件
+                        if (todoNotifier is not null)
+                        {
+                            foreach (var snapshot in todoNotifier.Drain())
+                            {
+                                yield return new TodoUpdatedEvent(snapshot) { LlmRound = llmRound, At = at };
+                            }
+                        }
                         continue;
                     }
 
@@ -757,11 +771,21 @@ public sealed class AgentHost(
                     }
                 }
             }
+
+            // 轮次正常结束时兜底排空：个别实现可能不产出工具结果内容，但通知已在队列里
+            if (todoNotifier is not null)
+            {
+                foreach (var snapshot in todoNotifier.Drain())
+                {
+                    yield return new TodoUpdatedEvent(snapshot);
+                }
+            }
         }
         finally
         {
             // 落定耗时：即便异常/取消也要记录，保证助手消息能显示实际用时
             metrics?.EndTurn(ct.IsCancellationRequested);
+            todoNotifier?.Clear();
             context.Reset();
         }
     }

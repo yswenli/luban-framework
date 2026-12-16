@@ -142,6 +142,28 @@ public class LuBanAgentOptions
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public Action<AgentRetryNotice>? OnApiRetry { get; set; }
+
+    /// <summary>
+    /// 循环防护配置（连续重复调用同一工具时注入提醒；总轮次硬上限仍由 <see cref="MaxToolLoopIterations"/> 控制）
+    /// </summary>
+    public LoopGuardOptions LoopGuard { get; set; } = new();
+}
+
+/// <summary>
+/// 循环防护配置：只在模型以相同参数连续重复调用同一工具时注入系统提醒，
+/// 不再按「连续纯工具调用轮数」要求模型停止，避免正常的长流程多轮工具调用被中途截断。
+/// </summary>
+public class LoopGuardOptions
+{
+    /// <summary>
+    /// 是否启用重复工具调用防护，默认 true
+    /// </summary>
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>
+    /// 同一工具以相同参数连续重复调用的阈值（默认 3）
+    /// </summary>
+    public int MaxRepeatedCalls { get; set; } = 3;
 }
 
 /// <summary>

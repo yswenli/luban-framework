@@ -35,17 +35,17 @@ namespace LuBan.AIAgent;
 public class SanitizingChatClient : IChatClient
 {
     private readonly IChatClient _inner;
-    private readonly int _maxConsecutiveToolOnly;
+    private readonly LoopGuardOptions _loopGuard;
 
     /// <summary>
-    /// 包装底层聊天客户端，对传入消息做清洗并注入连续纯工具调用的防护提示。
+    /// 包装底层聊天客户端，对传入消息做清洗，并在检测到重复工具调用时注入防护提示。
     /// </summary>
     /// <param name="inner">真正执行请求的底层聊天客户端。</param>
-    /// <param name="maxConsecutiveToolOnly">允许连续出现的纯工具调用消息条数上限，超出后注入防护提示。</param>
-    public SanitizingChatClient(IChatClient inner, int maxConsecutiveToolOnly = 8)
+    /// <param name="loopGuard">循环防护配置；null 时使用默认配置（开启，重复阈值 3）。</param>
+    public SanitizingChatClient(IChatClient inner, LoopGuardOptions? loopGuard = null)
     {
         _inner = inner;
-        _maxConsecutiveToolOnly = maxConsecutiveToolOnly;
+        _loopGuard = loopGuard ?? new LoopGuardOptions();
     }
 
     /// <summary>
@@ -58,8 +58,9 @@ public class SanitizingChatClient : IChatClient
     {
         try
         {
-            var sanitized = SanitizeMessages(messages);
-            InjectLoopGuardIfNeeded(sanitized);
+            var source = messages as IList<ChatMessage> ?? messages.ToList();
+            var sanitized = SanitizeMessages(source);
+            InjectLoopGuardIfNeeded(sanitized, source);
             return await _inner.GetResponseAsync(sanitized, options, cancellationToken);
         }
         catch (Exception ex)
@@ -88,8 +89,9 @@ public class SanitizingChatClient : IChatClient
         List<ChatMessage> sanitized;
         try
         {
-            sanitized = SanitizeMessages(messages);
-            InjectLoopGuardIfNeeded(sanitized);
+            var source = messages as IList<ChatMessage> ?? messages.ToList();
+            sanitized = SanitizeMessages(source);
+            InjectLoopGuardIfNeeded(sanitized, source);
         }
         catch (Exception ex)
         {
@@ -245,46 +247,121 @@ public class SanitizingChatClient : IChatClient
         return false;
     }
 
-    private void InjectLoopGuardIfNeeded(List<ChatMessage> messages)
+    /// <summary>
+    /// 检测本轮尾部连续重复的相同工具调用（工具名 + 参数一致），达到阈值时注入系统提醒。
+    /// 只在模型明显原地打转时提醒改变思路，不因「连续多轮工具调用」而要求模型停止——
+    /// 正常的长流程任务可以持续多轮调用不同工具，总轮次硬上限由 FunctionInvokingChatClient 的
+    /// MaximumIterationsPerRequest（MaxToolLoopIterations）兜底。
+    /// </summary>
+    private void InjectLoopGuardIfNeeded(List<ChatMessage> messages, IList<ChatMessage> sourceMessages)
     {
-        int consecutiveToolOnly = CountConsecutiveToolOnly(messages);
+        if (!_loopGuard.Enabled)
+            return;
 
-        if (consecutiveToolOnly >= _maxConsecutiveToolOnly)
+        var threshold = Math.Max(2, _loopGuard.MaxRepeatedCalls);
+        // 判定基于清洗前的原始消息：清洗会把失败/空结果替换成占位文本，丢失失败状态
+        var tail = CollectTurnTailCalls(sourceMessages);
+
+        // 1) 同一调用（工具名 + 参数）连续重复：典型原地打转
+        var repeated = CountRepeatedIdentical(tail, out var repeatedToolName);
+        if (repeated >= threshold)
         {
             messages.Add(new ChatMessage(ChatRole.System,
-                "你已经连续多次调用了工具但没有给出最终回答。" +
-                "请立即停止调用工具，根据已获取的结果直接给出最终回答。" +
-                "如果某些工具调用失败，请忽略失败的部分，用已有信息回答。"));
+                $"检测到你已连续 {repeated} 次以相同参数调用工具「{repeatedToolName}」，重复调用不会产生新的结果。" +
+                "请立即调整：更换参数或改用其它工具，或者基于已有结果直接回答、总结当前进展。\n" +
+                "若确实需要轮询等待外部状态变化，请先向用户说明轮询进度与已观察到的变化，不要无说明地重复相同调用。"));
+            return;
+        }
+
+        // 2) 同一工具连续失败：继续原样重试没有意义
+        var failed = CountConsecutiveSameToolFailure(tail, out var failedToolName, out var lastError);
+        if (failed >= threshold)
+        {
+            var errorHint = string.IsNullOrWhiteSpace(lastError) ? "" : $"（最近一次错误：{Truncate(lastError!, 200)}）";
+            messages.Add(new ChatMessage(ChatRole.System,
+                $"检测到工具「{failedToolName}」已连续 {failed} 次调用失败{errorHint}。" +
+                "请不要继续原样重试：先分析失败原因、修正参数或改用其它方式；" +
+                "若确实无法完成，请向用户说明当前阻塞点。"));
         }
     }
 
-    private static int CountConsecutiveToolOnly(List<ChatMessage> messages)
-    {
-        int count = 0;
-        bool foundAssistant = false;
+    /// <summary>本轮尾部的一次工具调用（按时间正序）：签名、工具名与是否失败。</summary>
+    private readonly record struct TailToolCall(string Name, string Signature, bool Failed, string? Error);
 
-        for (int i = messages.Count - 1; i >= 0; i--)
+    /// <summary>
+    /// 收集本轮（当前用户消息之后）尾部连续 assistant 工具调用及其结果，按时间正序返回。
+    /// 遇到非 assistant/tool 消息或无工具调用的 assistant 消息即停止。
+    /// </summary>
+    private static List<TailToolCall> CollectTurnTailCalls(IList<ChatMessage> messages)
+    {
+        var tail = new List<TailToolCall>();
+        // 工具结果在消息序列中位于对应 assistant 调用之后；反向扫描时先收集 callId 与失败状态
+        var results = new Dictionary<string, (bool Failed, string? Error)>(StringComparer.Ordinal);
+
+        for (var i = messages.Count - 1; i >= 0; i--)
         {
             var msg = messages[i];
-
             if (msg.Role == ChatRole.Tool)
-                continue;
-
-            if (msg.Role == ChatRole.Assistant)
             {
-                bool hasToolCalls = msg.Contents?.OfType<FunctionCallContent>().Any() == true;
-                bool hasText = msg.Contents?.OfType<TextContent>()
-                    .Any(t => !string.IsNullOrWhiteSpace(t.Text)) == true;
+                foreach (var result in msg.Contents?.OfType<FunctionResultContent>() ?? Enumerable.Empty<FunctionResultContent>())
+                {
+                    var callId = result.CallId;
+                    if (string.IsNullOrEmpty(callId) || results.ContainsKey(callId))
+                        continue;
 
-                if (hasToolCalls && !hasText)
-                {
-                    count++;
-                    foundAssistant = true;
+                    // 用户取消/停止与 Plan 模式未执行不属于业务失败，不计入「连续失败」判定
+                    string? error = null;
+                    var isFailure = !ToolResult.IsUserCancelled(result.Result)
+                        && !ToolResult.IsStopped(result.Result)
+                        && !ToolResult.IsPlanned(result.Result)
+                        && ToolResult.IsFailure(result.Result, out error);
+                    results[callId] = (isFailure, error);
                 }
-                else
+
+                continue;
+            }
+
+            if (msg.Role != ChatRole.Assistant)
+                break;
+
+            var calls = msg.Contents?.OfType<FunctionCallContent>().ToList();
+            if (calls is not { Count: > 0 })
+                break;
+
+            for (var c = calls.Count - 1; c >= 0; c--)
+            {
+                var call = calls[c];
+                var failed = false;
+                string? error = null;
+                if (!string.IsNullOrEmpty(call.CallId) && results.TryGetValue(call.CallId, out var outcome))
                 {
-                    break;
+                    failed = outcome.Failed;
+                    error = outcome.Error;
                 }
+
+                tail.Add(new TailToolCall(call.Name ?? "", BuildCallSignature(call), failed, error));
+            }
+        }
+
+        tail.Reverse();
+        return tail;
+    }
+
+    /// <summary>统计尾部连续相同调用签名（工具名 + 参数一致）的次数。</summary>
+    private static int CountRepeatedIdentical(List<TailToolCall> tail, out string? toolName)
+    {
+        toolName = null;
+        var repeat = 0;
+        for (var i = tail.Count - 1; i >= 0; i--)
+        {
+            if (repeat == 0)
+            {
+                toolName = tail[i].Name;
+                repeat = 1;
+            }
+            else if (string.Equals(tail[i].Signature, tail[i + 1].Signature, StringComparison.Ordinal))
+            {
+                repeat++;
             }
             else
             {
@@ -292,6 +369,62 @@ public class SanitizingChatClient : IChatClient
             }
         }
 
-        return foundAssistant ? count : 0;
+        return repeat;
+    }
+
+    /// <summary>统计尾部同一工具连续失败（不要求参数相同）的次数。</summary>
+    private static int CountConsecutiveSameToolFailure(List<TailToolCall> tail, out string? toolName, out string? lastError)
+    {
+        toolName = null;
+        lastError = null;
+        var count = 0;
+        for (var i = tail.Count - 1; i >= 0; i--)
+        {
+            if (!tail[i].Failed)
+                break;
+
+            if (count == 0)
+            {
+                toolName = tail[i].Name;
+                lastError = tail[i].Error;
+                count = 1;
+            }
+            else if (string.Equals(tail[i].Name, toolName, StringComparison.Ordinal))
+            {
+                count++;
+            }
+            else
+            {
+                break;
+            }
+        }
+
+        return count;
+    }
+
+    private static string Truncate(string text, int max)
+        => text.Length <= max ? text : text[..max] + "…";
+
+    /// <summary>构造工具调用签名：工具名 + 按参数名排序的序列化参数。</summary>
+    private static string BuildCallSignature(FunctionCallContent call)
+    {
+        var sb = new StringBuilder(call.Name ?? "");
+        if (call.Arguments is { Count: > 0 })
+        {
+            foreach (var pair in call.Arguments.OrderBy(p => p.Key, StringComparer.Ordinal))
+            {
+                sb.Append('|').Append(pair.Key).Append('=');
+                try
+                {
+                    sb.Append(JsonSerializer.Serialize(pair.Value));
+                }
+                catch
+                {
+                    sb.Append(pair.Value?.ToString());
+                }
+            }
+        }
+
+        return sb.ToString();
     }
 }

@@ -21,6 +21,8 @@
 *
 *****************************************************************************/
 
+using LuBan.AIAgent.Tools.Todo;
+
 namespace LuBan.AIAgent.Hosting;
 
 /// <summary>
@@ -70,6 +72,12 @@ public sealed record ToolCallCompletedEvent(string CallId, string? ResultSummary
 /// <param name="Error">错误信息</param>
 /// <param name="Cancelled">是否为运行中被用户停止（区别于确认阶段被拒绝）；回合仍在继续</param>
 public sealed record ToolCallFailedEvent(string CallId, string Error, bool Cancelled = false) : AgentStreamEvent;
+
+/// <summary>
+/// 会话待办清单已变更事件（仅在工具成功提交且语义状态变化后发布，载荷为完整权威快照）。
+/// </summary>
+/// <param name="Snapshot">已提交的完整待办快照。</param>
+public sealed record TodoUpdatedEvent(TodoSnapshot Snapshot) : AgentStreamEvent;
 
 /// <summary>
 /// 错误事件

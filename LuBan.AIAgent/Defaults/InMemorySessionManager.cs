@@ -142,8 +142,10 @@ public sealed class InMemorySessionManager : ISessionManager
             message.Id = ++_nextMessageId;
             record.Messages.Add(message);
             record.Info.UpdatedAt = DateTime.Now;
-            record.Info.TotalTokens += tokens ?? 0;
-            if (!string.Equals(role, "summary", StringComparison.Ordinal))
+            if (!string.Equals(role, "skill", StringComparison.Ordinal))
+                record.Info.TotalTokens += tokens ?? 0;
+            if (!string.Equals(role, "summary", StringComparison.Ordinal)
+                && !string.Equals(role, "skill", StringComparison.Ordinal))
                 record.Info.MessageCount++;
 
             return Task.FromResult(Clone(message));
@@ -211,10 +213,13 @@ public sealed class InMemorySessionManager : ISessionManager
                 return Task.FromResult(new SessionStats());
 
             var counted = record.Messages
-                .Where(m => !string.Equals(m.Role, "summary", StringComparison.Ordinal))
+                .Where(m => !string.Equals(m.Role, "summary", StringComparison.Ordinal)
+                    && !string.Equals(m.Role, "skill", StringComparison.Ordinal))
                 .ToList();
 
-            var totalTokens = record.Messages.Sum(m => m.Tokens ?? 0);
+            var totalTokens = record.Messages
+                .Where(m => !string.Equals(m.Role, "skill", StringComparison.Ordinal))
+                .Sum(m => m.Tokens ?? 0);
             return Task.FromResult(new SessionStats
             {
                 TotalMessages = counted.Count,
