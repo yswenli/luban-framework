@@ -294,13 +294,37 @@ public class SessionMessage
 }
 
 /// <summary>
-/// 单轮（一次用户输入到助手最终回复）的真实用量明细。
+/// 单个子代理任务在一次回合内的用量明细。
 /// </summary>
+/// <param name="CallId">派发该子代理的 Task 调用标识（编排子代理为节点标识）。</param>
+/// <param name="Name">子代理任务名称（Task 的 description；无名称时为 null）。</param>
 /// <param name="InputTokens">输入 Token 合计（跨多次 LLM 往返累加）。</param>
 /// <param name="CachedInputTokens">输入中命中供应商缓存的 Token。</param>
 /// <param name="ReasoningTokens">思考（reasoning）Token。</param>
 /// <param name="OutputTokens">输出 Token 合计。</param>
+/// <param name="TotalTokens">子代理合计 Token（缺失总额时按输入加输出）。</param>
+/// <param name="RequestCount">子代理的 LLM 请求次数。</param>
+public sealed record SubAgentUsageDetails(
+    string? CallId,
+    string? Name,
+    int InputTokens,
+    int CachedInputTokens,
+    int ReasoningTokens,
+    int OutputTokens,
+    int TotalTokens,
+    int RequestCount);
+
+/// <summary>
+/// 单轮（一次用户输入到助手最终回复）的真实用量明细。
+/// </summary>
+/// <param name="InputTokens">输入 Token 合计（跨多次 LLM 往返累加，含子代理）。</param>
+/// <param name="CachedInputTokens">输入中命中供应商缓存的 Token（含子代理）。</param>
+/// <param name="ReasoningTokens">思考（reasoning）Token（含子代理）。</param>
+/// <param name="OutputTokens">输出 Token 合计（含子代理）。</param>
 /// <param name="CachedOutputTokens">输出中命中缓存的 Token；多数供应商不提供。</param>
+/// <param name="LastInputTokens">最近一次主代理 LLM 请求的输入 Token（当前上下文占用，不含子代理）。</param>
+/// <param name="RequestCount">本轮 LLM 请求次数（主代理与子代理合计）。</param>
+/// <param name="SubAgents">本轮派发过的子代理用量明细；无子代理或旧数据时为 null。</param>
 public sealed record TurnUsageDetails(
     int InputTokens,
     int CachedInputTokens,
@@ -308,7 +332,8 @@ public sealed record TurnUsageDetails(
     int OutputTokens,
     int? CachedOutputTokens = null,
     int LastInputTokens = 0,
-    int RequestCount = 0);
+    int RequestCount = 0,
+    IReadOnlyList<SubAgentUsageDetails>? SubAgents = null);
 
 /// <summary>
 /// 可选能力：持久化单轮用量明细。

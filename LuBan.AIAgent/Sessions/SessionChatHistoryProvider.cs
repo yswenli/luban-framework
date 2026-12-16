@@ -332,6 +332,7 @@ public class SessionChatHistoryProvider : ChatHistoryProvider
             // 明细（输入/缓存/思考/输出）只在存储实现支持时落库；不支持时保持只写合计，避免接口破坏
             if (metrics is not null && _sessionManager is ISessionUsageStore usageStore)
             {
+                var subAgents = metrics.SubAgentUsages;
                 await usageStore.AddMessageWithUsageAsync(
                     sessionId, "assistant", responseText, tokens, thinkingText,
                     attachments: null, toolCalls: toolCallsJson, segments: segmentsJson, durationMs: durationMs,
@@ -341,7 +342,8 @@ public class SessionChatHistoryProvider : ChatHistoryProvider
                         (int)metrics.ReasoningTokens,
                         (int)metrics.OutputTokens,
                         LastInputTokens: (int)metrics.LastInputTokens,
-                        RequestCount: metrics.RequestCount)).ConfigureAwait(false);
+                        RequestCount: metrics.RequestCount,
+                        SubAgents: subAgents.Count > 0 ? subAgents : null)).ConfigureAwait(false);
             }
             else
             {

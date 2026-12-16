@@ -110,7 +110,9 @@ public class SubAgentFactory : ISubAgentExecutor
             toolGroups: resolvedToolGroups,
             systemPrompt: systemPrompt ?? BuildSubAgentSystemPrompt(spec),
             cancellationToken: ct,
-            timingTag: spec.NodeId);
+            timingTag: spec.NodeId,
+            usageCallId: spec.NodeId,
+            usageName: spec.Description);
 
         spec.SessionId = agent.Id;
         return agent;

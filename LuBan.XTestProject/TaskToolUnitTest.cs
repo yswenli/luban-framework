@@ -166,7 +166,7 @@ public class TaskToolUnitTest
         var result = await group.DispatchAsync("做点事");
 
         Assert.IsFalse(result.IsSuccess);
-        StringAssert.Contains(result.Message, "最大工具调用轮次");
+        StringAssert.Contains(result.Message, "最大模型调用轮次");
         StringAssert.Contains(result.Message, "3");
     }
 
@@ -210,7 +210,7 @@ public class TaskToolUnitTest
         });
 
         Assert.AreEqual(1, ex.MaxIterations);
-        StringAssert.Contains(ex.Message, "最大工具调用轮次");
+        StringAssert.Contains(ex.Message, "最大模型调用轮次");
     }
 
     private static ToolPluginRegistry BuildRegistry(params ILuBanToolPlugin[] plugins)

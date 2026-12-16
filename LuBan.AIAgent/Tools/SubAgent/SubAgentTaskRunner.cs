@@ -89,7 +89,7 @@ public sealed class SubAgentTaskRunner : ISubAgentTaskRunner
     /// <remarks>
     /// 进入子代理确认作用域（<c>allowAll: false</c>）：子代理需要写文件时照常弹确认，
     /// 用户拒绝只让该次工具调用失败、不终止主代理回合；授权仍按会话共享。
-    /// 不设置确认来源——现有来源文案固定为「编排节点」，对 Task 子代理会造成误导。
+    /// 确认来源以 Task 子代理标识传入（<c>Origin</c>），宿主确认框据此标注来源，不参与授权判定。
     /// 思考/正文/工具调用/工具结果同时上报到活动出口，宿主界面据此展示子代理在做什么。
     /// </remarks>
     public async System.Threading.Tasks.Task<string> RunAsync(
@@ -100,7 +100,9 @@ public sealed class SubAgentTaskRunner : ISubAgentTaskRunner
             toolGroups: request.ToolGroups,
             systemPrompt: request.SystemPrompt,
             cancellationToken: cancellationToken,
-            maxIterations: request.MaxIterations).ConfigureAwait(false);
+            maxIterations: request.MaxIterations,
+            usageCallId: request.CallId,
+            usageName: request.Origin?.Description).ConfigureAwait(false);
 
         var output = new StringBuilder();
         // 每次调用独立的上报器：同一个 runner 会被并发的 Task 调用共用，状态不能挂在实例上

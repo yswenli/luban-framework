@@ -121,22 +121,33 @@ public class TaskToolGroup
             var runTask = _runner.RunAsync(request, timeoutCts?.Token ?? cancellationToken);
             if (timeoutCts is not null)
             {
-                // 用外部计时竞赛兜底：即使子代理卡在不响应 token 的工具/确认等待里，
-                // Task 调用也能在预算时间内返回，主代理不会被无限期挂住。
-                var timeoutTask = System.Threading.Tasks.Task.Delay(
-                    TimeSpan.FromSeconds(_options.TimeoutSeconds), cancellationToken);
-                if (await System.Threading.Tasks.Task.WhenAny(runTask, timeoutTask).ConfigureAwait(false) != runTask
-                    && !runTask.IsCompleted)
+                try
                 {
-                    timeoutCts.Cancel();
-                    Observe(runTask);
-                    cancellationToken.ThrowIfCancellationRequested();
-                    return ToolResult.Fail<string>(
-                        $"子代理执行超时（{_options.TimeoutSeconds} 秒）已中止。请缩小任务范围、拆分任务或在主会话中继续。");
+                    // 外部计时兜底：即使子代理卡在不响应 token 的工具/确认等待里，
+                    // Task 调用也能在预算时间内返回；WaitAsync 自带计时器会随任务完成释放，不残留长定时器。
+                    result = await runTask.WaitAsync(
+                        TimeSpan.FromSeconds(_options.TimeoutSeconds), cancellationToken).ConfigureAwait(false);
+                }
+                catch (TimeoutException)
+                {
+                    if (runTask.IsCompletedSuccessfully)
+                    {
+                        result = await runTask.ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        timeoutCts.Cancel();
+                        Observe(runTask);
+                        cancellationToken.ThrowIfCancellationRequested();
+                        return ToolResult.Fail<string>(
+                            $"子代理执行超时（{_options.TimeoutSeconds} 秒）已中止。请缩小任务范围、拆分任务或在主会话中继续。");
+                    }
                 }
             }
-
-            result = await runTask.ConfigureAwait(false);
+            else
+            {
+                result = await runTask.ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeoutCts?.IsCancellationRequested == true)
         {
@@ -185,10 +196,6 @@ public class TaskToolGroup
             .ToList();
     }
 
-    /// <summary>
-    /// 构建子代理系统提示词：角色说明 + 工作区路径上下文。
-    /// 子代理不继承父 Agent 系统提示词，缺少路径上下文时会漏传 rootPath/path 参数。
-    /// </summary>
     /// <summary>观察超时后被放弃的后台任务异常，避免未观察异常。</summary>
     private static void Observe(System.Threading.Tasks.Task task)
         => _ = task.ContinueWith(
@@ -223,6 +230,10 @@ public class TaskToolGroup
         return new ToolConfirmationOrigin(Role: role, Description: desc, Kind: ToolConfirmationOrigin.SubAgentKind);
     }
 
+    /// <summary>
+    /// 构建子代理系统提示词：角色说明 + 工作区路径上下文。
+    /// 子代理不继承父 Agent 系统提示词，缺少路径上下文时会漏传 rootPath/path 参数。
+    /// </summary>
     private string BuildSystemPrompt(string? agentType, string? description, int? maxIterations, int timeoutSeconds)
     {
         var root = string.IsNullOrWhiteSpace(_workspaceRoot)

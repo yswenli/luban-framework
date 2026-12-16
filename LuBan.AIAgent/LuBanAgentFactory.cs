@@ -165,6 +165,8 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
     /// <param name="toolGroups">工具组列表，null 表示全部已启用组（不含 opt-in 组）。</param>
     /// <param name="systemPrompt">系统提示词。</param>
     /// <param name="cancellationToken">取消令牌。</param>
+    /// <param name="usageCallId">子代理归属的 Task 调用标识（编排子代理为节点标识）；用于用量明细。</param>
+    /// <param name="usageName">子代理任务名称（Task 的 description）；用于用量明细展示。</param>
     /// <returns>LuBanAgent 实例。</returns>
     public Task<LuBanAgent> CreateSubAgentAsync(
         string? modelName,
@@ -173,7 +175,9 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
         ToolGroupOptions? toolsOptions = null,
         CancellationToken cancellationToken = default,
         string? timingTag = null,
-        int? maxIterations = null)
+        int? maxIterations = null,
+        string? usageCallId = null,
+        string? usageName = null)
     {
         var opts = _options.Value;
         var toolGroupInfos = BuildToolGroups(toolGroups, toolsOptions);
@@ -201,7 +205,11 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
             tools = FlattenTools(toolGroupInfos);
         }
 
-        var functionClient = BuildFunctionClient(tools, opts, modelName, timingTag, deferred: deferredPlanner, maxIterations: maxIterations);
+        // 子代理用量回传：解析当前回合的 TurnMetrics（Scoped），由装饰器在每次模型调用后上报
+        var turnMetrics = _serviceProvider.GetService<Hosting.TurnMetrics>();
+        var functionClient = BuildFunctionClient(
+            tools, opts, modelName, timingTag, deferred: deferredPlanner, maxIterations: maxIterations,
+            usageMetrics: turnMetrics, usageCallId: usageCallId, usageName: usageName);
 
         var agent = new ChatClientAgent(
             functionClient,
@@ -341,6 +349,9 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
     /// <param name="modelName">模型名称（格式 "provider:model"），null 表示默认模型。</param>
     /// <param name="timingTag">计时标签（子代理用）。</param>
     /// <param name="deferred">延迟加载规划器；null 表示不启用。</param>
+    /// <param name="usageMetrics">回合级用量采集器；仅子代理传入，用于回传子代理用量。</param>
+    /// <param name="usageCallId">子代理归属的 Task 调用标识；用于用量明细。</param>
+    /// <param name="usageName">子代理任务名称；用于用量明细展示。</param>
     /// <returns>FunctionInvokingChatClient（启用延迟加载时外层再包一层工具注入器）。</returns>
     private IChatClient BuildFunctionClient(
         List<AITool> tools,
@@ -348,7 +359,10 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
         string? modelName = null,
         string? timingTag = null,
         DeferredToolPlanner? deferred = null,
-        int? maxIterations = null)
+        int? maxIterations = null,
+        Hosting.TurnMetrics? usageMetrics = null,
+        string? usageCallId = null,
+        string? usageName = null)
     {
         IChatClient sanitizedClient = new SanitizingChatClient(
             ChatClientResilience.Wrap(ResolveChatClient(modelName), opts), opts.LoopGuard);
@@ -364,6 +378,12 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
             // 避免达到上限后把空结果当成正常完成返回给主代理。
             sanitizedClient = new SubAgentIterationLimitChatClient(sanitizedClient, maxIterations.Value);
             effectiveMaxIterations = Math.Max(1, maxIterations.Value) + 1;
+        }
+
+        if (usageMetrics is not null)
+        {
+            // 包在 FICC 之内，逐次模型调用捕获用量并上报回合采集器；子代理不经 AgentHost，不会重复计数
+            sanitizedClient = new SubAgentUsageChatClient(sanitizedClient, usageMetrics, usageCallId, usageName);
         }
 
         var loggerFactory = _serviceProvider.GetService<ILoggerFactory>();

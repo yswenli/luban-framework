@@ -35,6 +35,15 @@ public sealed class TurnMetrics
     private long _requestCount;
     private bool _hasUsage;
 
+    /// <summary>回合序号：每次 BeginTurn 递增，用于丢弃上一回合迟到子代理的上报。</summary>
+    private long _turnVersion;
+
+    /// <summary>本轮各子代理的用量明细，按运行标识去重（同为 Task 派发时运行标识唯一）。</summary>
+    private readonly Dictionary<string, SubAgentUsageDetails> _subAgents = new(StringComparer.Ordinal);
+
+    /// <summary>子代理明细的首次出现顺序，保证界面上按派发顺序展示。</summary>
+    private readonly List<string> _subAgentOrder = [];
+
     /// <summary>当前思考区间起点；<see cref="DateTimeOffset.MinValue"/> 表示没有进行中的思考区间。</summary>
     private DateTimeOffset _thinkingStartedAt = DateTimeOffset.MinValue;
 
@@ -86,6 +95,9 @@ public sealed class TurnMetrics
             _lastInputTokens = 0;
             _requestCount = 0;
             _hasUsage = false;
+            _turnVersion++;
+            _subAgents.Clear();
+            _subAgentOrder.Clear();
             IsCancelled = false;
             _thinkingStartedAt = DateTimeOffset.MinValue;
             _thinkingLastAt = DateTimeOffset.MinValue;
@@ -126,6 +138,69 @@ public sealed class TurnMetrics
             _lastInputTokens = input;
             _requestCount++;
             if (total > 0 || input > 0 || output > 0) _hasUsage = true;
+        }
+    }
+
+    /// <summary>当前回合序号；子代理创建时记录该值，上报时用于校验是否仍属同一回合。</summary>
+    public long TurnVersion
+    {
+        get { lock (_gate) return _turnVersion; }
+    }
+
+    /// <summary>
+    /// 上报一次子代理任务的累计用量：既并入本轮合计（输入/缓存/思考/输出/合计/请求次数），
+    /// 也记录子代理明细；同一运行标识重复上报时按增量合并。
+    /// </summary>
+    /// <param name="turnVersion">子代理创建时取得的回合序号；与当前回合不一致则丢弃。</param>
+    /// <param name="runKey">本次子代理运行的唯一标识。</param>
+    /// <param name="usage">该子代理当前的累计用量。</param>
+    /// <remarks>
+    /// 不改写 <see cref="_lastInputTokens"/>：当前上下文占用仍取自主代理最近一次请求。
+    /// </remarks>
+    public void RecordSubAgentUsage(long turnVersion, string runKey, SubAgentUsageDetails usage)
+    {
+        if (string.IsNullOrEmpty(runKey) || usage is null) return;
+
+        lock (_gate)
+        {
+            if (turnVersion != _turnVersion) return;
+
+            _subAgents.TryGetValue(runKey, out var previous);
+            var previousInput = previous?.InputTokens ?? 0;
+            var previousCached = previous?.CachedInputTokens ?? 0;
+            var previousReasoning = previous?.ReasoningTokens ?? 0;
+            var previousOutput = previous?.OutputTokens ?? 0;
+            var previousTotal = previous?.TotalTokens ?? 0;
+            var previousRequests = previous?.RequestCount ?? 0;
+
+            _inputTokens += usage.InputTokens - previousInput;
+            _cachedInputTokens += usage.CachedInputTokens - previousCached;
+            _reasoningTokens += usage.ReasoningTokens - previousReasoning;
+            _outputTokens += usage.OutputTokens - previousOutput;
+            _totalTokens += usage.TotalTokens - previousTotal;
+            _requestCount += usage.RequestCount - previousRequests;
+            if (usage.TotalTokens > 0 || usage.InputTokens > 0 || usage.OutputTokens > 0) _hasUsage = true;
+
+            if (previous is null) _subAgentOrder.Add(runKey);
+            _subAgents[runKey] = usage;
+        }
+    }
+
+    /// <summary>本轮已上报的子代理用量明细（按首次出现顺序）；无子代理时返回空集合。</summary>
+    public IReadOnlyList<SubAgentUsageDetails> SubAgentUsages
+    {
+        get
+        {
+            lock (_gate)
+            {
+                if (_subAgentOrder.Count == 0) return Array.Empty<SubAgentUsageDetails>();
+                var list = new List<SubAgentUsageDetails>(_subAgentOrder.Count);
+                foreach (var key in _subAgentOrder)
+                {
+                    if (_subAgents.TryGetValue(key, out var usage)) list.Add(usage);
+                }
+                return list;
+            }
         }
     }
 
