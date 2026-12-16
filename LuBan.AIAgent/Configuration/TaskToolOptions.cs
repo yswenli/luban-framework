@@ -36,4 +36,22 @@ public class TaskToolOptions
     /// 防止一次派发把主代理的上下文窗口占满。
     /// </summary>
     public int MaxResultCharacters { get; set; } = 20000;
+
+    /// <summary>
+    /// 单次子代理任务允许的最大模型调用轮次（大于 0 生效，默认 50）。
+    /// 超限时中止子代理并返回明确失败信息，避免继承主代理的高上限后长时间空转。
+    /// </summary>
+    public int MaxIterations { get; set; } = 50;
+
+    /// <summary>
+    /// 主代理通过 Task 工具建议 maxIterations 时的服务端硬上限（默认 200）。
+    /// 模型建议值只会被钳制到 [5, 上限] 内，不能突破此上限。
+    /// </summary>
+    public int MaxIterationsCeiling { get; set; } = 200;
+
+    /// <summary>
+    /// 单次子代理任务的最长执行时间（秒，大于 0 生效，默认 1800）。
+    /// 超时会中止子代理及其在途工具调用；0 或负数表示不限制。
+    /// </summary>
+    public int TimeoutSeconds { get; set; } = 1800;
 }

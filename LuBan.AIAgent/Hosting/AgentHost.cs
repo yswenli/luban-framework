@@ -336,7 +336,13 @@ public sealed class AgentHost(
                             pending.ConfirmationId, displayName, arguments, confirmations.TimeoutSeconds,
                             ToolConfirmationContext.CurrentOrigin,
                             ToolInvocationRegistry.CurrentCallId));
-                        return await confirmations.WaitAsync(pending, token).ConfigureAwait(false);
+                        var result = await confirmations.WaitAsync(pending, token).ConfigureAwait(false);
+                        if (token.IsCancellationRequested)
+                        {
+                            // 子代理超时/回合取消：主动通知宿主关闭已弹出的确认框，避免留下过期弹窗
+                            channel.Writer.TryWrite(new ToolConfirmationCancelledEvent(pending.ConfirmationId));
+                        }
+                        return result;
                     }
                 };
             }

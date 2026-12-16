@@ -407,6 +407,53 @@ public class AgentApiErrorUnitTest
     }
 
     [TestMethod]
+    public async Task Resilient_Streaming_EmptyStream_RetriesBeforeGivingUp()
+    {
+        var inner = new ScriptedStreamClient();
+        inner.Enqueue(text: null, fail: null); // 异常空流：无内容、无 finish_reason、无 usage
+        inner.Enqueue(text: "hello", fail: null);
+        var options = new LuBanAgentOptions
+        {
+            ApiRetry = new ApiRetryOptions { MaxAttempts = 3, BaseDelayMs = 1, BackoffFactor = 1 }
+        };
+
+        var client = new ResilientChatClient(inner, options);
+        var collected = new List<string>();
+        await foreach (var update in client.GetStreamingResponseAsync(new[] { new ChatMessage(ChatRole.User, "hi") }))
+        {
+            collected.Add(update.Text ?? string.Empty);
+        }
+
+        Assert.AreEqual(2, inner.Calls);
+        Assert.AreEqual("hello", string.Concat(collected));
+    }
+
+    [TestMethod]
+    public async Task Resilient_Streaming_EmptyStreamExhausted_ThrowsEmptyStreamError()
+    {
+        var inner = new ScriptedStreamClient();
+        inner.Enqueue(text: null, fail: null);
+        inner.Enqueue(text: null, fail: null);
+        inner.Enqueue(text: null, fail: null);
+        var options = new LuBanAgentOptions
+        {
+            ApiRetry = new ApiRetryOptions { MaxAttempts = 3, BaseDelayMs = 1, BackoffFactor = 1 }
+        };
+
+        var client = new ResilientChatClient(inner, options);
+        var thrown = await Assert.ThrowsExactlyAsync<AgentApiException>(async () =>
+        {
+            await foreach (var _ in client.GetStreamingResponseAsync(new[] { new ChatMessage(ChatRole.User, "hi") }))
+            {
+            }
+        });
+
+        Assert.AreEqual(AgentApiErrorCategory.ServerError, thrown.Error.Category);
+        StringAssert.Contains(thrown.Error.FriendlyMessage, "没有返回任何内容");
+        Assert.AreEqual(3, inner.Calls);
+    }
+
+    [TestMethod]
     public async Task Resilient_Streaming_AfterFirstToken_ThrowsStreamInterrupted()
     {
         var inner = new ScriptedStreamClient();

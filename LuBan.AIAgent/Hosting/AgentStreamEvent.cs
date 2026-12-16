@@ -153,6 +153,12 @@ public sealed record ToolConfirmationRequestedEvent(
     string? CallId = null) : AgentStreamEvent;
 
 /// <summary>
+/// 已发出的工具确认请求被取消（如子代理超时/回合取消），宿主据此关闭确认弹窗并释放等待。
+/// </summary>
+/// <param name="ConfirmationId">被取消的确认标识。</param>
+public sealed record ToolConfirmationCancelledEvent(string ConfirmationId) : AgentStreamEvent;
+
+/// <summary>
 /// Agent 向用户提问（要求作答而非授权）。Web 经 SSE 下发，前端另调 HTTP 接口回结果。
 /// </summary>
 /// <param name="QuestionId">本次提问标识（框架生成）。</param>

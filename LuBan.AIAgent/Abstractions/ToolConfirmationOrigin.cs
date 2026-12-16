@@ -24,20 +24,25 @@ namespace LuBan.AIAgent.Abstractions;
 
 /// <summary>
 /// 工具确认请求的来源信息。主代理发起的确认没有来源（<c>null</c>）；
-/// 编排子代理发起时携带节点标识、角色与描述，供宿主确认 UI 标注来源。
+/// 编排子代理或 Task 子代理发起时携带来源类型、节点标识、角色与描述，供宿主确认 UI 标注来源。
 /// </summary>
 /// <remarks>
 /// 来源<b>仅用于展示</b>，不参与授权判定：授权仍按工具名与路径在会话内共享。
 /// 该信息也不会写入工具参数，避免污染工具入参与模型上下文。
 /// </remarks>
 /// <param name="NodeId">编排节点标识（对应 <c>TaskNode.Id</c>）；主代理为 null。</param>
-/// <param name="Role">节点角色名（对应 <c>TaskNode.Role</c>）；未指定时为 null。</param>
-/// <param name="Description">节点描述（对应 <c>TaskNode.Description</c>）；无描述时为 null。</param>
+/// <param name="Role">节点角色名/子代理类型；未指定时为 null。</param>
+/// <param name="Description">节点或子任务描述；无描述时为 null。</param>
+/// <param name="Kind">来源类型：<c>null</c> 表示编排节点，<see cref="SubAgentKind"/> 表示 Task 派发的子代理。</param>
 public sealed record ToolConfirmationOrigin(
     string? NodeId = null,
     string? Role = null,
-    string? Description = null)
+    string? Description = null,
+    string? Kind = null)
 {
+    /// <summary>Task 工具派发的独立子代理来源类型。</summary>
+    public const string SubAgentKind = "subagent";
+
     /// <summary>
     /// 生成展示用来源文案（如「编排节点 build（角色 coder）：生成构建脚本」）。
     /// </summary>
@@ -51,8 +56,11 @@ public sealed record ToolConfirmationOrigin(
             return null;
         }
 
-        var builder = new StringBuilder("编排节点 ");
-        builder.Append(string.IsNullOrWhiteSpace(NodeId) ? "（未命名）" : NodeId);
+        var builder = new StringBuilder(Kind == SubAgentKind ? "子代理 " : "编排节点 ");
+        if (Kind != SubAgentKind)
+        {
+            builder.Append(string.IsNullOrWhiteSpace(NodeId) ? "（未命名）" : NodeId);
+        }
         if (!string.IsNullOrWhiteSpace(Role))
         {
             builder.Append("（角色 ").Append(Role).Append('）');

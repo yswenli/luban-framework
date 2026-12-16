@@ -94,6 +94,8 @@ public class ResilientChatClient : IChatClient
         for (var attempt = 1; ; attempt++)
         {
             var yieldedAny = false;
+            var sawMeaningfulContent = false;
+            var sawFinishReason = false;
             var completed = false;
             var consecutiveEnumeratorOutOfRange = 0;
             Exception? failure = null;
@@ -126,19 +128,38 @@ public class ResilientChatClient : IChatClient
                         break;
 
                     consecutiveEnumeratorOutOfRange = 0;
+                    var current = enumerator.Current;
+                    if (current.FinishReason is not null)
+                        sawFinishReason = true;
+                    if (HasMeaningfulContent(current))
+                        sawMeaningfulContent = true;
                     yieldedAny = true;
-                    yield return enumerator.Current;
+                    yield return current;
                 }
             }
 
-            if (completed || failure is null)
+            if (completed && failure is null)
+            {
+                // 上游可能返回空流（无正文/工具调用，也无 finish_reason/usage）；
+                // 这属于异常终止，按瞬时错误重试，不能静默当作正常完成。
+                if (!sawMeaningfulContent && !sawFinishReason)
+                {
+                    failure = new AgentApiException(ApiErrorClassifier.CreateEmptyStream());
+                }
+                else
+                {
+                    yield break;
+                }
+            }
+
+            if (failure is null)
                 yield break;
 
             var info = ApiErrorClassifier.Classify(failure, cancellationToken.IsCancellationRequested);
             if (info.Category == AgentApiErrorCategory.Canceled)
                 throw failure;
 
-            if (yieldedAny)
+            if (yieldedAny && (sawMeaningfulContent || sawFinishReason))
             {
                 Logger.Error("LLM 流式中断", failure, info.Category.ToString());
                 throw new AgentApiException(ApiErrorClassifier.CreateStreamInterrupted(info.StatusCode, info.ErrorCode), failure);
@@ -165,6 +186,27 @@ public class ResilientChatClient : IChatClient
     {
         _inner.Dispose();
         GC.SuppressFinalize(this);
+    }
+
+    /// <summary>判断单条流更新是否携带了有效正文、思考、工具调用或非空非 usage 内容。</summary>
+    private static bool HasMeaningfulContent(ChatResponseUpdate update)
+    {
+        foreach (var content in update.Contents)
+        {
+            switch (content)
+            {
+                case UsageContent:
+                    continue;
+                case TextContent text when string.IsNullOrWhiteSpace(text.Text):
+                    continue;
+                case TextReasoningContent reasoning when string.IsNullOrWhiteSpace(reasoning.Text):
+                    continue;
+                default:
+                    return true;
+            }
+        }
+
+        return false;
     }
 
     private TimeSpan GetDelay(int attempt, Exception ex, ApiRetryOptions retryOptions)

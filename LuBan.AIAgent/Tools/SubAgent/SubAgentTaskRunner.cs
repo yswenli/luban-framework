@@ -44,6 +44,12 @@ public sealed class TaskSubAgentRequest
 
     /// <summary>派发该子代理的 Task 工具调用标识；用于把活动归到界面上对应的那一行。</summary>
     public string CallId { get; init; } = "";
+
+    /// <summary>本次子代理任务允许的最大模型调用轮次；null 表示沿用宿主配置。</summary>
+    public int? MaxIterations { get; init; }
+
+    /// <summary>确认来源（Task 子代理标识与任务描述）；仅用于宿主确认 UI 标注。</summary>
+    public ToolConfirmationOrigin? Origin { get; init; }
 }
 
 /// <summary>
@@ -93,52 +99,62 @@ public sealed class SubAgentTaskRunner : ISubAgentTaskRunner
             modelName: request.ModelName,
             toolGroups: request.ToolGroups,
             systemPrompt: request.SystemPrompt,
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+            cancellationToken: cancellationToken,
+            maxIterations: request.MaxIterations).ConfigureAwait(false);
 
         var output = new StringBuilder();
         // 每次调用独立的上报器：同一个 runner 会被并发的 Task 调用共用，状态不能挂在实例上
         var reporter = new ActivityReporter(_activitySink, request.CallId);
-        using (ToolConfirmationContext.EnterSubAgentScope(allowAll: false))
+        try
         {
-            await foreach (var update in agent
-                .RunStreamingAsync(request.Prompt, cancellationToken)
-                .ConfigureAwait(false))
+            using (ToolConfirmationContext.EnterSubAgentScope(
+                       allowAll: false,
+                       origin: request.Origin,
+                       cancellationToken: cancellationToken))
             {
-                if (update.Contents is null) continue;
-                foreach (var content in update.Contents)
+                await foreach (var update in agent
+                    .RunStreamingAsync(request.Prompt, cancellationToken)
+                    .ConfigureAwait(false))
                 {
-                    switch (content)
+                    if (update.Contents is null) continue;
+                    foreach (var content in update.Contents)
                     {
-                        case TextReasoningContent reasoning when !string.IsNullOrEmpty(reasoning.Text):
-                            reporter.Thinking(reasoning.Text);
-                            break;
+                        switch (content)
+                        {
+                            case TextReasoningContent reasoning when !string.IsNullOrEmpty(reasoning.Text):
+                                reporter.Thinking(reasoning.Text);
+                                break;
 
-                        case FunctionCallContent call:
-                            reporter.ToolCall(
-                                call.Name,
-                                SubAgentFactory.SummarizeArguments(call.Arguments),
-                                call.CallId);
-                            break;
+                            case FunctionCallContent call:
+                                reporter.ToolCall(
+                                    call.Name,
+                                    SubAgentFactory.SummarizeArguments(call.Arguments),
+                                    call.CallId);
+                                break;
 
-                        case FunctionResultContent result:
-                            reporter.ToolResult(
-                                result.Exception is not null
-                                    ? $"❌ {result.Exception.Message}"
-                                    : SubAgentFactory.SummarizeResult(result.Result),
-                                result.CallId);
-                            break;
+                            case FunctionResultContent result:
+                                reporter.ToolResult(
+                                    result.Exception is not null
+                                        ? $"❌ {result.Exception.Message}"
+                                        : SubAgentFactory.SummarizeResult(result.Result),
+                                    result.CallId);
+                                break;
 
-                        case TextContent text when !string.IsNullOrEmpty(text.Text):
-                            output.Append(text.Text);
-                            reporter.Text(text.Text);
-                            break;
+                            case TextContent text when !string.IsNullOrEmpty(text.Text):
+                                output.Append(text.Text);
+                                reporter.Text(text.Text);
+                                break;
+                        }
                     }
                 }
             }
         }
+        finally
+        {
+            // 正常结束、超时、预算超限或取消都要把最后一段缓冲吐出去，界面内容才与子代理实际产出一致
+            reporter.Flush();
+        }
 
-        // 收尾把最后一段缓冲也吐出去，界面拿到的内容才与子代理实际产出一致
-        reporter.Flush();
         return output.ToString().Trim();
     }
 

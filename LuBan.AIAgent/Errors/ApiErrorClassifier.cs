@@ -68,6 +68,9 @@ public static class ApiErrorClassifier
     private const string StreamInterruptedMessage =
         "响应中断：连接在输出过程中断开，以上内容可能不完整。请重新提问。";
 
+    private const string EmptyStreamMessage =
+        "模型响应异常：流已结束但没有返回任何内容，请稍后重试。";
+
     private const string ContentFilteredMessage =
         "内容被风控拦截（非系统故障）：请调整措辞后重新提问。";
 
@@ -219,6 +222,14 @@ public static class ApiErrorClassifier
     /// <returns>分类结果。</returns>
     public static AgentApiErrorInfo CreateStreamInterrupted(int? status = null, string? errorCode = null)
         => new(AgentApiErrorCategory.StreamInterrupted, status, errorCode, StreamInterruptedMessage, false);
+
+    /// <summary>
+    /// 构造「空流」分类结果：流正常结束但既无有效内容也无 finish_reason/usage，
+    /// 属于可重试的上游异常，不能当成正常完成。
+    /// </summary>
+    /// <returns>分类结果（可重试）。</returns>
+    public static AgentApiErrorInfo CreateEmptyStream()
+        => new(AgentApiErrorCategory.ServerError, null, "empty_stream", EmptyStreamMessage, true);
 
     /// <summary>
     /// 计算第 N 次重试前的等待时长：优先遵循 Retry-After，否则指数退避 + ±20% 抖动；

@@ -102,6 +102,117 @@ public class TaskToolUnitTest
         StringAssert.Contains(result.Message, "没有返回任何文本结果");
     }
 
+    [TestMethod]
+    public async System.Threading.Tasks.Task DispatchAsync_PassesMaxIterationsToRunner()
+    {
+        var runner = new RecordingRunner("ok");
+        var options = new TaskToolOptions { MaxIterations = 7, TimeoutSeconds = 0 };
+        var group = new TaskToolGroup(runner, BuildRegistry(new FakePlugin("filesystem")), options);
+
+        var result = await group.DispatchAsync("做点事");
+
+        Assert.IsTrue(result.IsSuccess);
+        Assert.AreEqual((int?)7, runner.LastRequest!.MaxIterations);
+    }
+
+    [TestMethod]
+    public async System.Threading.Tasks.Task DispatchAsync_ModelSuggestedMaxIterations_IsClamped()
+    {
+        var runner = new RecordingRunner("ok");
+        var options = new TaskToolOptions
+        {
+            MaxIterations = 17,
+            MaxIterationsCeiling = 100,
+            TimeoutSeconds = 0
+        };
+        var group = new TaskToolGroup(runner, BuildRegistry(new FakePlugin("filesystem")), options);
+
+        await group.DispatchAsync("做点事", maxIterations: 1);
+        Assert.AreEqual((int?)5, runner.LastRequest!.MaxIterations, "低于下限应钳制到 5");
+
+        await group.DispatchAsync("做点事", maxIterations: 500);
+        Assert.AreEqual((int?)100, runner.LastRequest!.MaxIterations, "高于上限应按配置上限钳制");
+
+        await group.DispatchAsync("做点事", maxIterations: 0);
+        Assert.AreEqual((int?)17, runner.LastRequest!.MaxIterations, "非正数应回退宿主默认值");
+
+        await group.DispatchAsync("做点事", maxIterations: 30);
+        Assert.AreEqual((int?)30, runner.LastRequest!.MaxIterations, "范围内的建议值应原样采用");
+    }
+
+    [TestMethod]
+    public async System.Threading.Tasks.Task DispatchAsync_PassesSubAgentOrigin()
+    {
+        var runner = new RecordingRunner("ok");
+        var group = new TaskToolGroup(runner, BuildRegistry(new FakePlugin("filesystem")), new TaskToolOptions());
+
+        var result = await group.DispatchAsync("做点事", description: "清单检查", agentType: "reviewer");
+
+        Assert.IsTrue(result.IsSuccess);
+        var origin = runner.LastRequest!.Origin;
+        Assert.IsNotNull(origin);
+        Assert.AreEqual(ToolConfirmationOrigin.SubAgentKind, origin.Kind);
+        Assert.AreEqual("reviewer", origin.Role);
+        Assert.AreEqual("清单检查", origin.Description);
+        StringAssert.Contains(runner.LastRequest.SystemPrompt, "本次任务预算");
+    }
+
+    [TestMethod]
+    public async System.Threading.Tasks.Task DispatchAsync_BudgetExceeded_ReturnsReadableFailure()
+    {
+        var runner = new DelegatingRunner(_ => throw new SubAgentBudgetExceededException(3));
+        var group = new TaskToolGroup(runner, BuildRegistry(new FakePlugin("filesystem")), new TaskToolOptions());
+
+        var result = await group.DispatchAsync("做点事");
+
+        Assert.IsFalse(result.IsSuccess);
+        StringAssert.Contains(result.Message, "最大工具调用轮次");
+        StringAssert.Contains(result.Message, "3");
+    }
+
+    [TestMethod]
+    public async System.Threading.Tasks.Task DispatchAsync_Timeout_ReturnsReadableFailure()
+    {
+        var runner = new DelegatingRunner(async _ =>
+        {
+            // 模拟卡在不响应取消令牌的工具/确认等待里的子代理；Task 仍应按预算超时返回
+            await System.Threading.Tasks.Task.Delay(TimeSpan.FromSeconds(10));
+            return "never";
+        });
+        var options = new TaskToolOptions { TimeoutSeconds = 1 };
+        var group = new TaskToolGroup(runner, BuildRegistry(new FakePlugin("filesystem")), options);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+
+        var result = await group.DispatchAsync("做点事");
+
+        Assert.IsFalse(result.IsSuccess);
+        StringAssert.Contains(result.Message, "超时");
+        Assert.IsTrue(sw.ElapsedMilliseconds < 5000, $"超时后应及时返回，实际 {sw.ElapsedMilliseconds}ms");
+    }
+
+    [TestMethod]
+    public async System.Threading.Tasks.Task IterationLimitChatClient_ExceedingBudget_ThrowsBudgetExceeded()
+    {
+        var inner = new ScriptedStreamClient();
+        inner.Enqueue("a", null);
+        inner.Enqueue("b", null);
+        var client = new SubAgentIterationLimitChatClient(inner, maxIterations: 1);
+
+        await foreach (var _ in client.GetStreamingResponseAsync(new[] { new ChatMessage(ChatRole.User, "hi") }))
+        {
+        }
+
+        var ex = await Assert.ThrowsExactlyAsync<SubAgentBudgetExceededException>(async () =>
+        {
+            await foreach (var _ in client.GetStreamingResponseAsync(new[] { new ChatMessage(ChatRole.User, "hi") }))
+            {
+            }
+        });
+
+        Assert.AreEqual(1, ex.MaxIterations);
+        StringAssert.Contains(ex.Message, "最大工具调用轮次");
+    }
+
     private static ToolPluginRegistry BuildRegistry(params ILuBanToolPlugin[] plugins)
         => new(plugins, Microsoft.Extensions.Options.Options.Create(new LuBanAgentOptions()));
 
@@ -115,6 +226,13 @@ public class TaskToolUnitTest
             LastRequest = request;
             return System.Threading.Tasks.Task.FromResult(output ?? "");
         }
+    }
+
+    private sealed class DelegatingRunner(Func<CancellationToken, System.Threading.Tasks.Task<string>> run) : ISubAgentTaskRunner
+    {
+        public System.Threading.Tasks.Task<string> RunAsync(
+            TaskSubAgentRequest request, CancellationToken cancellationToken = default)
+            => run(cancellationToken);
     }
 
     private sealed class FakePlugin(string groupName, bool isOptIn = false) : ILuBanToolPlugin

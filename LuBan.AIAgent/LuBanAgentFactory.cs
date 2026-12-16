@@ -27,6 +27,7 @@
 *描述：提取共享逻辑，新增 CreateSubAgentAsync
 *
 *****************************************************************************/
+using LuBan.AIAgent.Tools.SubAgent;
 using LuBan.AIAgent.Tools.Todo;
 namespace LuBan.AIAgent;
 
@@ -171,12 +172,36 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
         string systemPrompt,
         ToolGroupOptions? toolsOptions = null,
         CancellationToken cancellationToken = default,
-        string? timingTag = null)
+        string? timingTag = null,
+        int? maxIterations = null)
     {
         var opts = _options.Value;
-        var tools = BuildTools(toolGroups, toolsOptions);
+        var toolGroupInfos = BuildToolGroups(toolGroups, toolsOptions);
 
-        var functionClient = BuildFunctionClient(tools, opts, modelName, timingTag);
+        // 子代理与主代理一致启用工具延迟加载：先给核心工具 + search_tools/load_tools，
+        // 其余按需加载，避免把全部 80+ 工具 schema 常驻每轮请求并诱发无关探索。
+        DeferredToolPlanner? deferredPlanner = null;
+        List<AITool> tools;
+        if (opts.DeferredTools.Enabled)
+        {
+            deferredPlanner = new DeferredToolPlanner(toolGroupInfos, opts.DeferredTools);
+            if (deferredPlanner.IsActive)
+            {
+                systemPrompt = deferredPlanner.AppendCatalog(systemPrompt);
+                tools = deferredPlanner.InitialTools.ToList();
+            }
+            else
+            {
+                deferredPlanner = null;
+                tools = FlattenTools(toolGroupInfos);
+            }
+        }
+        else
+        {
+            tools = FlattenTools(toolGroupInfos);
+        }
+
+        var functionClient = BuildFunctionClient(tools, opts, modelName, timingTag, deferred: deferredPlanner, maxIterations: maxIterations);
 
         var agent = new ChatClientAgent(
             functionClient,
@@ -322,7 +347,8 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
         LuBanAgentOptions opts,
         string? modelName = null,
         string? timingTag = null,
-        DeferredToolPlanner? deferred = null)
+        DeferredToolPlanner? deferred = null,
+        int? maxIterations = null)
     {
         IChatClient sanitizedClient = new SanitizingChatClient(
             ChatClientResilience.Wrap(ResolveChatClient(modelName), opts), opts.LoopGuard);
@@ -330,10 +356,20 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
         {
             sanitizedClient = new TimingChatClient(sanitizedClient, timingTag);
         }
+
+        var effectiveMaxIterations = Math.Max(1, opts.MaxToolLoopIterations);
+        if (maxIterations is > 0)
+        {
+            // 预算守卫先于 FunctionInvokingChatClient 的静默停止触发，超限时明确抛出异常，
+            // 避免达到上限后把空结果当成正常完成返回给主代理。
+            sanitizedClient = new SubAgentIterationLimitChatClient(sanitizedClient, maxIterations.Value);
+            effectiveMaxIterations = Math.Max(1, maxIterations.Value) + 1;
+        }
+
         var loggerFactory = _serviceProvider.GetService<ILoggerFactory>();
         var client = new FunctionInvokingChatClient(sanitizedClient, loggerFactory, _serviceProvider)
         {
-            MaximumIterationsPerRequest = Math.Max(1, opts.MaxToolLoopIterations),
+            MaximumIterationsPerRequest = effectiveMaxIterations,
             // 同轮多工具并发：默认关闭保持串行；Web 宿主开启后并行的多个 Task 子代理才会真正同时推进。
             // 文件系统/脚本/Git 由 ToolConcurrencyGate 按工作区额外串行，不受此开关放开。
             AllowConcurrentInvocation = opts.ConcurrentToolInvocation

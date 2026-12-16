@@ -23,6 +23,7 @@
 
 using System.ComponentModel;
 using System.Text;
+using LuBan.AIAgent.Errors;
 
 namespace LuBan.AIAgent.Tools.SubAgent;
 
@@ -74,14 +75,16 @@ public class TaskToolGroup
     /// <param name="description">任务短标题，仅用于提示词与时间线展示。</param>
     /// <param name="agentType">子代理类型/角色说明，仅用于提示词；可为空。</param>
     /// <param name="modelName">子代理模型（provider:model）；省略沿用默认模型。</param>
+    /// <param name="maxIterations">可选的模型调用轮次预算；省略用宿主默认值，传值会被钳制到 [5, 上限]。</param>
     /// <param name="cancellationToken">取消令牌；取消会中止子代理及其在途工具调用。</param>
     /// <returns>子代理最终文本结果。</returns>
-    [Description("把一个独立子任务派发给上下文隔离的子代理执行，并返回其最终结果。子代理看不到当前会话历史：prompt 必须自包含（背景、目标、约束、期望产出）。适合拆分并行研究与实现任务；同一任务里连续的小步不要逐条派发。")]
+    [Description("把一个独立子任务派发给上下文隔离的子代理执行，并返回其最终结果。子代理看不到当前会话历史：prompt 必须自包含（背景、目标、约束、期望产出）。适合拆分并行研究与实现任务；同一任务里连续的小步不要逐条派发。子代理有独立的模型调用轮次与超时预算，任务描述要明确范围与产出，避免开放式探索。")]
     public async System.Threading.Tasks.Task<ToolResult<string>> DispatchAsync(
         [Description("交给子代理的完整任务描述：背景、目标、约束、期望产出，必须自包含，不能假设子代理看过当前对话")] string prompt,
         [Description("任务短标题（3-12 字，用于时间线与日志展示）")] string? description = null,
         [Description("可选的子代理类型/角色（如 general-purpose、implementer、reviewer），仅影响提示词与展示")] string? agentType = null,
         [Description("可选的子代理模型名（provider:model）；省略则沿用当前默认模型")] string? modelName = null,
+        [Description("可选：本任务允许的模型调用轮次预算（同一次响应内并行多个工具算一轮），不传用宿主默认值；服务端钳制到 5~上限（默认上限 200）。仅对任务复杂度有把握时填写")] int? maxIterations = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(prompt))
@@ -91,17 +94,69 @@ public class TaskToolGroup
         }
 
         var groups = ResolveToolGroups();
+        var effectiveMaxIterations = ResolveMaxIterations(maxIterations);
         var request = new TaskSubAgentRequest
         {
             Prompt = prompt,
-            SystemPrompt = BuildSystemPrompt(agentType, description),
+            SystemPrompt = BuildSystemPrompt(agentType, description, effectiveMaxIterations, _options.TimeoutSeconds),
             ModelName = string.IsNullOrWhiteSpace(modelName) ? null : modelName.Trim(),
             ToolGroups = groups,
             // 子代理活动按「派发它的那次 Task 调用」归组：宿主界面据此把活动挂到对应行上
-            CallId = ToolInvocationRegistry.CurrentCallId ?? ""
+            CallId = ToolInvocationRegistry.CurrentCallId ?? "",
+            MaxIterations = effectiveMaxIterations,
+            Origin = BuildOrigin(agentType, description, prompt)
         };
 
-        var result = await _runner.RunAsync(request, cancellationToken).ConfigureAwait(false);
+        string result;
+        using var timeoutCts = _options.TimeoutSeconds > 0
+            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
+            : null;
+        if (timeoutCts is not null)
+        {
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(_options.TimeoutSeconds));
+        }
+
+        try
+        {
+            var runTask = _runner.RunAsync(request, timeoutCts?.Token ?? cancellationToken);
+            if (timeoutCts is not null)
+            {
+                // 用外部计时竞赛兜底：即使子代理卡在不响应 token 的工具/确认等待里，
+                // Task 调用也能在预算时间内返回，主代理不会被无限期挂住。
+                var timeoutTask = System.Threading.Tasks.Task.Delay(
+                    TimeSpan.FromSeconds(_options.TimeoutSeconds), cancellationToken);
+                if (await System.Threading.Tasks.Task.WhenAny(runTask, timeoutTask).ConfigureAwait(false) != runTask
+                    && !runTask.IsCompleted)
+                {
+                    timeoutCts.Cancel();
+                    Observe(runTask);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return ToolResult.Fail<string>(
+                        $"子代理执行超时（{_options.TimeoutSeconds} 秒）已中止。请缩小任务范围、拆分任务或在主会话中继续。");
+                }
+            }
+
+            result = await runTask.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeoutCts?.IsCancellationRequested == true)
+        {
+            return ToolResult.Fail<string>(
+                $"子代理执行超时（{_options.TimeoutSeconds} 秒）已中止。请缩小任务范围、拆分任务或在主会话中继续。");
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested && timeoutCts?.IsCancellationRequested == true)
+        {
+            return ToolResult.Fail<string>(
+                $"子代理执行超时（{_options.TimeoutSeconds} 秒）已中止。请缩小任务范围、拆分任务或在主会话中继续。");
+        }
+        catch (SubAgentBudgetExceededException ex)
+        {
+            return ToolResult.Fail<string>(ex.Message);
+        }
+        catch (AgentApiException ex)
+        {
+            return ToolResult.Fail<string>($"子代理执行失败：{ex.Error.FriendlyMessage}");
+        }
+
         if (string.IsNullOrWhiteSpace(result))
         {
             return ToolResult.Fail<string>(
@@ -134,7 +189,41 @@ public class TaskToolGroup
     /// 构建子代理系统提示词：角色说明 + 工作区路径上下文。
     /// 子代理不继承父 Agent 系统提示词，缺少路径上下文时会漏传 rootPath/path 参数。
     /// </summary>
-    private string BuildSystemPrompt(string? agentType, string? description)
+    /// <summary>观察超时后被放弃的后台任务异常，避免未观察异常。</summary>
+    private static void Observe(System.Threading.Tasks.Task task)
+        => _ = task.ContinueWith(
+            static t => _ = t.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+
+    /// <summary>解析生效的模型调用轮次预算：未传或非正数回退配置默认值；传了则钳制到 [5, 上限]。</summary>
+    private int? ResolveMaxIterations(int? requested)
+    {
+        var configured = _options.MaxIterations > 0 ? _options.MaxIterations : (int?)null;
+        if (requested is not > 0)
+            return configured;
+
+        const int floor = 5;
+        var ceiling = _options.MaxIterationsCeiling > 0 ? _options.MaxIterationsCeiling : 200;
+        return Math.Clamp(requested.Value, floor, Math.Max(floor, ceiling));
+    }
+
+    /// <summary>构建 Task 子代理的确认来源（仅用于宿主确认 UI 标注，不参与授权判定）。</summary>
+    private static ToolConfirmationOrigin? BuildOrigin(string? agentType, string? description, string prompt)
+    {
+        var role = string.IsNullOrWhiteSpace(agentType) ? null : agentType.Trim();
+        var desc = string.IsNullOrWhiteSpace(description) ? null : description.Trim();
+        if (desc is null)
+        {
+            // 没有任务短标题时用任务描述开头兜底，避免确认框只显示「来自子代理」却不知道是哪个
+            var compact = prompt.Replace('\r', ' ').Replace('\n', ' ').Trim();
+            desc = compact.Length <= 40 ? compact : compact[..40] + "…";
+        }
+        return new ToolConfirmationOrigin(Role: role, Description: desc, Kind: ToolConfirmationOrigin.SubAgentKind);
+    }
+
+    private string BuildSystemPrompt(string? agentType, string? description, int? maxIterations, int timeoutSeconds)
     {
         var root = string.IsNullOrWhiteSpace(_workspaceRoot)
             ? Environment.CurrentDirectory
@@ -143,6 +232,15 @@ public class TaskToolGroup
         var builder = new StringBuilder();
         builder.AppendLine("你是主代理委派的一次性子代理，只能看到本条任务描述，看不到主代理与用户的对话历史。");
         builder.AppendLine("请专注把这次委派的任务做完：自行判断、自行使用工具推进，不要讨论与任务无关的内容。");
+        builder.AppendLine("这是有轮次与时间预算的窄任务：只做任务描述明确要求的事，不要把任务扩展成对代码库的全面核查或重写；达到预算前若已足以作答，立即输出结论和未决问题。");
+        if (maxIterations is > 0 || timeoutSeconds > 0)
+        {
+            var budget = new List<string>();
+            if (maxIterations is > 0) budget.Add($"最多 {maxIterations} 轮模型调用（同一次响应内并行多个工具算一轮）");
+            if (timeoutSeconds > 0) budget.Add($"总时长不超过 {timeoutSeconds} 秒");
+            builder.AppendLine($"本次任务预算：{string.Join("、", budget)}；超出预算会被中止，请优先直接给出结论。");
+        }
+        builder.AppendLine("任务描述限定只读某个文档或范围时，不要额外读代码、运行脚本或加载无关工具。");
         builder.AppendLine("只有确实需要用户拍板时才调用 AskUserQuestion；其余情况直接执行。");
         builder.AppendLine("完成后用简洁中文给出结果：做了什么、关键证据（文件路径 / 命令输出摘要）、遗留问题或风险。");
         builder.AppendLine("除非任务明确要求，不要提交代码，也不要执行不可撤销的破坏性操作。");

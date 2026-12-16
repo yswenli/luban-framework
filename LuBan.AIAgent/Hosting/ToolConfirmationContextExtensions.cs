@@ -104,7 +104,10 @@ public static class ToolConfirmationContextExtensions
         context.PolicyGuard = policyGuard;
         context.Callback = confirmCallback is null
             ? null
-            : (toolName, args) => confirmCallback(toolName, args, cancellationToken);
+            : (toolName, args) => confirmCallback(
+                toolName,
+                args,
+                ToolConfirmationContext.ResolveEffectiveCancellationToken(cancellationToken));
         context.OnPlannedAction = onPlannedAction;
         context.OnUserDenied = onUserDenied;
         context.AskQuestions = askCallback;

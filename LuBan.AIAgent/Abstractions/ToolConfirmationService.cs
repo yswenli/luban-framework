@@ -356,6 +356,21 @@ public class ToolConfirmationContext
 
     private static readonly AsyncLocal<ToolConfirmationOrigin?> OriginInScope = new();
 
+    /// <summary>当前调用链子代理作用域的取消令牌（Task 超时/取消时触发），用于打断授权等待。</summary>
+    private static readonly AsyncLocal<CancellationToken> SubAgentCancellationInScope = new();
+
+    /// <summary>
+    /// 解析本次工具确认应使用的取消令牌：处于子代理作用域且带令牌时用子代理令牌（已链接主回合取消），
+    /// 否则退回主回合令牌。保证子代理超时后授权等待能及时结束，不遗留过期弹窗或占用交互门。
+    /// </summary>
+    /// <param name="fallback">主回合取消令牌。</param>
+    /// <returns>生效的取消令牌。</returns>
+    internal static CancellationToken ResolveEffectiveCancellationToken(CancellationToken fallback)
+    {
+        var scoped = SubAgentCancellationInScope.Value;
+        return scoped.CanBeCanceled ? scoped : fallback;
+    }
+
     /// <summary>
     /// 当前调用链的确认来源（编排子代理节点）；主代理为 <c>null</c>。
     /// 宿主在确认回调内读取并展示，仅用于 UI 标注来源，不参与授权判定。
@@ -384,26 +399,29 @@ public class ToolConfirmationContext
     public static IDisposable EnterSubAgentScope() => EnterSubAgentScope(allowAll: false);
 
     /// <summary>
-    /// 进入子代理执行作用域，并指定是否启用"全放行但守硬约束"策略与确认来源。
-    /// 默认 <c>false</c>：需要人工授权时弹确认（与主代理一致），拒绝只失败当前工具调用；
-    /// A2A 进程内执行器无人工确认通道，恒传 <c>true</c>（不弹窗、按已允许集合代确认，硬约束照常拒绝）。
-    /// 嵌套时按"只放大不收窄"合并：<c>previousAllowAll || allowAll</c>，
-    /// 即外层已全放行时内层传 <c>false</c> 也不会重新变成逐项确认。
+    /// 进入子代理执行作用域，并指定是否启用"全放行但守硬约束"策略、确认来源与取消令牌。
+    /// 取消令牌用于打断该子代理等待中的用户确认（超时/取消时立即以拒绝收尾）。
     /// </summary>
     /// <param name="allowAll">是否启用"全放行但守硬约束"（删除类/工作区外仍硬拒）。</param>
-    /// <param name="origin">确认来源（编排节点标识/角色/描述）；未知时为 null，仅用于宿主 UI 标注。</param>
+    /// <param name="origin">确认来源；未知时为 null，仅用于宿主 UI 标注。</param>
+    /// <param name="cancellationToken">子代理执行取消令牌；default 表示沿用主回合令牌。</param>
     /// <returns>作用域令牌。</returns>
-    public static IDisposable EnterSubAgentScope(bool allowAll, ToolConfirmationOrigin? origin = null)
+    public static IDisposable EnterSubAgentScope(
+        bool allowAll,
+        ToolConfirmationOrigin? origin = null,
+        CancellationToken cancellationToken = default)
     {
         var previousDepth = SubAgentScopeDepth.Value;
         var previousAllowAll = SubAgentAllowAllInScope.Value;
         var previousOrigin = OriginInScope.Value;
+        var previousToken = SubAgentCancellationInScope.Value;
         SubAgentScopeDepth.Value = previousDepth + 1;
         // 只放大不收窄：外层已全放行时，内层再传 false 不得把链路降级为逐项确认，
         // 否则内层（如非 A2A 路径的子代理）会让外层已获授权的执行重新弹确认。
         SubAgentAllowAllInScope.Value = previousAllowAll || allowAll;
         OriginInScope.Value = origin;
-        return new SubAgentScopeToken(previousDepth, previousAllowAll, previousOrigin);
+        SubAgentCancellationInScope.Value = cancellationToken.CanBeCanceled ? cancellationToken : previousToken;
+        return new SubAgentScopeToken(previousDepth, previousAllowAll, previousOrigin, previousToken);
     }
 
     /// <summary>
@@ -423,12 +441,15 @@ public class ToolConfirmationContext
     /// 子代理作用域令牌。必须按 LIFO 顺序释放；重复 Dispose 不再改写深度，避免作用域泄漏。
     /// </summary>
     private sealed class SubAgentScopeToken(
-        int previousDepth, bool previousAllowAll, ToolConfirmationOrigin? previousOrigin) : IDisposable
+        int previousDepth,
+        bool previousAllowAll,
+        ToolConfirmationOrigin? previousOrigin,
+        CancellationToken previousToken) : IDisposable
     {
         private int _disposed;
 
         /// <summary>
-        /// 退出子代理作用域，还原进入前的深度、放行策略与来源；重复调用不再改动。
+        /// 退出子代理作用域，还原进入前的深度、放行策略、来源与取消令牌；重复调用不再改动。
         /// </summary>
         public void Dispose()
         {
@@ -437,6 +458,7 @@ public class ToolConfirmationContext
             SubAgentScopeDepth.Value = previousDepth;
             SubAgentAllowAllInScope.Value = previousAllowAll;
             OriginInScope.Value = previousOrigin;
+            SubAgentCancellationInScope.Value = previousToken;
         }
     }
 
@@ -897,9 +919,11 @@ public class ToolConfirmationService : IToolConfirmationService
 
         // 并行子代理可能同时请求确认，而宿主确认 UI 均为单槽，故串行化：
         // 同一会话同一时刻只允许一个交互（确认或提问）在途，其余排队，避免先到请求被覆盖后永久等待。
+        // 使用子代理有效令牌：子代理超时/取消时排队与等待都必须立即结束，不能占死在交互门上。
+        var effectiveToken = ToolConfirmationContext.ResolveEffectiveCancellationToken(_context.CancellationToken);
         try
         {
-            await _context.UiGate.WaitAsync(_context.CancellationToken).ConfigureAwait(false);
+            await _context.UiGate.WaitAsync(effectiveToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -911,12 +935,24 @@ public class ToolConfirmationService : IToolConfirmationService
             // 排队期间本轮可能已被取消或回合已收尾：重新取回调与令牌，
             // 避免排队者醒来后调用过期回调（例如向已关闭的回合流注册确认）。
             var activeCallback = _context.Callback;
-            if (activeCallback is null || _context.CancellationToken.IsCancellationRequested)
+            if (activeCallback is null || effectiveToken.IsCancellationRequested)
             {
                 return EnumConfirmationOutcome.Denied;
             }
 
-            var result = await activeCallback(toolName, arguments).ConfigureAwait(false);
+            var callbackTask = activeCallback(toolName, arguments);
+            if (effectiveToken.CanBeCanceled && !callbackTask.IsCompleted)
+            {
+                // 即使宿主回调不响应取消令牌（同步阻塞确认），也不能让子代理超时后继续占用交互门
+                var canceled = Task.Delay(Timeout.Infinite, effectiveToken);
+                if (await Task.WhenAny(callbackTask, canceled).ConfigureAwait(false) != callbackTask)
+                {
+                    Observe(callbackTask);
+                    return EnumConfirmationOutcome.Denied;
+                }
+            }
+
+            var result = await callbackTask.ConfigureAwait(false);
             if (result is ConfirmResult.Allow)
             {
                 return EnumConfirmationOutcome.Allowed;
@@ -949,6 +985,14 @@ public class ToolConfirmationService : IToolConfirmationService
             _context.UiGate.Release();
         }
     }
+
+    /// <summary>观察被取消令牌放弃的宿主确认回调异常，避免未观察异常。</summary>
+    private static void Observe(Task task)
+        => _ = task.ContinueWith(
+            static t => _ = t.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
 
     /// <inheritdoc/>
     public async Task<bool> RequestConfirmation(string toolName, IReadOnlyDictionary<string, object?> arguments)

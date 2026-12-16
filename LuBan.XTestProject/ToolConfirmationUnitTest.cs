@@ -138,6 +138,33 @@ public class ToolConfirmationUnitTest
     }
 
     [TestMethod]
+    public async Task SubAgentScope_CanceledToken_UnblocksPendingConfirmationAndReleasesGate()
+    {
+        var service = CreateService(out var context);
+        using var cts = new CancellationTokenSource();
+        Configure(context, callback: async (_, _) =>
+        {
+            await Task.Delay(Timeout.Infinite);
+            return ConfirmResult.Allow;
+        });
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+
+        using (ToolConfirmationContext.EnterSubAgentScope(allowAll: false, cancellationToken: cts.Token))
+        {
+            var evaluation = service.EvaluateAsync(
+                "WriteFileAsync", @"D:\other\a.txt", new Dictionary<string, object?>());
+            cts.CancelAfter(50);
+            var outcome = await evaluation;
+
+            Assert.AreEqual(EnumConfirmationOutcome.Denied, outcome);
+        }
+
+        Assert.IsTrue(sw.ElapsedMilliseconds < 5000, $"子代理取消后应立即结束确认等待，实际 {sw.ElapsedMilliseconds}ms");
+        Assert.IsTrue(context.UiGate.Wait(0), "确认等待取消后应释放交互门");
+        context.UiGate.Release();
+    }
+
+    [TestMethod]
     public async Task Plan_NonReadOnly_IsPlanned_AndInvokesPlannedAction()
     {
         var service = CreateService(out var context);

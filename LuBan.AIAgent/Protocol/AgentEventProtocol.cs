@@ -82,8 +82,9 @@ public static class AgentEventProtocol
             timeoutSeconds = e.TimeoutSeconds,
             origin = e.Origin is null
                 ? null
-                : new { nodeId = e.Origin.NodeId, role = e.Origin.Role, description = e.Origin.Description }
+                : new { nodeId = e.Origin.NodeId, role = e.Origin.Role, description = e.Origin.Description, kind = e.Origin.Kind }
         }),
+        ToolConfirmationCancelledEvent e => new("tool.confirm.cancelled", new { confirmationId = e.ConfirmationId }),
         UserQuestionRequestedEvent e => new("tool.question", new
         {
             questionId = e.QuestionId,
@@ -91,7 +92,7 @@ public static class AgentEventProtocol
             timeoutSeconds = e.TimeoutSeconds,
             origin = e.Origin is null
                 ? null
-                : new { nodeId = e.Origin.NodeId, role = e.Origin.Role, description = e.Origin.Description }
+                : new { nodeId = e.Origin.NodeId, role = e.Origin.Role, description = e.Origin.Description, kind = e.Origin.Kind }
         }),
         AttachmentAddedEvent e => new("attachment.added", new { fileName = e.FileName, mediaType = e.MediaType, fileSize = e.FileSize, source = e.Source }),
         AttachmentSkippedEvent e => new("attachment.skipped", new { source = e.Source, reason = e.Reason }),
