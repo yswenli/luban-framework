@@ -84,7 +84,7 @@ public class TaskToolGroup
         [Description("任务短标题（3-12 字，用于时间线与日志展示）")] string? description = null,
         [Description("可选的子代理类型/角色（如 general-purpose、implementer、reviewer），仅影响提示词与展示")] string? agentType = null,
         [Description("可选的子代理模型名（provider:model）；省略则沿用当前默认模型")] string? modelName = null,
-        [Description("可选：本任务允许的模型调用轮次预算（同一次响应内并行多个工具算一轮），不传用宿主默认值；服务端钳制到 5~上限（默认上限 200）。仅对任务复杂度有把握时填写")] int? maxIterations = null,
+        [Description("可选：本任务允许的模型调用轮次预算（同一次响应内并行多个工具算一轮），不传用宿主默认值；服务端钳制到 5~宿主上限（默认与主代理轮次上限一致）。仅对任务复杂度有把握时填写")] int? maxIterations = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(prompt))
@@ -212,7 +212,9 @@ public class TaskToolGroup
             return configured;
 
         const int floor = 5;
-        var ceiling = _options.MaxIterationsCeiling > 0 ? _options.MaxIterationsCeiling : 200;
+        var ceiling = _options.MaxIterationsCeiling > 0
+            ? _options.MaxIterationsCeiling
+            : TaskToolOptions.DefaultMaxIterationsCeiling;
         return Math.Clamp(requested.Value, floor, Math.Max(floor, ceiling));
     }
 
