@@ -39,6 +39,7 @@ namespace LuBan.AIAgent.Infrastructure;
 public static class PlaywrightDriverResolver
 {
     private static readonly SemaphoreSlim _gate = new(1, 1);
+    private static readonly SemaphoreSlim _browserInstallGate = new(1, 1);
     private static string? _resolvedDriverRoot;
 
     private static readonly HttpClient _http = new()
@@ -80,7 +81,7 @@ public static class PlaywrightDriverResolver
 
             // 1. 应用程序旁已带驱动（开发/自包含场景），无需任何处理
             var baseDir = AppContext.BaseDirectory;
-            if (IsValidDriverRoot(baseDir))
+            if (IsUsableDriverRoot(baseDir))
             {
                 _resolvedDriverRoot = baseDir;
                 return _resolvedDriverRoot;
@@ -91,12 +92,12 @@ public static class PlaywrightDriverResolver
                 Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
                 ".luban-agent", "playwright-driver", PlaywrightVersion);
 
-            if (!IsValidDriverRoot(driverRoot))
+            if (!IsUsableDriverRoot(driverRoot))
             {
                 await DownloadDriverAsync(driverRoot, cancellationToken);
             }
 
-            if (!IsValidDriverRoot(driverRoot))
+            if (!IsUsableDriverRoot(driverRoot))
             {
                 throw new InvalidOperationException($"Playwright 驱动释放后校验失败: {driverRoot}");
             }
@@ -130,6 +131,41 @@ public static class PlaywrightDriverResolver
     {
         return File.Exists(Path.Combine(root, ".playwright", "package", "cli.js"))
             && File.Exists(GetNodePath(root));
+    }
+
+    /// <summary>
+    /// 驱动文件完整且包版本与当前 Microsoft.Playwright 程序集一致。
+    /// </summary>
+    /// <remarks>
+    /// 应用旁可能残留旧版本 .playwright：只看 cli.js 存在会误判为可用，
+    /// 随后按旧驱动的 browsers.json 安装浏览器。package.json 缺失时保持兼容，
+    /// 按可用处理。
+    /// </remarks>
+    private static bool IsUsableDriverRoot(string root)
+    {
+        if (!IsValidDriverRoot(root)) return false;
+        var packageJson = Path.Combine(root, ".playwright", "package", "package.json");
+        if (!File.Exists(packageJson)) return true;
+
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(packageJson));
+            var version = document.RootElement.TryGetProperty("version", out var value)
+                ? value.GetString()
+                : null;
+            return string.IsNullOrWhiteSpace(version)
+                || string.Equals(version, PlaywrightVersion, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (JsonException)
+        {
+            // 损坏的 package.json 不阻断启动；后续 Launch 会给出真实错误
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 文件被占用/无权限：沿用文件存在性判断，避免环境检测把宿主整体打挂
+            return true;
+        }
     }
 
     private static string GetNodePath(string root)
@@ -219,4 +255,287 @@ public static class PlaywrightDriverResolver
             try { if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true); } catch { }
         }
     }
+
+    /// <summary>
+    /// 不触发下载地返回已存在的驱动根目录。
+    /// </summary>
+    /// <remarks>
+    /// 环境自检必须无副作用：驱动缺失时返回 null，由调用方提示“安装驱动”，
+    /// 不能在这里调用 <see cref="EnsureDriverAsync"/>（会下载约 100MB 的驱动包）。
+    /// </remarks>
+    /// <returns>驱动根目录；不存在或文件不完整时为 null。</returns>
+    public static string? TryGetExistingDriverRoot()
+    {
+        if (_resolvedDriverRoot is { } resolved && IsUsableDriverRoot(resolved))
+        {
+            return resolved;
+        }
+
+        var candidates = new List<string>();
+        var searchPath = Environment.GetEnvironmentVariable("PLAYWRIGHT_DRIVER_SEARCH_PATH");
+        if (!string.IsNullOrWhiteSpace(searchPath))
+        {
+            candidates.Add(searchPath.Trim());
+        }
+
+        candidates.Add(AppContext.BaseDirectory);
+        candidates.Add(Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            ".luban-agent", "playwright-driver", PlaywrightVersion));
+
+        foreach (var candidate in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (IsUsableDriverRoot(candidate))
+            {
+                _resolvedDriverRoot = candidate;
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// 读取当前驱动要求的浏览器 revision 与实际安装状态。
+    /// </summary>
+    /// <param name="engine">浏览器引擎：chromium / firefox / webkit。</param>
+    /// <param name="headless">是否按无头模式检查；chromium 会同时检查 headless shell。</param>
+    /// <returns>浏览器状态；驱动未就绪时 <see cref="PlaywrightBrowserState.DriverReady"/> 为 false。</returns>
+    public static PlaywrightBrowserState GetBrowserState(string engine = "chromium", bool headless = true)
+    {
+        engine = NormalizeEngine(engine);
+        var driverRoot = TryGetExistingDriverRoot();
+        if (driverRoot is null)
+        {
+            return new PlaywrightBrowserState(false, null, engine, null, null, false, null, Array.Empty<string>());
+        }
+
+        var revisions = ReadBrowserRevisions(driverRoot);
+        var primaryName = engine == "chromium" ? "chromium" : engine;
+        if (!revisions.TryGetValue(primaryName, out var primary))
+        {
+            return new PlaywrightBrowserState(true, driverRoot, engine, null, null, false, null, Array.Empty<string>());
+        }
+
+        var expected = BuildExpectedBrowserPaths(revisions, primary, engine, headless);
+        var missing = expected.Where(path => !PathExists(path)).ToList();
+        var executable = expected.FirstOrDefault(PathExists);
+        return new PlaywrightBrowserState(
+            true,
+            driverRoot,
+            engine,
+            primary.Revision,
+            primary.BrowserVersion,
+            expected.Count > 0 && missing.Count == 0,
+            executable,
+            missing);
+    }
+
+    /// <summary>
+    /// 安装 Playwright 浏览器（chromium / firefox / webkit）。
+    /// </summary>
+    /// <remarks>
+    /// 统一通过驱动自带的 node + cli.js 执行，不依赖系统安装 Node。
+    /// 首次安装 Chromium 约 150MB，输出按行回调给宿主环境页。
+    /// </remarks>
+    /// <param name="engine">浏览器引擎。</param>
+    /// <param name="progress">安装输出回调。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    public static async Task InstallBrowsersAsync(
+        string engine = "chromium",
+        IProgress<string>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        engine = NormalizeEngine(engine);
+        var driverRoot = await EnsureDriverAsync(cancellationToken).ConfigureAwait(false);
+        var node = GetNodePath(driverRoot);
+        var cli = Path.Combine(driverRoot, ".playwright", "package", "cli.js");
+        if (!File.Exists(node) || !File.Exists(cli))
+        {
+            throw new InvalidOperationException($"Playwright 驱动不完整，无法安装浏览器: {driverRoot}");
+        }
+
+        await _browserInstallGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var startInfo = new ProcessStartInfo(node)
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+            startInfo.ArgumentList.Add(cli);
+            startInfo.ArgumentList.Add("install");
+            startInfo.ArgumentList.Add(engine);
+
+            var recent = new ConcurrentQueue<string>();
+            void Report(string? line)
+            {
+                if (string.IsNullOrWhiteSpace(line)) return;
+                recent.Enqueue(line);
+                while (recent.Count > 20 && recent.TryDequeue(out _)) { }
+                progress?.Report(line);
+            }
+
+            using var process = new Process { StartInfo = startInfo };
+            process.OutputDataReceived += (_, args) => Report(args.Data);
+            process.ErrorDataReceived += (_, args) => Report(args.Data);
+            if (!process.Start())
+            {
+                throw new InvalidOperationException("Playwright 浏览器安装进程启动失败");
+            }
+
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
+            try
+            {
+                await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+                throw;
+            }
+
+            if (process.ExitCode != 0)
+            {
+                var tail = string.Join(Environment.NewLine, recent.TakeLast(8));
+                throw new InvalidOperationException(
+                    $"Playwright 浏览器安装失败（退出码 {process.ExitCode}）。{Environment.NewLine}{tail}");
+            }
+        }
+        finally
+        {
+            _browserInstallGate.Release();
+        }
+    }
+
+    /// <summary>浏览器安装目录：优先 PLAYWRIGHT_BROWSERS_PATH，否则按平台默认。</summary>
+    private static string GetBrowsersRoot()
+    {
+        var configured = Environment.GetEnvironmentVariable("PLAYWRIGHT_BROWSERS_PATH");
+        if (!string.IsNullOrWhiteSpace(configured)) return configured.Trim();
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            return Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "ms-playwright");
+        }
+
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+        {
+            return Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                "Library", "Caches", "ms-playwright");
+        }
+
+        return Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            ".cache", "ms-playwright");
+    }
+
+    private static List<string> BuildExpectedBrowserPaths(
+        IReadOnlyDictionary<string, BrowserRevision> revisions,
+        BrowserRevision primary,
+        string engine,
+        bool headless)
+    {
+        var root = GetBrowsersRoot();
+        var paths = new List<string>();
+        if (engine == "chromium")
+        {
+            paths.Add(ChromiumExecutable(root, primary.Revision));
+            if (headless && revisions.TryGetValue("chromium-headless-shell", out var shell))
+            {
+                paths.Add(ChromiumHeadlessShellExecutable(root, shell.Revision));
+            }
+            return paths;
+        }
+
+        var directory = Path.Combine(root, $"{engine}-{primary.Revision}");
+        paths.Add(directory);
+        return paths;
+    }
+
+    private static string ChromiumExecutable(string root, string revision)
+    {
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            return Path.Combine(root, $"chromium-{revision}", "chrome-win64", "chrome.exe");
+        }
+
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+        {
+            return Path.Combine(root, $"chromium-{revision}", "chrome-mac", "Chromium.app", "Contents", "MacOS", "Chromium");
+        }
+
+        return Path.Combine(root, $"chromium-{revision}", "chrome-linux", "chrome");
+    }
+
+    private static string ChromiumHeadlessShellExecutable(string root, string revision)
+    {
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        {
+            return Path.Combine(root, $"chromium_headless_shell-{revision}", "chrome-headless-shell-win64", "chrome-headless-shell.exe");
+        }
+
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+        {
+            var arch = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "arm64" : "x64";
+            return Path.Combine(root, $"chromium_headless_shell-{revision}", $"chrome-headless-shell-mac-{arch}", "chrome-headless-shell");
+        }
+
+        return Path.Combine(root, $"chromium_headless_shell-{revision}", "chrome-headless-shell-linux64", "chrome-headless-shell");
+    }
+
+    private static bool PathExists(string path) => File.Exists(path) || Directory.Exists(path);
+
+    private static IReadOnlyDictionary<string, BrowserRevision> ReadBrowserRevisions(string driverRoot)
+    {
+        var result = new Dictionary<string, BrowserRevision>(StringComparer.OrdinalIgnoreCase);
+        var path = Path.Combine(driverRoot, ".playwright", "package", "browsers.json");
+        if (!File.Exists(path)) return result;
+
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            if (!document.RootElement.TryGetProperty("browsers", out var browsers)
+                || browsers.ValueKind != JsonValueKind.Array)
+            {
+                return result;
+            }
+
+            foreach (var browser in browsers.EnumerateArray())
+            {
+                var name = browser.TryGetProperty("name", out var nameElement) ? nameElement.GetString() : null;
+                var revision = browser.TryGetProperty("revision", out var revisionElement) ? revisionElement.GetString() : null;
+                if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(revision)) continue;
+                var version = browser.TryGetProperty("browserVersion", out var versionElement)
+                    ? versionElement.GetString()
+                    : null;
+                result[name] = new BrowserRevision(revision, version);
+            }
+        }
+        catch (JsonException ex)
+        {
+            Logger.Warn($"Playwright browsers.json 解析失败: {ex.Message}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Logger.Warn($"Playwright browsers.json 读取失败: {ex.Message}");
+        }
+
+        return result;
+    }
+
+    private static string NormalizeEngine(string? engine)
+    {
+        var value = string.IsNullOrWhiteSpace(engine) ? "chromium" : engine.Trim().ToLowerInvariant();
+        return value is "chromium" or "firefox" or "webkit"
+            ? value
+            : throw new InvalidOperationException($"不支持的浏览器引擎: {engine}");
+    }
+
+    private sealed record BrowserRevision(string Revision, string? BrowserVersion);
 }

@@ -40,7 +40,7 @@ public static class ToolConcurrencyPolicy
     /// </remarks>
     private static readonly HashSet<string> FileSystemTools = new(StringComparer.OrdinalIgnoreCase)
     {
-        "Read", "ReadSpreadsheet", "Write", "Edit", "MultiEdit",
+        "Read", "ReadSpreadsheet", "Write", "Edit", "MultiEdit", "BatchEdit",
         "LS", "Glob", "Grep", "GetWorkspaceOverview",
         "DeleteFile", "DeleteDirectory", "CreateDirectory",
         "CopyFile", "MoveFile", "GetFileInfo"

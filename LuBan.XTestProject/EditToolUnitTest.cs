@@ -315,9 +315,141 @@ public class EditToolUnitTest
         return new RequiredArgumentGuardAIFunction(inner);
     }
 
+    /// <summary>
+    /// 生产路径注册校验：BatchEdit 必须能由 AIFunctionFactory 生成 schema（edits 为对象数组），
+    /// 否则模型看不到这个工具，方案 C 等于没落地。
+    /// </summary>
+    [TestMethod]
+    public void BatchEdit_ProductionSchema_ExposesEditsArray()
+    {
+        var options = Options.Create(new LuBanAgentOptions
+        {
+            Tools = new ToolGroupOptions
+            {
+                FileSystem = new FileSystemToolOptions { Enabled = true, AllowedRoots = new List<string> { _root } }
+            }
+        });
+        var ctx = new ToolConfirmationContext
+        {
+            Callback = (_, _) => Task.FromResult(ConfirmResult.Allow),
+            WorkspacePathChecker = _ => true
+        };
+        var provider = new StubServiceProvider(new Dictionary<Type, object>
+        {
+            [typeof(IToolConfirmationService)] = new ToolConfirmationService(ctx, options),
+            [typeof(IOptions<LuBanAgentOptions>)] = options
+        });
+
+        var tools = new FileSystemToolPlugin(options).GetTools(provider.AsDiContainer());
+        var batch = tools.Single(t => t.Name == "BatchEdit");
+        var schema = batch.JsonSchema.GetRawText();
+
+        StringAssert.Contains(schema, "edits", schema);
+        StringAssert.Contains(schema, "\"path\"", schema);
+        StringAssert.Contains(schema, "oldString", schema);
+        StringAssert.Contains(schema, "newString", schema);
+    }
+
     private sealed class StubServiceProvider(Dictionary<Type, object> map) : IServiceProvider
     {
         public object? GetService(Type serviceType)
             => map.TryGetValue(serviceType, out var value) ? value : null;
+    }
+
+    // ---------------- BatchEdit（跨文件原子批量） ----------------
+
+    /// <summary>两个文件各改一处：都写入，结果按文件分节。</summary>
+    [TestMethod]
+    public async Task BatchEditFilesAsync_TwoFiles_AppliesAll()
+    {
+        var a = Write("ba.txt", "alpha beta");
+        var b = Write("bb.txt", "gamma delta");
+
+        var result = await _group.BatchEditFilesAsync(new List<FileEditOperation>
+        {
+            new() { Path = a, OldString = "beta", NewString = "BETA" },
+            new() { Path = b, OldString = "delta", NewString = "DELTA" }
+        });
+
+        Assert.IsTrue(result.IsSuccess, result.Message);
+        Assert.AreEqual("alpha BETA", File.ReadAllText(a));
+        Assert.AreEqual("gamma DELTA", File.ReadAllText(b));
+        StringAssert.Contains(result.Data!, "[1/2]");
+        StringAssert.Contains(result.Data!, "[2/2]");
+    }
+
+    /// <summary>任一条失败则整批不写：第二个文件不匹配时，第一个文件也必须保持原样。</summary>
+    [TestMethod]
+    public async Task BatchEditFilesAsync_OneFails_NothingWritten()
+    {
+        var a = Write("bc.txt", "keep me");
+        var b = Write("bd.txt", "other");
+
+        var result = await _group.BatchEditFilesAsync(new List<FileEditOperation>
+        {
+            new() { Path = a, OldString = "keep", NewString = "KEEP" },
+            new() { Path = b, OldString = "not-exists", NewString = "X" }
+        });
+
+        Assert.IsFalse(result.IsSuccess);
+        StringAssert.Contains(result.Message!, b);
+        Assert.AreEqual("keep me", File.ReadAllText(a), "整批失败时不得发生部分写入");
+        Assert.AreEqual("other", File.ReadAllText(b));
+    }
+
+    /// <summary>同一文件多条按出现顺序依次应用（等价 MultiEdit）。</summary>
+    [TestMethod]
+    public async Task BatchEditFilesAsync_SameFileMultipleEdits_AppliesInOrder()
+    {
+        var p = Write("be.txt", "one two three");
+
+        var result = await _group.BatchEditFilesAsync(new List<FileEditOperation>
+        {
+            new() { Path = p, OldString = "one", NewString = "1" },
+            new() { Path = p, OldString = "three", NewString = "3" }
+        });
+
+        Assert.IsTrue(result.IsSuccess, result.Message);
+        Assert.AreEqual("1 two 3", File.ReadAllText(p));
+        StringAssert.Contains(result.Data!, "（2 条）");
+    }
+
+    /// <summary>edits 为空：明确失败，不动磁盘。</summary>
+    [TestMethod]
+    public async Task BatchEditFilesAsync_EmptyEdits_ReturnsFail()
+    {
+        var result = await _group.BatchEditFilesAsync([]);
+        Assert.IsFalse(result.IsSuccess);
+        StringAssert.Contains(result.Message!, "不能为空");
+    }
+
+    /// <summary>
+    /// 嵌套 path 的锚定：edits[].path 不经过绑定层，必须由工具按工作区根解析。
+    /// </summary>
+    [TestMethod]
+    public async Task BatchEditFilesAsync_RelativePath_ResolvedAgainstWorkspaceRoot()
+    {
+        Write("bf.txt", "rel old");
+        var options = Options.Create(new LuBanAgentOptions
+        {
+            Tools = new ToolGroupOptions
+            {
+                FileSystem = new FileSystemToolOptions { Enabled = true, AllowedRoots = new List<string> { _root } }
+            }
+        });
+        var ctx = new ToolConfirmationContext
+        {
+            Callback = (_, _) => Task.FromResult(ConfirmResult.Allow),
+            WorkspacePathChecker = _ => true
+        };
+        var group = new FileSystemToolGroup(new ToolConfirmationService(ctx, options), null, () => _root);
+
+        var result = await group.BatchEditFilesAsync(new List<FileEditOperation>
+        {
+            new() { Path = "bf.txt", OldString = "rel old", NewString = "rel new" }
+        });
+
+        Assert.IsTrue(result.IsSuccess, result.Message);
+        Assert.AreEqual("rel new", File.ReadAllText(Path.Combine(_root, "bf.txt")));
     }
 }

@@ -44,6 +44,8 @@ public sealed class DeferredToolOptions
         "Write",
         "Edit",
         "MultiEdit",
+        // 跨文件批量编辑：常驻，否则「一次改多个文件」要先 load_tools，反而多一次往返
+        "BatchEdit",
         "LS",
         "Glob",
         "Grep",

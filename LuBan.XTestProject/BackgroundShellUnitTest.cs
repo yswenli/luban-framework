@@ -204,6 +204,103 @@ public class BackgroundShellUnitTest
         }
     }
 
+    /// <summary>后台命令：分步打进度后以退出码 5 结束（用于验证 untilExit 的累积与一次等到结束）。</summary>
+    private static string SteppedExitingCommand()
+        => _detector.Resolve(string.Empty).Kind switch
+        {
+            ShellKind.PowerShell =>
+                "1..3 | ForEach-Object { Write-Output ('step-' + $_); Start-Sleep -Milliseconds 250 }; exit 5",
+            ShellKind.Cmd => "echo step-1 & ping -n 2 127.0.0.1 >NUL & echo step-2 & echo step-3 & exit /b 5",
+            _ => "for i in 1 2 3; do echo step-$i; sleep 0.25; done; exit 5"
+        };
+
+    /// <summary>
+    /// untilExit=true：一次调用等到进程结束，累积多段输出并给出真实退出码（不产生多次空转轮询）。
+    /// </summary>
+    [TestMethod]
+    public async Task BashOutput_UntilExit_WaitsAndAccumulatesInSingleCall()
+    {
+        var (group, registry) = BuildGroup();
+        try
+        {
+            var shellId = ReadShellId(await group.RunShellAsync(SteppedExitingCommand(), runInBackground: true));
+
+            var startedAt = DateTimeOffset.UtcNow;
+            var payload = ReadPayload(await group.BashOutputAsync(shellId, waitSeconds: 30, untilExit: true));
+            var elapsed = DateTimeOffset.UtcNow - startedAt;
+
+            Assert.AreEqual("exited", payload.GetProperty("status").GetString());
+            Assert.AreEqual(5, payload.GetProperty("exitCode").GetInt32());
+
+            var stdout = payload.GetProperty("stdout").GetString() ?? string.Empty;
+            // 累积语义：untilExit 之前的实现只返回第一段，step-2/step-3 会丢
+            StringAssert.Contains(stdout, "step-1");
+            StringAssert.Contains(stdout, "step-3");
+
+            Assert.IsTrue(payload.GetProperty("waitedMs").GetInt64() > 0, "结果应带 waitedMs");
+            if (_detector.Resolve(string.Empty).Kind == ShellKind.PowerShell)
+                Assert.IsTrue(elapsed >= TimeSpan.FromMilliseconds(600), $"应等到进程结束，实际 {elapsed.TotalMilliseconds:F0}ms");
+        }
+        finally
+        {
+            registry.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// untilExit=true 但漏传 waitSeconds：按 300 秒等待（不能立刻返回 running，否则又变成空转轮询）。
+    /// </summary>
+    [TestMethod]
+    public async Task BashOutput_UntilExit_WithoutWaitSeconds_StillWaits()
+    {
+        var (group, registry) = BuildGroup();
+        try
+        {
+            var shellId = ReadShellId(await group.RunShellAsync(SteppedExitingCommand(), runInBackground: true));
+
+            var payload = ReadPayload(await group.BashOutputAsync(shellId, untilExit: true));
+
+            Assert.AreEqual("exited", payload.GetProperty("status").GetString());
+            Assert.AreEqual(5, payload.GetProperty("exitCode").GetInt32());
+        }
+        finally
+        {
+            registry.Dispose();
+        }
+    }
+
+    /// <summary>untilExit=false（默认）：一有新输出就返回，保持旧行为不变。</summary>
+    [TestMethod]
+    public async Task BashOutput_WithoutUntilExit_ReturnsOnFirstOutput()
+    {
+        var (group, registry) = BuildGroup();
+        try
+        {
+            var shellId = ReadShellId(await group.RunShellAsync(LongRunningCommand(), runInBackground: true));
+
+            var payload = ReadPayload(await group.BashOutputAsync(shellId, waitSeconds: 10));
+            Assert.AreEqual("running", payload.GetProperty("status").GetString());
+            Assert.IsFalse(payload.GetProperty("untilExit").GetBoolean());
+
+            await group.KillShellAsync(shellId);
+        }
+        finally
+        {
+            registry.Dispose();
+        }
+    }
+
+    /// <summary>进度行折叠：同一行内的 \r 刷新只保留最后一次内容，行数与末尾换行不变。</summary>
+    [TestMethod]
+    public void CollapseProgressLines_KeepsLastRefreshPerLine()
+    {
+        Assert.AreEqual("c", ScriptToolGroup.CollapseProgressLines("a\rb\rc"));
+        Assert.AreEqual("line1\nline2\n", ScriptToolGroup.CollapseProgressLines("line1\r\nline2\r\n"));
+        Assert.AreEqual("下载 100%\n完成", ScriptToolGroup.CollapseProgressLines("下载 10%\r下载 50%\r下载 100%\n完成"));
+        Assert.AreEqual(string.Empty, ScriptToolGroup.CollapseProgressLines(null));
+        Assert.AreEqual("no-cr", ScriptToolGroup.CollapseProgressLines("no-cr"));
+    }
+
     /// <summary>单会话后台进程数超限时直接报错，不静默排队。</summary>
     [TestMethod]
     public async Task RunShellAsync_Background_RespectsSessionLimit()

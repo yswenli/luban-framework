@@ -192,7 +192,7 @@ public class ScriptToolGroup
     /// <param name="workingDirectory">工作目录（可选）</param>
     /// <param name="cancellationToken">取消令牌（由框架注入）。按 Esc 取消时须终止外部进程，否则残留进程会占住会话回合。</param>
     /// <returns>执行结果</returns>
-    [Description("执行 Shell 命令（Windows 通常为 pwsh，类 Unix 为 bash；按返回的 shell 字段写语法）。默认超时普通 120s、构建类 15min，timeoutMs 可覆盖（毫秒）；超时会终止并返回已产生输出。长驻进程用 runInBackground=true，返回 shellId 后用 BashOutput 读取、KillShell 结束。失败时按返回的 syntaxHint 修正，不要原样重跑。")]
+    [Description("执行 Shell 命令（Windows 通常为 pwsh，类 Unix 为 bash；按返回的 shell 字段写语法）。默认超时普通 120s、构建类 15min，timeoutMs 可覆盖（毫秒）；超时会终止并返回已产生输出。长驻进程用 runInBackground=true，返回 shellId 后用 BashOutput(untilExit=true) 一次等到结束、KillShell 结束；不要反复短轮询。失败时按返回的 syntaxHint 修正，不要原样重跑。")]
     [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", 
         Justification = "JSON 序列化仅用于简单结果类型，已通过 JsonSerializerOptions 处理")]
     /// <summary>
@@ -658,13 +658,18 @@ public class ScriptToolGroup
     /// 读取后台进程自上次调用以来的新增输出。
     /// </summary>
     /// <param name="shellId">启动时返回的后台进程标识。</param>
-    /// <param name="waitSeconds">最多等待新输出的秒数（0 表示立即返回）。</param>
+    /// <param name="waitSeconds">最多等待新输出（或进程结束）的秒数；0 表示立即返回。</param>
+    /// <param name="untilExit">
+    /// 是否等到进程结束再返回。构建/下载/安装这类会持续打进度输出的进程应传 true：
+    /// 中间输出只累积、不唤醒模型；为 false 时保持旧行为（一有新输出就返回）。
+    /// </param>
     /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>新增输出、进程状态与退出码。</returns>
-    [Description("读取 runInBackground 启动的后台进程自上次调用以来的新增输出，返回 status（running/exited/killed）、exitCode、stdout、stderr。输出按增量返回，多次调用不会重复同一段内容；需要等服务打印启动日志时用 waitSeconds 等待。")]
+    [Description("读取 runInBackground 启动的后台进程的输出，返回 status（running/exited/killed）、exitCode、stdout、stderr。等待构建/下载/安装这类会持续打进度输出的进程时传 untilExit=true，一次等到结束；只有需要边跑边看日志时才省略该参数（省略即「有新输出就返回」，会产生大量空转轮询）。untilExit 等待期间会占住工作区，不要和 Read/Write 等文件工具放在同一条消息里并发调用。")]
     public async Task<ToolResult<string>> BashOutputAsync(
         [Description("启动时返回的后台进程标识（如 sh-1a2b3c4d）。")] string shellId,
-        [Description("最多等待多少秒以获取新输出；0 表示立即返回。")] int waitSeconds = 0,
+        [Description("最多等待多少秒；0 表示立即返回。untilExit=true 时表示本次最长等待时长（省略或传 0 按 300 秒，上限 600 秒）。")] int waitSeconds = 0,
+        [Description("是否等到进程结束再返回；构建/下载/安装传 true，需要实时看日志保持 false。")] bool untilExit = false,
         CancellationToken cancellationToken = default)
     {
         var shell = FindOwnedShell(shellId);
@@ -676,20 +681,54 @@ public class ScriptToolGroup
 
         try
         {
-            var deadline = DateTimeOffset.UtcNow.AddSeconds(Math.Clamp(waitSeconds, 0, 300));
-            BackgroundShellOutput output;
+            // untilExit 是一次「等结束」的语义：允许更长的单次等待，但仍有硬上限，
+            // 避免交互式进程把整个回合挂死（到点返回 running，由模型决定是否继续等）。
+            var maxWaitSeconds = untilExit ? 600 : 300;
+            // untilExit=true 却漏传 waitSeconds 时按 300 秒等：否则立刻返回 running，
+            // 模型会以为「等不到」继续轮询，正好回到本参数要消除的空转。
+            var effectiveWait = untilExit && waitSeconds <= 0 ? 300 : waitSeconds;
+            var deadline = DateTimeOffset.UtcNow.AddSeconds(Math.Clamp(effectiveWait, 0, maxWaitSeconds));
+            var startedAt = DateTimeOffset.UtcNow;
+
+            // 累积缓冲只保留末尾：长构建日志可能有几十 MB，模型需要的通常是尾部（错误/结果），
+            // 完整内容另有 stdoutLog/stderrLog 落盘文件。
+            var capChars = Math.Max(4096, _options.BackgroundOutputLimitKb * 1024);
+            var stdoutBuffer = new StringBuilder();
+            var stderrBuffer = new StringBuilder();
+            var droppedChars = 0;
+
+            var truncated = false;
             while (true)
             {
-                output = shell.ReadNewOutput();
-                if (output.Stdout.Length > 0
-                    || output.Stderr.Length > 0
-                    || shell.Status != BackgroundShellStatus.Running
-                    || DateTimeOffset.UtcNow >= deadline)
+                var chunk = shell.ReadNewOutput();
+                var hasOutput = chunk.Truncated
+                                || !string.IsNullOrEmpty(chunk.Stdout)
+                                || !string.IsNullOrEmpty(chunk.Stderr);
+
+                if (untilExit || hasOutput)
                 {
-                    break;
+                    droppedChars += AppendTail(stdoutBuffer, chunk.Stdout, capChars);
+                    droppedChars += AppendTail(stderrBuffer, chunk.Stderr, capChars);
+                    truncated |= chunk.Truncated;
                 }
 
+                // 默认语义保持不变：一有新输出就交给模型（实时看日志的能力不能丢）
+                if (!untilExit && hasOutput) break;
+                if (shell.Status != BackgroundShellStatus.Running) break;
+                if (DateTimeOffset.UtcNow >= deadline) break;
+
                 await Task.Delay(200, cancellationToken).ConfigureAwait(false);
+            }
+
+            // 因「有新输出」提前返回时，给进程一个很短的沉降窗口再看是否已结束：
+            // 命令往往打完最后一行就退出，多等 300ms 就能直接报 exited，省掉模型又一次空转轮询。
+            if (!untilExit && shell.Status == BackgroundShellStatus.Running)
+            {
+                var settleDeadline = DateTimeOffset.UtcNow.AddMilliseconds(300);
+                while (shell.Status == BackgroundShellStatus.Running && DateTimeOffset.UtcNow < settleDeadline)
+                {
+                    await Task.Delay(50, cancellationToken).ConfigureAwait(false);
+                }
             }
 
             // 进程刚退出时输出泵可能还没读完最后一段：给一点收尾时间再补读一次
@@ -697,13 +736,34 @@ public class ScriptToolGroup
             {
                 await shell.DrainAsync(TimeSpan.FromMilliseconds(500)).ConfigureAwait(false);
                 var tail = shell.ReadNewOutput();
-                output = new BackgroundShellOutput(
-                    output.Stdout + tail.Stdout,
-                    output.Stderr + tail.Stderr,
-                    output.Truncated || tail.Truncated);
+                droppedChars += AppendTail(stdoutBuffer, tail.Stdout, capChars);
+                droppedChars += AppendTail(stderrBuffer, tail.Stderr, capChars);
+                truncated |= tail.Truncated;
             }
 
+            var output = new BackgroundShellOutput(stdoutBuffer.ToString(), stderrBuffer.ToString(), truncated);
+
+            // 进度条（\r 刷新）对模型没有信息量，折叠成最后一次刷新的内容再返回
+            var stdout = CollapseProgressLines(output.Stdout);
+            var stderr = CollapseProgressLines(output.Stderr);
+            var waitedMs = (long)(DateTimeOffset.UtcNow - startedAt).TotalMilliseconds;
             var status = shell.Status;
+
+            var stdoutLog = shell.StdoutLogPath;
+            var stderrLog = shell.StderrLogPath;
+            var dropped = droppedChars > 0;
+            var message = status != BackgroundShellStatus.Running
+                ? $"后台进程已结束（status={status.ToString().ToLowerInvariant()}，exitCode={shell.ExitCode?.ToString(CultureInfo.InvariantCulture) ?? "?"}）。"
+                : untilExit
+                    ? $"后台进程仍在运行（已等待 {waitedMs / 1000} 秒）。继续等待请再次调用 BashOutput(untilExit=true)，不要改成短轮询。"
+                    : null;
+            if (dropped)
+            {
+                var dropNote = $"输出较长，仅保留末尾 {capChars:N0} 字符（已丢弃前 {droppedChars:N0} 字符）；"
+                    + $"完整内容见 {stdoutLog ?? stderrLog ?? "进程日志"}。";
+                message = string.IsNullOrEmpty(message) ? dropNote : $"{message}\n{dropNote}";
+            }
+
             return ToolResult.Ok<string>(new
             {
                 shellId = shell.Id,
@@ -711,17 +771,16 @@ public class ScriptToolGroup
                 running = status == BackgroundShellStatus.Running,
                 pid = shell.Pid,
                 exitCode = shell.ExitCode,
-                stdout = output.Stdout,
-                stderr = output.Stderr,
-                truncated = output.Truncated,
+                stdout,
+                stderr,
+                truncated = output.Truncated || dropped,
+                waitedMs,
+                untilExit,
                 command = shell.Command,
                 startedAt = shell.StartedAt,
-                stdoutLog = shell.StdoutLogPath,
-                stderrLog = shell.StderrLogPath
-            }.ToJson(),
-                status == BackgroundShellStatus.Running
-                    ? null
-                    : $"后台进程已结束（status={status.ToString().ToLowerInvariant()}，exitCode={shell.ExitCode?.ToString(CultureInfo.InvariantCulture) ?? "?"}）。");
+                stdoutLog,
+                stderrLog
+            }.ToJson(), message);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -732,6 +791,53 @@ public class ScriptToolGroup
             Logger.Error("读取后台进程输出失败", ex, shellId);
             return ToolResult.Fail<string>($"读取后台进程输出失败: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// 把增量输出追加到累积缓冲，并按上限丢弃最前面的内容（只为保留尾部，避免长构建日志把内存和上下文顶满）。
+    /// </summary>
+    /// <param name="builder">累积缓冲。</param>
+    /// <param name="chunk">本次新增输出。</param>
+    /// <param name="capChars">缓冲长度上限（字符）。</param>
+    /// <returns>本次因超限被丢弃的字符数。</returns>
+    private static int AppendTail(StringBuilder builder, string? chunk, int capChars)
+    {
+        if (string.IsNullOrEmpty(chunk)) return 0;
+
+        builder.Append(chunk);
+        var overflow = builder.Length - capChars;
+        if (overflow <= 0) return 0;
+
+        builder.Remove(0, overflow);
+        return overflow;
+    }
+
+    /// <summary>
+    /// 折叠终端进度输出：同一行内的 <c>\r</c> 刷新只保留最后一次内容。
+    /// </summary>
+    /// <param name="text">原始输出。</param>
+    /// <returns>折叠后的输出；行数与末尾换行语义保持不变。</returns>
+    /// <remarks>
+    /// 下载/安装类命令用 <c>\r</c> 原地刷新进度条，逐帧保留只会把「已下载 37%」这类中间态塞进上下文，
+    /// 对模型没有信息量。这里只做「同段取最后一段 + 去掉尾随 \r」，不删行、不合并行。
+    /// </remarks>
+    internal static string CollapseProgressLines(string? text)
+    {
+        if (string.IsNullOrEmpty(text) || text.IndexOf('\r') < 0) return text ?? string.Empty;
+
+        var parts = text.Split('\n');
+        for (var i = 0; i < parts.Length; i++)
+        {
+            var part = parts[i];
+            if (part.Length > 0 && part[^1] == '\r') part = part[..^1];
+
+            var lastReturn = part.LastIndexOf('\r');
+            if (lastReturn >= 0) part = part[(lastReturn + 1)..];
+
+            parts[i] = part;
+        }
+
+        return string.Join('\n', parts);
     }
 
     /// <summary>

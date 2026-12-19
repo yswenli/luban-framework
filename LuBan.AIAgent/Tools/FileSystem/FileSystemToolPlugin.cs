@@ -66,9 +66,11 @@ public class FileSystemToolPlugin : ILuBanToolPlugin
     public IReadOnlyList<AIFunction> GetTools(DiContainer sp, ToolGroupOptions? toolsOptions = null)
     {
         var confirmationService = sp.GetRequiredService<IToolConfirmationService>();
-        var toolGroup = new FileSystemToolGroup(confirmationService, _options);
         var options = sp.GetService<IOptions<LuBanAgentOptions>>();
         Func<string?> workspaceRootProvider = () => _sessionContext?.EffectiveRoot ?? options?.Value.WorkspaceRoot;
+        // 根目录提供器同时交给工具组：BatchEdit 的 path 是嵌套在数组元素里的参数，
+        // 绑定层（AIFunctionFactoryHelper）只锚定顶层 path/rootPath，嵌套路径必须由工具自己解析。
+        var toolGroup = new FileSystemToolGroup(confirmationService, _options, workspaceRootProvider);
         // 所有文件工具都接工作区根 provider：模型给出的相对路径（含 "."）一律锚定到工作区根，
         // 避免按进程 CWD 解析（GUI 宿主常为 bin 输出目录）导致"工作区里的文件都查不出来"。
         // 其中只有"只读发现类"工具允许在漏传路径时以工作区根兜底（fallback=true）；
@@ -83,6 +85,7 @@ public class FileSystemToolPlugin : ILuBanToolPlugin
             AIFunctionFactoryHelper.Create(toolGroup, nameof(FileSystemToolGroup.WriteFileAsync), workspaceRootProvider, name: "Write", fallbackToWorkspaceRootWhenMissing: false),
             AIFunctionFactoryHelper.Create(toolGroup, nameof(FileSystemToolGroup.EditFileAsync), workspaceRootProvider, name: "Edit", fallbackToWorkspaceRootWhenMissing: false),
             AIFunctionFactoryHelper.Create(toolGroup, nameof(FileSystemToolGroup.MultiEditFileAsync), workspaceRootProvider, name: "MultiEdit", fallbackToWorkspaceRootWhenMissing: false),
+            AIFunctionFactoryHelper.Create(toolGroup, nameof(FileSystemToolGroup.BatchEditFilesAsync), workspaceRootProvider, name: "BatchEdit", fallbackToWorkspaceRootWhenMissing: false),
             AIFunctionFactoryHelper.Create(toolGroup, nameof(FileSystemToolGroup.ListDirectoryAsync), workspaceRootProvider, name: "LS"),
             AIFunctionFactoryHelper.Create(toolGroup, nameof(FileSystemToolGroup.GetWorkspaceOverviewAsync), workspaceRootProvider),
             AIFunctionFactoryHelper.Create(toolGroup, nameof(FileSystemToolGroup.DeleteFileAsync), workspaceRootProvider, fallbackToWorkspaceRootWhenMissing: false),
@@ -111,16 +114,47 @@ public class FileSystemToolGroup
 {
     private readonly IToolConfirmationService _confirmationService;
     private readonly FileSystemToolOptions? _options;
+    private readonly Func<string?>? _workspaceRootProvider;
 
     /// <summary>
     /// 创建 FileSystemToolGroup 实例
     /// </summary>
     /// <param name="confirmationService">工具调用确认服务</param>
     /// <param name="options">读取预算配置（可空，空则用内置默认）</param>
-    public FileSystemToolGroup(IToolConfirmationService confirmationService, FileSystemToolOptions? options = null)
+    /// <param name="workspaceRootProvider">
+    /// 工作区根目录提供器（可空）。仅用于<b>嵌套路径参数</b>（如 BatchEdit 的 <c>edits[].path</c>）：
+    /// 顶层 path/rootPath 由 <see cref="AIFunctionFactoryHelper"/> 的绑定层锚定，嵌套参数拿不到这层保护。
+    /// </param>
+    public FileSystemToolGroup(
+        IToolConfirmationService confirmationService,
+        FileSystemToolOptions? options = null,
+        Func<string?>? workspaceRootProvider = null)
     {
         _confirmationService = confirmationService;
         _options = options;
+        _workspaceRootProvider = workspaceRootProvider;
+    }
+
+    /// <summary>
+    /// 把工具参数里的路径解析为绝对路径：相对路径按工作区根锚定，绝对路径原样返回。
+    /// </summary>
+    /// <param name="path">模型给出的路径。</param>
+    /// <returns>解析后的路径；无工作区根或解析失败时原样返回，交由工具原有错误处理。</returns>
+    private string ResolveNestedPath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return path;
+
+        try
+        {
+            if (Path.IsPathFullyQualified(path)) return path;
+
+            var root = _workspaceRootProvider?.Invoke();
+            return string.IsNullOrWhiteSpace(root) ? path : Path.GetFullPath(Path.Combine(root, path));
+        }
+        catch
+        {
+            return path;
+        }
     }
 
     /// <summary>
@@ -388,7 +422,7 @@ public class FileSystemToolGroup
     /// <param name="limit">本次最多返回的行数</param>
     /// <param name="cancellationToken">取消令牌（用户中止回合时尽快停止长耗时操作）。</param>
     /// <returns>文件内容</returns>
-    [Description("读取文本文件内容，支持按行分页（offset/limit）。不传 limit 时按配置默认（默认 800 行）。二进制文件不可用本工具：表格用 ReadSpreadsheet，其它二进制请说明需求。")]
+    [Description("读取文本文件内容，支持按行分页（offset/limit）。不传 limit 时按配置默认（默认 800 行）。二进制文件不可用本工具：表格用 ReadSpreadsheet，其它二进制请说明需求。互相独立的读取请在同一条消息里并发发出（一次 3–5 个），不要相邻轮次逐个调用。")]
     public async Task<ToolResult<string>> ReadFileAsync(
         [Description("文件路径；相对路径基于工作区根目录")] string path,
         [Description("起始行号，从 1 开始，默认 1")] int offset = 1,
@@ -1133,7 +1167,7 @@ public class FileSystemToolGroup
     /// <param name="maxResults">最大返回数量</param>
     /// <returns>匹配的文件列表</returns>
     /// <param name="cancellationToken">取消令牌（用户中止回合时尽快停止长耗时操作）。</param>
-    [Description("按文件名模式搜索文件，支持 glob 通配符（如 *.cs、**/*.cs）")]
+    [Description("按文件名模式搜索文件，支持 glob 通配符（如 *.cs、**/*.cs）。互相独立的搜索请在同一条消息里并发发出（一次 3–5 个），不要相邻轮次逐个调用。")]
     public async Task<ToolResult<string>> SearchFilesAsync(
         [Description("搜索根目录；相对路径基于工作区根目录，不传表示工作区根")] string rootPath,
         [Description("文件名 glob 模式，如 *.cs、**/*.cs、appsettings.*.json")] string pattern,
@@ -1226,7 +1260,7 @@ public class FileSystemToolGroup
     /// <param name="maxResults">最大返回匹配行数</param>
     /// <returns>匹配的文件路径、行号和行内容</returns>
     /// <param name="cancellationToken">取消令牌（用户中止回合时尽快停止长耗时操作）。</param>
-    [Description("按正则表达式搜索文件内容，返回匹配的文件路径、行号和行内容；被跳过的二进制/超大/读取失败文件会在结果末尾列出")]
+    [Description("按正则表达式搜索文件内容，返回匹配的文件路径、行号和行内容；被跳过的二进制/超大/读取失败文件会在结果末尾列出。互相独立的搜索请在同一条消息里并发发出（一次 3–5 个），不要相邻轮次逐个调用。")]
     public async Task<ToolResult<string>> GrepAsync(
         [Description("搜索根目录；相对路径基于工作区根目录，不传表示工作区根")] string rootPath,
         [Description("正则表达式（不区分大小写，5 秒超时）")] string pattern,
@@ -1688,7 +1722,7 @@ public class FileSystemToolGroup
     /// <param name="replace_all">是否替换全部匹配。</param>
     /// <returns>替换结果。</returns>
     /// <param name="cancellationToken">取消令牌（用户中止回合时尽快停止长耗时操作）。</param>
-    [Description("对文件执行精确字符串替换（old_string → new_string）。默认要求 old_string 唯一，多点替换请用 MultiEdit 或 replace_all=true。创建/覆盖整个文件请用 Write。")]
+    [Description("对文件执行精确字符串替换（old_string → new_string）。默认要求 old_string 唯一，多点替换请用 MultiEdit 或 replace_all=true。创建/覆盖整个文件请用 Write；同一批改动涉及多个文件时用 BatchEdit 一次完成，不要逐个 Edit。")]
     public async Task<ToolResult<string>> EditFileAsync(
         [Description("目标文件路径；相对路径基于工作区根目录")] string path,
         [Description("待替换的原文，必须与文件内容逐字符一致（含空白/缩进/换行），默认还要求全文唯一")] string old_string,
@@ -1754,7 +1788,7 @@ public class FileSystemToolGroup
     /// <param name="edits">替换操作列表。</param>
     /// <returns>批量替换结果。</returns>
     /// <param name="cancellationToken">取消令牌（用户中止回合时尽快停止长耗时操作）。</param>
-    [Description("对同一文件原子批量执行多条精确字符串替换；任一条失败则整体不写入。edits 数组中每项为 {oldString, newString, replaceAll}，语义与 Edit 的 old_string/new_string/replace_all 一致。")]
+    [Description("对同一文件原子批量执行多条精确字符串替换；任一条失败则整体不写入。edits 数组中每项为 {oldString, newString, replaceAll}，语义与 Edit 的 old_string/new_string/replace_all 一致。改动跨多个文件时用 BatchEdit 一次完成。")]
     public async Task<ToolResult<string>> MultiEditFileAsync(
         [Description("目标文件路径；相对路径基于工作区根目录")] string path,
         [Description("按顺序应用的替换列表；任一条失败则整体不写入")] IReadOnlyList<EditOperation> edits,
@@ -1820,6 +1854,148 @@ public class FileSystemToolGroup
     }
 
     /// <summary>
+    /// 跨文件原子批量替换：全部校验通过才写盘，任一条失败则一个文件都不写。
+    /// </summary>
+    /// <param name="edits">跨文件替换列表，按出现顺序应用；同一 path 的多条依次作用于同一文件。</param>
+    /// <param name="cancellationToken">取消令牌（用户中止回合时尽快停止长耗时操作）。</param>
+    /// <returns>批量替换结果，按文件分节。</returns>
+    [Description("跨文件批量精确替换：edits 每项为 {path, oldString, newString, replaceAll}，语义与 Edit 一致。先在内存里全线校验，全部通过才写盘——任一条校验失败则一个文件都不写；写盘阶段若某个文件失败，会如实报告已写入数量。同一批改动涉及多个文件时用它一次完成，不要逐个 Edit。")]
+    public async Task<ToolResult<string>> BatchEditFilesAsync(
+        [Description("跨文件替换列表；按出现顺序应用，path 相同的多条依次作用于同一文件")] IReadOnlyList<FileEditOperation> edits,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (edits is null || edits.Count == 0)
+            return ToolResult.Fail<string>("edits 不能为空；单文件多处改动可用 MultiEdit。");
+
+        // 1) 校验每条并解析路径，按路径首次出现顺序分组（同文件多条必须依次作用于同一份内容）
+        var groups = new List<(string Path, List<FileEditOperation> Ops)>();
+        // 路径去重口径随平台：Windows 不区分大小写，Linux/macOS 区分——
+        // 统一用 OrdinalIgnoreCase 会把 A.txt 与 a.txt 合并成同一文件，第二条编辑会落到错误的目标上。
+        var slots = new Dictionary<string, int>(
+            OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        for (var i = 0; i < edits.Count; i++)
+        {
+            var op = edits[i];
+            var ordinal = i + 1;
+            if (op is null)
+                return ToolResult.Fail<string>($"第 {ordinal} 条失败：操作项为空。");
+            if (string.IsNullOrWhiteSpace(op.Path))
+                return ToolResult.Fail<string>($"第 {ordinal} 条失败：path 不能为空。");
+            if (string.IsNullOrEmpty(op.OldString))
+                return ToolResult.Fail<string>($"第 {ordinal} 条失败：oldString 不能为空；如需创建/覆盖整个文件请用 Write。");
+            if (op.OldString == op.NewString)
+                return ToolResult.Fail<string>($"第 {ordinal} 条失败：oldString 与 newString 相同。");
+
+            // 嵌套 path 不经过绑定层锚定，必须在这里按工作区根解析
+            var fullPath = ResolveNestedPath(op.Path);
+            if (!slots.TryGetValue(fullPath, out var slot))
+            {
+                slot = groups.Count;
+                slots[fullPath] = slot;
+                groups.Add((fullPath, new List<FileEditOperation>()));
+            }
+            groups[slot].Ops.Add(op);
+        }
+
+        // 2) 先在内存里把整批算完：任一条不成立就整体返回，磁盘一个字节都不动
+        var pending = new List<(string Path, string Text, TextFileCodec.TextFileFormat Format, int Count, int Anchor)>();
+        foreach (var (path, ops) in groups)
+        {
+            if (Directory.Exists(path))
+                return ToolResult.Fail<string>(DirectoryPathMessage(path, "批量编辑需要包含文件名的文件路径"));
+            if (!File.Exists(path))
+                return ToolResult.Fail<string>($"未找到文件: {path}。请先用 Read 核对路径。"
+                    + Environment.NewLine + PathAdvisor.Describe(path));
+
+            var (current, format) = await TextFileCodec.ReadAllTextAsync(path, cancellationToken);
+            var anchor = -1;
+            foreach (var op in ops)
+            {
+                var match = EditMatcher.Apply(current, op.OldString, op.NewString, op.ReplaceAll);
+                if (match.Count == 0)
+                    return ToolResult.Fail<string>($"文件 {path} 失败：{EditMatcher.DescribeMiss(current, op.OldString, path)}");
+                if (match.Count > 1 && !op.ReplaceAll)
+                    return ToolResult.Fail<string>($"文件 {path} 失败：匹配到 {match.Count} 处，请扩大上下文或设置 replaceAll=true。");
+
+                if (anchor < 0) anchor = match.Index;
+                current = match.Updated;
+            }
+
+            pending.Add((path, current, format, ops.Count, anchor));
+        }
+
+        // 3) 逐目标确认：拒绝/计划模式下整批不写（此时仍未动磁盘）
+        foreach (var item in pending)
+        {
+            if (await ConfirmOrBlockAsync(nameof(BatchEditFilesAsync), item.Path,
+                new Dictionary<string, object?>
+                {
+                    ["path"] = item.Path,
+                    ["edits"] = item.Count
+                }) is { } blocked)
+            {
+                return blocked;
+            }
+        }
+
+        // 4) 全部通过后统一写盘
+        var written = 0;
+        foreach (var item in pending)
+        {
+            try
+            {
+                await TextFileCodec.WriteAllTextAsync(item.Path, item.Text, item.Format, cancellationToken);
+                written++;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("批量编辑写盘失败", ex, item.Path);
+                return ToolResult.Fail<string>(
+                    $"已写入 {written}/{pending.Count} 个文件后失败：{item.Path} —— {ex.Message}。"
+                    + "请用 Read 核对已写入文件的实际内容后再决定是否重试。");
+            }
+        }
+
+        // 5) 结果按文件分节；只给前几个文件带变更上下文，整条上限 8000 字符
+        var builder = new StringBuilder();
+        builder.Append("已批量应用 ").Append(edits.Count).Append(" 条替换，涉及 ")
+            .Append(pending.Count).Append(" 个文件（全部校验通过后才写盘）。");
+
+        for (var i = 0; i < pending.Count; i++)
+        {
+            var item = pending[i];
+            var head = $"\n[{i + 1}/{pending.Count}] {item.Path}（{item.Count} 条）";
+            if (builder.Length + head.Length > BatchEditResultCharLimit)
+            {
+                builder.Append($"\n…（其余 {pending.Count - i} 个文件已写入，未列出；需要时用 Read 核对）");
+                break;
+            }
+
+            builder.Append(head);
+            if (i < BatchEditContextFiles)
+            {
+                var context = BuildEditContext(item.Text, item.Anchor);
+                if (!string.IsNullOrEmpty(context) && builder.Length + context.Length <= BatchEditResultCharLimit)
+                    builder.Append('\n').Append(context);
+            }
+        }
+
+        return ToolResult.Ok<string>(builder.ToString(), $"files={pending.Count}; edits={edits.Count}");
+    }
+
+    /// <summary>BatchEdit 结果中带变更上下文的文件数（其余只列路径，控制结果体量）。</summary>
+    private const int BatchEditContextFiles = 3;
+
+    /// <summary>BatchEdit 结果正文的字符上限；超出后只列文件清单，避免一次批量打满本轮工具预算。</summary>
+    private const int BatchEditResultCharLimit = 8_000;
+
+    /// <summary>
     /// 生成变更位置前后若干行的上下文片段，供模型就地核对。
     /// </summary>
     private static string BuildEditContext(string text, int changeIndex, int radius = 2)
@@ -1839,11 +2015,20 @@ public class FileSystemToolGroup
         var sb = new StringBuilder();
         for (var i = start; i <= end; i++)
         {
+            // 单行截断：压缩过的 JS/CSS/JSON 常常一整行几万字符，
+            // 原样带回会把工具结果顶爆，而模型需要的只是「改动落在哪一行」。
+            var line = lines[i];
+            if (line.Length > EditContextLineChars)
+                line = line[..EditContextLineChars] + $"…（本行共 {line.Length:N0} 字符）";
+
             sb.Append(i == lineNo ? "> " : "  ");
-            sb.Append(i + 1).Append(" | ").Append(lines[i]).Append('\n');
+            sb.Append(i + 1).Append(" | ").Append(line).Append('\n');
         }
         return sb.ToString().TrimEnd('\n');
     }
+
+    /// <summary>变更上下文里单行最多带回的字符数（压缩产物常是超长单行）。</summary>
+    private const int EditContextLineChars = 240;
 
     /// <summary>
     /// 获取文件或目录信息
