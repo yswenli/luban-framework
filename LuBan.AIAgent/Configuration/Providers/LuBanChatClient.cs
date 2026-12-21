@@ -33,6 +33,7 @@ public class LuBanChatClient : IProviderRouter, IChatClient
     private readonly Dictionary<string, IChatClient> _cachedClients;
     private readonly string _defaultProvider;
     private readonly Func<IChatClient, IChatClient>? _decorateClient;
+    private readonly Func<string, IChatClient, IChatClient>? _decorateModelClient;
     private int _disposedInt;
 
     /// <summary>
@@ -41,10 +42,16 @@ public class LuBanChatClient : IProviderRouter, IChatClient
     /// <param name="openAIClients">各 Provider 对应的 OpenAI 客户端及其配置</param>
     /// <param name="defaultProvider">默认 Provider 名称，省略模型前缀时使用此 Provider</param>
     /// <param name="decorateClient">可选的 IChatClient 装饰器工厂；为 null 时不对原始客户端做任何包装</param>
+    /// <param name="decorateModelClient">
+    /// 可选的目标模型级装饰器工厂（入参为 provider:model、原始客户端）；优先于 <paramref name="decorateClient"/>。
+    /// 用于按模型分别挂接审计/预算等装饰链——经 <see cref="CreateChatClient"/> 直接取目标客户端的调用方（如 Agent 的
+    /// FunctionInvokingChatClient）不经过本类 IChatClient 方法，ChatOptions.ModelId 恒为空，只能靠这里携带模型标识。
+    /// </param>
     public LuBanChatClient(
         IEnumerable<KeyValuePair<string, (OpenAIClient Client, OpenAIClientOptions? Options)>> openAIClients,
         string defaultProvider = "openai",
-        Func<IChatClient, IChatClient>? decorateClient = null)
+        Func<IChatClient, IChatClient>? decorateClient = null,
+        Func<string, IChatClient, IChatClient>? decorateModelClient = null)
     {
         _openAIClients = openAIClients?.ToDictionary(
             p => p.Key.ToLowerInvariant(),
@@ -52,6 +59,7 @@ public class LuBanChatClient : IProviderRouter, IChatClient
         _cachedClients = new Dictionary<string, IChatClient>();
         _defaultProvider = defaultProvider.ToLowerInvariant();
         _decorateClient = decorateClient;
+        _decorateModelClient = decorateModelClient;
     }
 
     /// <summary>
@@ -75,7 +83,9 @@ public class LuBanChatClient : IProviderRouter, IChatClient
             return cached;
 
         var raw = clientInfo.Client.GetChatClient(modelName).AsIChatClient();
-        var chatClient = _decorateClient is null ? raw : _decorateClient(raw);
+        var chatClient = _decorateModelClient is not null
+            ? _decorateModelClient(cacheKey, raw)
+            : _decorateClient is null ? raw : _decorateClient(raw);
         _cachedClients[cacheKey] = chatClient;
         return chatClient;
     }

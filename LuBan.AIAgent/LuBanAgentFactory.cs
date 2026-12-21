@@ -402,8 +402,10 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
         // 会话标识参与登记键：模型给的 callId 有的端点只是请求内序号，单用它会跨会话撞车
         var sessionContext = _serviceProvider.GetService<Abstractions.ISessionContext>();
         var sessionId = sessionContext?.SessionId;
+        // 宿主拦截器（如重复读取短路）：在真实工具执行前提供短路机会；未注册时为空列表
+        var interceptors = _serviceProvider.GetServices<IToolInvocationInterceptor>()?.ToList();
         client.FunctionInvoker = (context, ct) =>
-            InvokeToolAsync(invocations, sessionId, () => sessionContext?.EffectiveRoot, context, ct);
+            InvokeToolAsync(invocations, sessionId, () => sessionContext?.EffectiveRoot, interceptors, context, ct);
 
         // 装饰器必须在 FunctionInvokingChatClient 外层：它在每次 LLM 请求前把「核心 + 已加载」工具
         // 合并进 ChatOptions，FICC 才能把新加载的 schema 发给模型。
@@ -421,6 +423,7 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
     /// <param name="invocations">工具调用登记表；为 null 时只执行串行闸门与工具本身。</param>
     /// <param name="sessionId">会话标识（登记键的一部分，用于隔离不同会话的同名 callId）。</param>
     /// <param name="workspaceRootProvider">工作区根提供者（文件类工具串行的资源键）；可为 null。</param>
+    /// <param name="interceptors">宿主注册的工具调用拦截器；为 null 或空时不拦截。</param>
     /// <param name="context">调用上下文（含工具与实参）。</param>
     /// <param name="ct">回合令牌。</param>
     /// <returns>工具返回值。</returns>
@@ -432,6 +435,7 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
         ToolInvocationRegistry? invocations,
         string? sessionId,
         Func<string?>? workspaceRootProvider,
+        IReadOnlyList<IToolInvocationInterceptor>? interceptors,
         FunctionInvocationContext context,
         CancellationToken ct)
     {
@@ -446,6 +450,33 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
         SemaphoreSlim? todoGate = null;
         try
         {
+            // 宿主拦截器先于串行闸门与真实执行：命中即短路返回（如同一文件未变更时的重复 Read），不占磁盘资源。
+            // 拦截器异常一律放行给真实工具，保证短路优化绝不破坏正常调用。
+            if (interceptors is { Count: > 0 })
+            {
+                foreach (var interceptor in interceptors)
+                {
+                    ToolInterceptResult? intercepted;
+                    try
+                    {
+                        intercepted = await interceptor.TryInterceptAsync(context, linked.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (linked.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch
+                    {
+                        continue;
+                    }
+
+                    if (intercepted is not null)
+                    {
+                        return intercepted.Result;
+                    }
+                }
+            }
+
             // 同一回复的多个 TodoWrite 可能并发启动：按会话排队，保证按调用发起的先来先执行
             if (string.Equals(context.Function.Name, TodoToolGroup.ToolName, StringComparison.OrdinalIgnoreCase))
             {
@@ -464,7 +495,9 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
                 lease = await ToolConcurrencyGate.AcquireAsync(resourceKey, linked.Token).ConfigureAwait(false);
             }
 
-            return await context.Function.InvokeAsync(context.Arguments, linked.Token).ConfigureAwait(false);
+            var result = await context.Function.InvokeAsync(context.Arguments, linked.Token).ConfigureAwait(false);
+            NotifyInvoked(interceptors, context, result);
+            return result;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -485,6 +518,28 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
             if (registered)
             {
                 invocations!.Release(sessionId, callId);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 通知拦截器真实工具已返回结果；回调异常一律忽略，不影响正常返回。
+    /// </summary>
+    private static void NotifyInvoked(
+        IReadOnlyList<IToolInvocationInterceptor>? interceptors,
+        FunctionInvocationContext context,
+        object? result)
+    {
+        if (interceptors is not { Count: > 0 }) return;
+        foreach (var interceptor in interceptors)
+        {
+            try
+            {
+                interceptor.OnInvoked(context, result);
+            }
+            catch
+            {
+                // 缓存登记失败只影响短路优化命中率，不影响工具结果本身
             }
         }
     }
