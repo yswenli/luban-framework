@@ -87,6 +87,55 @@ public class SessionRuntimeExecutionContextUnitTest
     }
 
     [TestMethod]
+    public async Task Turn_FallsBackToRefreshedBaseContext_WhenEnqueueCapturedNull()
+    {
+        var root = CreateWorkspaceRoot();
+        var chat = new RecordingChatClient();
+        await using var sp = Build(root, chat);
+
+        using var scope = sp.CreateScope();
+        var runtimes = scope.ServiceProvider.GetRequiredService<SessionRuntimeManager>();
+
+        // 先在没有回合上下文时创建并启动运行循环：循环 EC 从此固定为空。
+        var runtime = runtimes.GetOrCreate("s4", "local", "default", root);
+
+        // 模拟回合入口在作用域里刷新基础上下文（AutoNameAgentHost 的兜底路径）。
+        var previous = AmbientSessionId.Value;
+        AmbientSessionId.Value = "sid-base";
+        try
+        {
+            runtime.UpdateBaseExecutionContext(ExecutionContext.Capture());
+        }
+        finally
+        {
+            AmbientSessionId.Value = previous;
+        }
+
+        var observed = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var turn = new RuntimeTurn
+        {
+            Text = "hi",
+            RunAsync = (_, _) =>
+            {
+                observed.TrySetResult(AmbientSessionId.Value);
+                return Task.CompletedTask;
+            }
+        };
+
+        // 复现「入队侧捕获缺失」：抑制流后 EnqueueAsync 里的 Capture() 返回 null，
+        // 只能靠 UpdateBaseExecutionContext 刷新的基础上下文兜底。
+        using (ExecutionContext.SuppressFlow())
+        {
+            await runtime.EnqueueAsync(turn);
+        }
+
+        var completed = await Task.WhenAny(observed.Task, Task.Delay(WaitTimeout)) == observed.Task;
+        Assert.IsTrue(completed, "回合应在超时前完成");
+        Assert.AreEqual("sid-base", await observed.Task,
+            "入队侧未捕获上下文时，回合必须回退到 UpdateBaseExecutionContext 刷新的基础上下文");
+    }
+
+    [TestMethod]
     public async Task Turn_WithoutAmbient_StillRunsWithNullContext()
     {
         var root = CreateWorkspaceRoot();

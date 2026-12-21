@@ -44,6 +44,7 @@ public sealed class SessionRuntime : IAsyncDisposable
     private int _running;
     private int _pendingReload;
     private int _disposed;
+    private ExecutionContext? _baseContext;
 
     /// <summary>会话标识。</summary>
     public string SessionId { get; }
@@ -110,6 +111,24 @@ public sealed class SessionRuntime : IAsyncDisposable
     /// </remarks>
     public void Start() => _loop ??= Task.Run(ProcessLoopAsync);
 
+    /// <summary>
+    /// 刷新运行循环的基础 <see cref="ExecutionContext"/>。
+    /// </summary>
+    /// <param name="context">调用方当前上下文的快照；传 null 表示清除。</param>
+    /// <remarks>
+    /// <para>
+    /// 运行循环的自身上下文在 <see cref="Start"/> 时只快照一次，之后无法更改。
+    /// 而运行时可能在「不带回合作用域」的流程里先被创建（例如打开会话时预热），
+    /// 此后循环内直接读 AsyncLocal 的调用就永远拿不到回合作用域。
+    /// </para>
+    /// <para>
+    /// 回合级上下文优先用 <see cref="RuntimeTurn.ExecutionContext"/>（入队时捕获，最精确）；
+    /// 该捕获缺失时（流被抑制等）回退到本处刷新的基础上下文，作为兜底而不是空跑。
+    /// </para>
+    /// </remarks>
+    public void UpdateBaseExecutionContext(ExecutionContext? context)
+        => Volatile.Write(ref _baseContext, context);
+
     /// <summary>入队一个回合。</summary>
     /// <param name="turn">回合。</param>
     /// <param name="cancellationToken">入队取消令牌。</param>
@@ -133,7 +152,8 @@ public sealed class SessionRuntime : IAsyncDisposable
                 try
                 {
                     // 取出后即清空引用，避免回合对象长期持有调用方的 ExecutionContext。
-                    var turnContext = turn.ExecutionContext;
+                    // 入队侧捕获缺失时回退到最近刷新的基础上下文，避免回合完全脱离回合作用域。
+                    var turnContext = turn.ExecutionContext ?? Volatile.Read(ref _baseContext);
                     turn.ExecutionContext = null;
                     await RunWithExecutionContextAsync(turnContext, async () =>
                     {
