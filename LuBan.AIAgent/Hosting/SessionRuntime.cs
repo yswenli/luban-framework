@@ -103,6 +103,11 @@ public sealed class SessionRuntime : IAsyncDisposable
     }
 
     /// <summary>启动运行循环（幂等）。</summary>
+    /// <remarks>
+    /// 运行循环是长驻后台任务，只在启动时快照一次 <see cref="ExecutionContext"/>；
+    /// 调用方在入队时写入的 AsyncLocal（如 token 预算的会话上下文）不会随通道投递进入此处，
+    /// 故上下文由 <see cref="RuntimeTurn.ExecutionContext"/> 按回合携带并在执行回合时恢复。
+    /// </remarks>
     public void Start() => _loop ??= Task.Run(ProcessLoopAsync);
 
     /// <summary>入队一个回合。</summary>
@@ -111,6 +116,10 @@ public sealed class SessionRuntime : IAsyncDisposable
     public ValueTask EnqueueAsync(RuntimeTurn turn, CancellationToken cancellationToken = default)
     {
         LastActive = DateTimeOffset.UtcNow;
+        // 在入队方（调用方）流程上捕获 ExecutionContext：回合里的 AsyncLocal 归因依赖它，
+        // 而运行循环自身的 EC 只在 Start() 时快照一次，不能作为消息级上下文载体。
+        // ExecutionContext 被流抑制时 Capture() 返回 null，此时退化为原行为。
+        turn.ExecutionContext ??= ExecutionContext.Capture();
         return _queue.Writer.WriteAsync(turn, cancellationToken);
     }
 
@@ -123,9 +132,15 @@ public sealed class SessionRuntime : IAsyncDisposable
                 Interlocked.Exchange(ref _running, 1);
                 try
                 {
-                    using var tempScope = TempDirectory.Push(
-                        new StaticTempDirectoryProvider(SessionContext.ResolveTempDirectory()));
-                    await turn.RunAsync(SessionContext, turn.CancellationToken);
+                    // 取出后即清空引用，避免回合对象长期持有调用方的 ExecutionContext。
+                    var turnContext = turn.ExecutionContext;
+                    turn.ExecutionContext = null;
+                    await RunWithExecutionContextAsync(turnContext, async () =>
+                    {
+                        using var tempScope = TempDirectory.Push(
+                            new StaticTempDirectoryProvider(SessionContext.ResolveTempDirectory()));
+                        await turn.RunAsync(SessionContext, turn.CancellationToken).ConfigureAwait(false);
+                    }).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {
@@ -146,6 +161,44 @@ public sealed class SessionRuntime : IAsyncDisposable
         {
             // 运行循环被 Dispose 取消
         }
+    }
+
+    /// <summary>
+    /// 在指定 <see cref="ExecutionContext"/> 内启动回合任务并等待完成；上下文为空时等价于直接执行。
+    /// </summary>
+    /// <remarks>
+    /// <see cref="ExecutionContext.Run(ExecutionContext, ContextCallback, object?)"/> 只接受同步回调：
+    /// 在回调内启动异步回合体并引出其 <see cref="Task"/>，再在循环自身的上下文里等待。
+    /// 回合体首个 await 之前的同步段与后续续体都会沿用被恢复的上下文；
+    /// 回调返回时 Run 会自动把运行循环的上下文还原。
+    /// </remarks>
+    private static async Task RunWithExecutionContextAsync(ExecutionContext? executionContext, Func<Task> turnBody)
+    {
+        if (executionContext is null)
+        {
+            await turnBody().ConfigureAwait(false);
+            return;
+        }
+
+        var state = new TurnRunState(turnBody);
+        ExecutionContext.Run(executionContext, static s =>
+        {
+            var runState = (TurnRunState)s!;
+            runState.Task = runState.Body();
+        }, state);
+
+        if (state.Task is not null)
+        {
+            await state.Task.ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>承接 <see cref="ExecutionContext.Run"/> 回调里启动的回合任务。</summary>
+    private sealed class TurnRunState(Func<Task> body)
+    {
+        public Func<Task> Body { get; } = body;
+
+        public Task? Task { get; set; }
     }
 
     /// <inheritdoc />
@@ -202,4 +255,11 @@ public sealed class RuntimeTurn
 
     /// <summary>本轮取消令牌。</summary>
     public CancellationToken CancellationToken { get; init; }
+
+    /// <summary>
+    /// 入队时捕获的调用方 <see cref="System.Threading.ExecutionContext"/>。
+    /// 由 <see cref="SessionRuntime.EnqueueAsync"/> 自动填充；运行循环执行本回合前会恢复该上下文，
+    /// 使调用方在流程上设置的 AsyncLocal 对回合内的调用可见。回合开始执行后即被清空引用。
+    /// </summary>
+    public ExecutionContext? ExecutionContext { get; set; }
 }
