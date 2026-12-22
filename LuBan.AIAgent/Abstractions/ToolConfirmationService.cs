@@ -996,7 +996,10 @@ public class ToolConfirmationService : IToolConfirmationService
 
             if (review is { Verdict: ToolSecurityVerdict.Allow })
             {
-                return EnumConfirmationOutcome.Allowed;
+                // 审查 await 期间本轮/子代理可能已被取消：取消优先，不能放行已取消的调用
+                return effectiveToken.IsCancellationRequested
+                    ? EnumConfirmationOutcome.Denied
+                    : EnumConfirmationOutcome.Allowed;
             }
 
             if (review is { Verdict: ToolSecurityVerdict.Alert } && !string.IsNullOrWhiteSpace(review.Reason))

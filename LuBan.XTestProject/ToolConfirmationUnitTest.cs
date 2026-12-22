@@ -1269,6 +1269,27 @@ public class ToolConfirmationUnitTest
     }
 
     [TestMethod]
+    public async Task SecurityReview_TokenCanceledBeforeAllowReturn_DeniedWithoutCallback()
+    {
+        var service = CreateService(out var context);
+        var callbackInvoked = false;
+        using var cts = new CancellationTokenSource();
+        Configure(context, callback: (_, _) => { callbackInvoked = true; return Task.FromResult(ConfirmResult.Allow); });
+        context.CancellationToken = cts.Token;
+        context.SecurityReviewer = async (_, _, _) =>
+        {
+            // 审查完成瞬间回合被取消：审查器不抛异常，直接返回 Allow
+            await cts.CancelAsync();
+            return new ToolSecurityReview(ToolSecurityVerdict.Allow);
+        };
+
+        var outcome = await service.EvaluateAsync("RunShellAsync", null, new Dictionary<string, object?> { ["command"] = "git status" });
+
+        Assert.AreEqual(EnumConfirmationOutcome.Denied, outcome, "取消后即使审查返回 Allow 也不能放行");
+        Assert.IsFalse(callbackInvoked, "取消后不应再弹确认");
+    }
+
+    [TestMethod]
     public void SecurityAlertScope_RestoresPreviousOnDispose()
     {
         Assert.IsNull(ToolConfirmationContext.CurrentSecurityAlert);
