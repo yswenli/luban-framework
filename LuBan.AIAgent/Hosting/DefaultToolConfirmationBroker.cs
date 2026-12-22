@@ -50,18 +50,28 @@ public sealed class DefaultToolConfirmationBroker : IToolConfirmationBroker
     private readonly TimeSpan _timeout;
 
     /// <summary>创建 broker。</summary>
-    /// <param name="options">Agent 配置（读 <c>LuBanAgent:Confirmation:TimeoutSeconds</c>）。</param>
+    /// <param name="options">Agent 配置（读 <c>LuBanAgent:Confirmation:TimeoutSeconds</c>；负值=永久等待，0=未配置回退 60 秒）。</param>
     /// <param name="timeoutOverride">测试用超时覆盖；生产传 null。</param>
     public DefaultToolConfirmationBroker(
         IOptions<LuBanAgentOptions> options,
         TimeSpan? timeoutOverride = null)
     {
         var seconds = options.Value.Confirmation.TimeoutSeconds;
-        TimeoutSeconds = seconds > 0 ? seconds : 60;
-        _timeout = timeoutOverride ?? TimeSpan.FromSeconds(TimeoutSeconds);
+        if (seconds < 0)
+        {
+            // 永久等待：TimeoutSeconds 对外以 0 表示无上限（帧与快照据此不显示倒计时）；不能用 TimeSpan.Zero，否则 Task.Delay(0) 立即按拒绝返回
+            TimeoutSeconds = 0;
+            _timeout = timeoutOverride ?? Timeout.InfiniteTimeSpan;
+        }
+        else
+        {
+            TimeoutSeconds = seconds > 0 ? seconds : 60;
+            _timeout = timeoutOverride ?? TimeSpan.FromSeconds(TimeoutSeconds);
+        }
     }
 
     /// <inheritdoc />
+    /// <remarks>0 表示永久等待（无上限）。</remarks>
     public int TimeoutSeconds { get; }
 
     /// <inheritdoc />

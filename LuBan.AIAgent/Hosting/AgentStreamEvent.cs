@@ -141,16 +141,18 @@ public sealed record AttachmentAddedEvent(
 /// <param name="ConfirmationId">本次确认标识（框架生成，非 callId）。</param>
 /// <param name="ToolName">工具方法名。</param>
 /// <param name="Arguments">工具参数。</param>
-/// <param name="TimeoutSeconds">等待上限，超时按拒绝处理。</param>
+/// <param name="TimeoutSeconds">等待上限，超时按拒绝处理；0 表示永久等待。</param>
 /// <param name="Origin">确认来源（编排子代理节点）；主代理发起的确认为 null。仅用于宿主 UI 标注。</param>
 /// <param name="CallId">本确认所属的工具调用标识；无法关联时为 null。</param>
+/// <param name="Alert">弹框前的安全审查告警；无告警时为 null。</param>
 public sealed record ToolConfirmationRequestedEvent(
     string ConfirmationId,
     string ToolName,
     IReadOnlyDictionary<string, object?> Arguments,
     int TimeoutSeconds,
     ToolConfirmationOrigin? Origin = null,
-    string? CallId = null) : AgentStreamEvent;
+    string? CallId = null,
+    ToolSecurityAlert? Alert = null) : AgentStreamEvent;
 
 /// <summary>
 /// 已发出的工具确认请求被取消（如子代理超时/回合取消），宿主据此关闭确认弹窗并释放等待。

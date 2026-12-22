@@ -429,6 +429,39 @@ public class DefaultUserQuestionBrokerUnitTest
     {
         Assert.AreEqual(42, Build(42).TimeoutSeconds);
     }
+
+    [TestMethod]
+    public async Task Timeout_Negative_MeansPermanent()
+    {
+        var sut = new DefaultUserQuestionBroker(Options.Create(new LuBanAgentOptions
+        {
+            Confirmation = new ToolConfirmationOptions { TimeoutSeconds = -1 },
+            Interaction = new InteractionOptions { TimeoutSeconds = -1 }
+        }));
+
+        Assert.AreEqual(0, sut.TimeoutSeconds, "负值=永久等待，对外以 0 表示无上限");
+
+        var pending = sut.Register("sid", Questions());
+        var wait = sut.WaitAsync(pending, CancellationToken.None);
+
+        var winner = await Task.WhenAny(wait, Task.Delay(150));
+        Assert.AreNotSame(wait, winner, "永久等待不应自行超时取消");
+
+        Assert.IsTrue(sut.TryCancel("sid", pending.QuestionId));
+        Assert.AreEqual(UserQuestionOutcome.Cancelled, (await wait).Outcome);
+    }
+
+    [TestMethod]
+    public void Timeout_UnsetInteraction_FallsBackToNegativeConfirmation()
+    {
+        var sut = new DefaultUserQuestionBroker(Options.Create(new LuBanAgentOptions
+        {
+            Confirmation = new ToolConfirmationOptions { TimeoutSeconds = -1 },
+            Interaction = new InteractionOptions { TimeoutSeconds = 0 }
+        }));
+
+        Assert.AreEqual(0, sut.TimeoutSeconds);
+    }
 }
 
 /// <summary>

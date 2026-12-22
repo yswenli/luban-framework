@@ -325,12 +325,24 @@ public class ToolConfirmationContext
     public Func<string, IReadOnlyDictionary<string, object?>, ConfirmResult?>? PolicyGuard { get; set; }
 
     /// <summary>
+    /// 工具调用前的异步安全审查（弹确认框之前的预判）。返回三档结论：
+    /// <see cref="ToolSecurityVerdict.Allow"/> 放行不弹框；<see cref="ToolSecurityVerdict.Alert"/> 弹框并带告警原因；
+    /// 其余（<see cref="ToolSecurityVerdict.Unknown"/> / <c>null</c> / 抛异常 / 超时）退回原有确认弹框。
+    /// </summary>
+    /// <remarks>
+    /// 只在「确实要弹确认框」之前调用（免确认名单、工作区内授权、Plan/Bypass 等分支不会触发），
+    /// 不占交互串行门。判定为放行时不写入本轮/本会话授权记忆，下一次调用仍会重新审查。
+    /// </remarks>
+    public Func<string, IReadOnlyDictionary<string, object?>, CancellationToken, Task<ToolSecurityReview?>>? SecurityReviewer { get; set; }
+
+    /// <summary>
     /// 重置上下文到初始状态（每轮对话结束时调用）。
     /// </summary>
     public void Reset()
     {
         Callback = null;
         PolicyGuard = null;
+        SecurityReviewer = null;
         AskQuestions = null;
         WorkspacePathChecker = null;
         CancellationToken = default;
@@ -356,6 +368,9 @@ public class ToolConfirmationContext
 
     private static readonly AsyncLocal<ToolConfirmationOrigin?> OriginInScope = new();
 
+    /// <summary>当前确认携带的安全审查告警；无告警时为 <c>null</c>。</summary>
+    private static readonly AsyncLocal<ToolSecurityAlert?> AlertInScope = new();
+
     /// <summary>当前调用链子代理作用域的取消令牌（Task 超时/取消时触发），用于打断授权等待。</summary>
     private static readonly AsyncLocal<CancellationToken> SubAgentCancellationInScope = new();
 
@@ -376,6 +391,12 @@ public class ToolConfirmationContext
     /// 宿主在确认回调内读取并展示，仅用于 UI 标注来源，不参与授权判定。
     /// </summary>
     public static ToolConfirmationOrigin? CurrentOrigin => OriginInScope.Value;
+
+    /// <summary>
+    /// 当前确认携带的安全审查告警；无告警（或旧链路未审查）时为 <c>null</c>。
+    /// 宿主在确认回调内读取并展示告警原因，不参与授权判定。
+    /// </summary>
+    public static ToolSecurityAlert? CurrentSecurityAlert => AlertInScope.Value;
 
     /// <summary>
     /// 当前调用链是否处于编排子代理执行作用域。
@@ -438,6 +459,19 @@ public class ToolConfirmationContext
     }
 
     /// <summary>
+    /// 仅设置安全审查告警作用域（不改子代理语义）。供远端宿主在本地回放确认帧时恢复告警，
+    /// 使本地确认回调能读到与发起端一致的告警；Dispose 还原进入前的告警。
+    /// </summary>
+    /// <param name="alert">告警信息；null 表示清除当前告警。</param>
+    /// <returns>作用域令牌。</returns>
+    public static IDisposable EnterSecurityAlertScope(ToolSecurityAlert? alert)
+    {
+        var previous = AlertInScope.Value;
+        AlertInScope.Value = alert;
+        return new AlertScopeToken(previous);
+    }
+
+    /// <summary>
     /// 子代理作用域令牌。必须按 LIFO 顺序释放；重复 Dispose 不再改写深度，避免作用域泄漏。
     /// </summary>
     private sealed class SubAgentScopeToken(
@@ -475,6 +509,22 @@ public class ToolConfirmationContext
             if (Interlocked.Exchange(ref _disposed, 1) == 1)
                 return;
             OriginInScope.Value = previous;
+        }
+    }
+
+    /// <summary>
+    /// 告警的轻量作用域令牌；Dispose 还原进入前的告警。
+    /// </summary>
+    private sealed class AlertScopeToken(ToolSecurityAlert? previous) : IDisposable
+    {
+        private int _disposed;
+
+        /// <summary>还原进入前的告警；重复调用不再改动。</summary>
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 1)
+                return;
+            AlertInScope.Value = previous;
         }
     }
 }
@@ -917,10 +967,46 @@ public class ToolConfirmationService : IToolConfirmationService
             return EnumConfirmationOutcome.Denied;
         }
 
-        // 并行子代理可能同时请求确认，而宿主确认 UI 均为单槽，故串行化：
-        // 同一会话同一时刻只允许一个交互（确认或提问）在途，其余排队，避免先到请求被覆盖后永久等待。
         // 使用子代理有效令牌：子代理超时/取消时排队与等待都必须立即结束，不能占死在交互门上。
         var effectiveToken = ToolConfirmationContext.ResolveEffectiveCancellationToken(_context.CancellationToken);
+        if (effectiveToken.IsCancellationRequested)
+        {
+            return EnumConfirmationOutcome.Denied;
+        }
+
+        // 弹框前的异步安全审查：放行则不弹框直接执行；告警则带原因弹框；其余（不确定/异常/超时）退回普通弹框。
+        // 审查不占交互串行门：判定放行的调用无需排在别的弹框后面等待。
+        ToolSecurityAlert? alert = null;
+        if (_context.SecurityReviewer is { } reviewer)
+        {
+            ToolSecurityReview? review;
+            try
+            {
+                review = await reviewer(toolName, arguments, effectiveToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (effectiveToken.IsCancellationRequested)
+            {
+                return EnumConfirmationOutcome.Denied;
+            }
+            catch
+            {
+                // 审查器自身异常/超时按「不确定」处理：不默认放行，也不误报告警
+                review = null;
+            }
+
+            if (review is { Verdict: ToolSecurityVerdict.Allow })
+            {
+                return EnumConfirmationOutcome.Allowed;
+            }
+
+            if (review is { Verdict: ToolSecurityVerdict.Alert } && !string.IsNullOrWhiteSpace(review.Reason))
+            {
+                alert = new ToolSecurityAlert(review.Reason!.Trim());
+            }
+        }
+
+        // 并行子代理可能同时请求确认，而宿主确认 UI 均为单槽，故串行化：
+        // 同一会话同一时刻只允许一个交互（确认或提问）在途，其余排队，避免先到请求被覆盖后永久等待。
         try
         {
             await _context.UiGate.WaitAsync(effectiveToken).ConfigureAwait(false);
@@ -940,6 +1026,9 @@ public class ToolConfirmationService : IToolConfirmationService
                 return EnumConfirmationOutcome.Denied;
             }
 
+            // 告警在「调用回调」这一层进入 AsyncLocal，宿主回调内读取 CurrentSecurityAlert 展示；
+            // 作用域必须覆盖回调调用本身（而不是只覆盖 await），AsyncLocal 才会流入宿主链路。
+            using var alertScope = ToolConfirmationContext.EnterSecurityAlertScope(alert);
             var callbackTask = activeCallback(toolName, arguments);
             if (effectiveToken.CanBeCanceled && !callbackTask.IsCompleted)
             {

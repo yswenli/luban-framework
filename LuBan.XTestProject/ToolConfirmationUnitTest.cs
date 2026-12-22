@@ -1114,4 +1114,187 @@ public class ToolConfirmationUnitTest
 
         Assert.IsNull(context.PolicyGuard, "每轮收尾后策略闸门必须清空，避免串到下一轮");
     }
+
+    // ── 弹框前的异步安全审查（SecurityReviewer）──
+
+    [TestMethod]
+    public async Task SecurityReview_Allow_SkipsCallback()
+    {
+        var service = CreateService(out var context);
+        var callbackInvoked = false;
+        var reviewInvoked = false;
+        Configure(context, callback: (_, _) => { callbackInvoked = true; return Task.FromResult(ConfirmResult.Deny); });
+        context.SecurityReviewer = (_, _, _) =>
+        {
+            reviewInvoked = true;
+            return Task.FromResult<ToolSecurityReview?>(new ToolSecurityReview(ToolSecurityVerdict.Allow));
+        };
+
+        var outcome = await service.EvaluateAsync("RunShellAsync", null, new Dictionary<string, object?> { ["command"] = "git status" });
+
+        Assert.IsTrue(reviewInvoked);
+        Assert.AreEqual(EnumConfirmationOutcome.Allowed, outcome, "审查放行应直接执行");
+        Assert.IsFalse(callbackInvoked, "审查放行不应再弹确认");
+    }
+
+    [TestMethod]
+    public async Task SecurityReview_Alert_PassesReasonIntoCallback()
+    {
+        var service = CreateService(out var context);
+        string? seenReason = null;
+        var callbackInvoked = false;
+        Configure(context, callback: (_, _) =>
+        {
+            callbackInvoked = true;
+            seenReason = ToolConfirmationContext.CurrentSecurityAlert?.Reason;
+            return Task.FromResult(ConfirmResult.Allow);
+        });
+        context.SecurityReviewer = (_, _, _) =>
+            Task.FromResult<ToolSecurityReview?>(new ToolSecurityReview(ToolSecurityVerdict.Alert, "删除工作区外文件 D:\\data\\a.db"));
+
+        var outcome = await service.EvaluateAsync("RunShellAsync", null, new Dictionary<string, object?> { ["command"] = "rm D:/data/a.db" });
+
+        Assert.IsTrue(callbackInvoked, "告警仍应弹确认框由用户决定");
+        Assert.AreEqual("删除工作区外文件 D:\\data\\a.db", seenReason);
+        Assert.AreEqual(EnumConfirmationOutcome.Allowed, outcome);
+    }
+
+    [TestMethod]
+    public async Task SecurityReview_UnknownOrNullOrThrow_FallsBackToPlainCallback()
+    {
+        var cases = new Func<Task<ToolSecurityReview?>>[]
+        {
+            () => Task.FromResult<ToolSecurityReview?>(new ToolSecurityReview(ToolSecurityVerdict.Unknown)),
+            () => Task.FromResult<ToolSecurityReview?>(null),
+            () => throw new InvalidOperationException("reviewer down")
+        };
+
+        foreach (var review in cases)
+        {
+            var service = CreateService(out var context);
+            var callbackInvoked = false;
+            string? seenReason = "sentinel";
+            Configure(context, callback: (_, _) =>
+            {
+                callbackInvoked = true;
+                seenReason = ToolConfirmationContext.CurrentSecurityAlert?.Reason;
+                return Task.FromResult(ConfirmResult.Allow);
+            });
+            context.SecurityReviewer = (_, _, _) => review();
+
+            var outcome = await service.EvaluateAsync("RunShellAsync", null, new Dictionary<string, object?> { ["command"] = "echo hi" });
+
+            Assert.IsTrue(callbackInvoked, "不确定/无结论/异常都应退回普通确认框");
+            Assert.IsNull(seenReason, "普通确认框不应带告警");
+            Assert.AreEqual(EnumConfirmationOutcome.Allowed, outcome);
+        }
+    }
+
+    [TestMethod]
+    public async Task SecurityReview_AlertWithoutReason_TreatedAsUnknown()
+    {
+        var service = CreateService(out var context);
+        var callbackInvoked = false;
+        var alertDuringCallback = new ToolSecurityAlert("sentinel");
+        Configure(context, callback: (_, _) =>
+        {
+            callbackInvoked = true;
+            alertDuringCallback = ToolConfirmationContext.CurrentSecurityAlert;
+            return Task.FromResult(ConfirmResult.Allow);
+        });
+        context.SecurityReviewer = (_, _, _) =>
+            Task.FromResult<ToolSecurityReview?>(new ToolSecurityReview(ToolSecurityVerdict.Alert, "  "));
+
+        var outcome = await service.EvaluateAsync("RunShellAsync", null, new Dictionary<string, object?> { ["command"] = "echo hi" });
+
+        Assert.IsTrue(callbackInvoked);
+        Assert.IsNull(alertDuringCallback, "告警缺少原因时按不确定处理，不展示告警");
+        Assert.AreEqual(EnumConfirmationOutcome.Allowed, outcome);
+    }
+
+    [TestMethod]
+    public async Task SecurityReview_NotInvoked_WhenAutoConfirmHitOrCallbackNull()
+    {
+        var service = CreateService(out var context);
+        var reviewCount = 0;
+        Configure(context, callback: (_, _) => Task.FromResult(ConfirmResult.Allow));
+        service.AutoConfirmTools.Add("RunShellAsync");
+        context.SecurityReviewer = (_, _, _) =>
+        {
+            reviewCount++;
+            return Task.FromResult<ToolSecurityReview?>(new ToolSecurityReview(ToolSecurityVerdict.Alert, "不该被调用"));
+        };
+
+        var autoOutcome = await service.EvaluateAsync("RunShellAsync", null, new Dictionary<string, object?>());
+        Assert.AreEqual(EnumConfirmationOutcome.Allowed, autoOutcome);
+        Assert.AreEqual(0, reviewCount, "免确认名单命中不应审查");
+
+        var noCallback = CreateService(out var ctx2);
+        Configure(ctx2, callback: null);
+        noCallback.AutoConfirmTools.Remove("RunShellAsync");
+        ctx2.SecurityReviewer = (_, _, _) =>
+        {
+            reviewCount++;
+            return Task.FromResult<ToolSecurityReview?>(new ToolSecurityReview(ToolSecurityVerdict.Allow));
+        };
+
+        var denied = await noCallback.EvaluateAsync("RunShellAsync", null, new Dictionary<string, object?>());
+        Assert.AreEqual(EnumConfirmationOutcome.Denied, denied);
+        Assert.AreEqual(0, reviewCount, "无确认回调时不应审查");
+    }
+
+    [TestMethod]
+    public async Task SecurityReview_TokenCanceledDuringReview_DeniedWithoutCallback()
+    {
+        var service = CreateService(out var context);
+        var callbackInvoked = false;
+        var hookFired = false;
+        using var cts = new CancellationTokenSource();
+        Configure(context,
+            callback: (_, _) => { callbackInvoked = true; return Task.FromResult(ConfirmResult.Allow); },
+            onUserDenied: (_, _) => hookFired = true);
+        context.CancellationToken = cts.Token;
+        context.SecurityReviewer = async (_, _, ct) =>
+        {
+            await cts.CancelAsync();
+            await Task.Delay(Timeout.Infinite, ct);
+            return new ToolSecurityReview(ToolSecurityVerdict.Allow);
+        };
+
+        var outcome = await service.EvaluateAsync("RunShellAsync", null, new Dictionary<string, object?> { ["command"] = "echo hi" });
+
+        Assert.AreEqual(EnumConfirmationOutcome.Denied, outcome, "审查期间取消应按拒绝收尾");
+        Assert.IsFalse(callbackInvoked, "取消后不应再弹确认");
+        Assert.IsFalse(hookFired, "取消不应触发用户拒绝钩子");
+    }
+
+    [TestMethod]
+    public void SecurityAlertScope_RestoresPreviousOnDispose()
+    {
+        Assert.IsNull(ToolConfirmationContext.CurrentSecurityAlert);
+        using (ToolConfirmationContext.EnterSecurityAlertScope(new ToolSecurityAlert("外层")))
+        {
+            Assert.AreEqual("外层", ToolConfirmationContext.CurrentSecurityAlert?.Reason);
+            using (ToolConfirmationContext.EnterSecurityAlertScope(new ToolSecurityAlert("内层")))
+            {
+                Assert.AreEqual("内层", ToolConfirmationContext.CurrentSecurityAlert?.Reason);
+            }
+            Assert.AreEqual("外层", ToolConfirmationContext.CurrentSecurityAlert?.Reason);
+        }
+        Assert.IsNull(ToolConfirmationContext.CurrentSecurityAlert);
+    }
+
+    [TestMethod]
+    public void SecurityReviewer_IsClearedByReset()
+    {
+        var context = new ToolConfirmationContext
+        {
+            SecurityReviewer = (_, _, _) => Task.FromResult<ToolSecurityReview?>(new ToolSecurityReview(ToolSecurityVerdict.Allow))
+        };
+
+        context.Reset();
+
+        Assert.IsNull(context.SecurityReviewer, "每轮收尾后审查器必须清空，避免串到下一轮");
+        Assert.IsNull(ToolConfirmationContext.CurrentSecurityAlert, "告警作用域不应泄漏到作用域外");
+    }
 }

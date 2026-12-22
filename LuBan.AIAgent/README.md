@@ -415,8 +415,9 @@ AI: [调用 WriteConnectorAsync] 已创建连接器声明，凭据请到设置�
 | 组件 | 说明 |
 |------|------|
 | `ToolConfirmationService` | 工具执行确认服务：工作区内直接放行，工作区外路径经用户确认后放行，危险操作前要求用户确认 |
-| `ToolConfirmationContext` | 确认上下文：承载本轮/本会话三档授权（按路径所在根记忆），`AllowThisTurn`/`IsAllowedThisTurn`、`AllowThisSession`/`IsAllowedThisSession`；`CurrentOrigin` 暴露编排子代理确认来源（仅供 UI 标注） |
+| `ToolConfirmationContext` | 确认上下文：承载本轮/本会话三档授权（按路径所在根记忆），`AllowThisTurn`/`IsAllowedThisTurn`、`AllowThisSession`/`IsAllowedThisSession`；`CurrentOrigin` 暴露编排子代理确认来源（仅供 UI 标注）；`CurrentSecurityAlert` 暴露弹框前安全审查告警（`SecurityReviewer` 三档：`Allow` 放行不弹框 / `Alert` 弹框带告警 / 其余退回普通弹框） |
 | `ToolConfirmationOrigin` | 确认来源（编排节点标识、角色、描述）；随 `EnterSubAgentScope`/`EnterOriginScope` 写入 AsyncLocal，主代理为 null |
+| `ToolSecurityReview` / `ToolSecurityAlert` | 安全审查结论（`ToolSecurityVerdict`：`Unknown`/`Allow`/`Alert`）与透传给宿主的告警原因（`EnterSecurityAlertScope` 写入 AsyncLocal） |
 | `ConfirmResult` | 用户确认结果：`Allow`（本次）/ `AllowAll`（本轮全部）/ `AllowSession`（本会话全部）/ `Deny`（拒绝） |
 | `PathGuard` | 路径安全守卫，工作区根快捷放行（不再作为工作区外访问的硬门） |
 | `RuleEngine` | 规则引擎，工具执行前进行权限检查和参数修改 |
@@ -555,9 +556,9 @@ services.AddConnector<MyVendorConnector>("myVendor", ctx => new MyVendorConnecto
 | `AgentStreamEvent` | UI 无关输出事件：`TextDeltaEvent` / `ThinkingDeltaEvent` / `ToolCallStartedEvent` / `ToolCallCompletedEvent` / `ToolCallFailedEvent` / `ToolConfirmationRequestedEvent` / `UserQuestionRequestedEvent` / `ErrorEvent` / `OrchestrationProgressEvent` / `AttachmentAddedEvent` / `AttachmentSkippedEvent` |
 | `AgentBuildOverrides` | 按轮构建覆盖项（`SystemPrompt` + `EnableTools`）：与缓存 Agent 比对，变化即在该会话的串行区间内重建 |
 | `AgentEventProtocol` / `AgentEventFrame` | 宿主事件 → 传输帧的统一映射（`text.delta` / `tool.*` / `attachment.*` 等），Web / CLI / Codex 共用一套事件名 |
-| `IToolConfirmationBroker` / `DefaultToolConfirmationBroker` | 跨请求确认登记簿（Singleton）：SSE 推 `tool.confirm`，另一个 HTTP 请求回结果，超时按拒绝 |
+| `IToolConfirmationBroker` / `DefaultToolConfirmationBroker` | 跨请求确认登记簿（Singleton）：SSE 推 `tool.confirm`，另一个 HTTP 请求回结果，超时按拒绝；`TimeoutSeconds` 为 0 表示永久等待（配置负值），外部取消仍按拒绝收尾 |
 | `IUserInteractionService` / `UserInteractionService` | 用户提问服务：读取本轮装配的提问回调并向用户提问；与工具确认共用 `ToolConfirmationContext.UiGate` 串行门，同一会话同一时刻只有一个交互在途；无回调时返回「不可用」，取消返回「已取消」（不视为拒绝） |
-| `IUserQuestionBroker` / `DefaultUserQuestionBroker` | 跨请求提问登记簿（Singleton）：SSE 推 `tool.question`，另一个 HTTP 请求回答案或取消，超时按「用户取消」收尾；按问题正文校验逐题回答，缺题/重复/越界一律拒收；`labels` 必须属于该题选项，自由输入走 `freeText` 独立字段 |
+| `IUserQuestionBroker` / `DefaultUserQuestionBroker` | 跨请求提问登记簿（Singleton）：SSE 推 `tool.question`，另一个 HTTP 请求回答案或取消，超时按「用户取消」收尾；`TimeoutSeconds` 为 0 表示永久等待；按问题正文校验逐题回答，缺题/重复/越界一律拒收；`labels` 必须属于该题选项，自由输入走 `freeText` 独立字段 |
 | `SessionRuntimeManager` / `SessionRuntime` | 按会话维护独立 DI scope 与串行运行循环（`EnqueueAsync`）、重载标记（`RequestReload`）、活动时间与释放 |
 | `IAgentProfile` / `AgentProfileBase` | Agent 配置（系统提示词、工具组、检索模式）与建 Agent 流程；`DefaultAgentProfile` 为通用助手 |
 | `IAgentWorkspaceResolver` / `WorkspaceDescriptor` | 按会话解析工作区（`Id` / `Name` / `RootPath` / `Type` / `ReadOnly`）；`ReadOnly` 默认 false，为 true 时表示本次运行只读该工作区，由产品 Profile 选择只读工具集；默认读 `LuBanAgent:WorkspaceRoot`，缺省为进程当前目录（Web 宿主经 `LuBan.Web.Core` 归一化：相对值按站点 `ContentRootPath`） |
@@ -597,8 +598,8 @@ await foreach (var e in host.RunStreamingAsync(new AgentRunRequest { Input = "�
 | `tool.started` | `{ callId, name, arguments, llmRound, at }` | `ToolCallStartedEvent` |
 | `tool.completed` | `{ callId, resultSummary, llmRound, at }` | `ToolCallCompletedEvent` |
 | `tool.failed` | `{ callId, error, llmRound, at }` | `ToolCallFailedEvent` |
-| `tool.confirm` | `{ confirmationId, toolName, arguments, timeoutSeconds, origin? }`（`origin` = `{ nodeId, role, description }`，编排子代理发起时才有） | `ToolConfirmationRequestedEvent` |
-| `tool.question` | `{ questionId, questions, timeoutSeconds, origin? }`（`questions` = `[{ question, header?, multiSelect, options:[{ label, description? }] }]`；`origin` 同 `tool.confirm`） | `UserQuestionRequestedEvent` |
+| `tool.confirm` | `{ confirmationId, callId?, toolName, arguments, timeoutSeconds, origin?, alert? }`（`timeoutSeconds: 0` 表示永久等待；`origin` = `{ nodeId, role, description }`，编排子代理发起时才有；`alert` = `{ reason }`，弹框前安全审查判为告警时才有） | `ToolConfirmationRequestedEvent` |
+| `tool.question` | `{ questionId, questions, timeoutSeconds, origin? }`（`timeoutSeconds: 0` 表示永久等待；`questions` = `[{ question, header?, multiSelect, options:[{ label, description? }] }]`；`origin` 同 `tool.confirm`） | `UserQuestionRequestedEvent` |
 | `attachment.added` | `{ fileName, mediaType, fileSize, source }` | `AttachmentAddedEvent` |
 | `attachment.skipped` | `{ source, reason }` | `AttachmentSkippedEvent` |
 | `error` | `{ message }` | `ErrorEvent` |
@@ -647,12 +648,12 @@ await foreach (var e in host.RunStreamingAsync(new AgentRunRequest { Input = "�
       "RootDirectory": ".luban-agent/attachments",
       "ContentRoot": null            // 相对路径第二基准；Web 宿主由 LuBan.Web.Core 归一化为绝对路径
     },
-    // 工具确认：跨请求登记簿；超时按拒绝
+    // 工具确认：跨请求登记簿；超时按拒绝；负值 = 永久等待（不超时，仅用户操作或回合取消结束等待）
     "Confirmation": {
       "TimeoutSeconds": 60,
       "BrokerEnabled": true
     },
-    // 交互提问：等待用户作答的上限；0 或省略时沿用 Confirmation.TimeoutSeconds
+    // 交互提问：等待用户作答的上限；0 或省略时沿用 Confirmation.TimeoutSeconds；负值 = 永久等待
     "Interaction": {
       "TimeoutSeconds": 300
     }
@@ -972,6 +973,7 @@ options.Value.OnApiRetry = notice =>
 - **删除类硬确认**：`AlwaysConfirmTools`（默认 `DeleteFileAsync`/`DeleteDirectoryAsync`/`DeletePageAsync`，以及本地记忆删除 `MemoryDelete`）无论路径是否在工作区内都必须确认，且「本轮/本会话全部允许」对删除类不记忆，每次必确认。
 - **内置免确认**：`ToolConfirmationService` 自带一组内置免确认项（当前为本地记忆 `MemorySave`/`MemorySearch`/`MemoryList`、编排工具 `plan_task` / `run_orchestration`、用户提问 `AskUserQuestion`），与配置 `LuBanAgent:Confirmation:AutoConfirmTools` 取并集——宿主只能追加，无法整体抹掉内置项。免确认只跳过「询问用户」，不改变 Plan 模式语义：Plan 下这类工具仍只记录为计划项、不执行（用户提问本就只取信息、不产生副作用，因此 Plan 下也可发起提问，由触发提问的工具自身受 Plan 约束）。
 - **宿主策略硬闸门**：宿主可经 `ToolConfirmationContext.PolicyGuard`（或 `AgentRunRequest.PolicyGuard`）挂一条纯策略判断——拒绝优先于权限模式、免确认名单与子代理放行，放行只免除「询问用户」（Plan 模式仍只记录计划项，删除类仍须确认）。用于「不需要人工交互、但不能被免确认绕过」的安全白名单场景。
+- **弹框前安全审查**：宿主可经 `ToolConfirmationContext.SecurityReviewer`（或 `AgentRunRequest.SecurityReviewer`）挂一条异步审查回调，只在「确实要弹确认框」之前调用（免确认名单、工作区内授权、Plan/Bypass 不触发；不占交互串行门）——`ToolSecurityVerdict.Allow` 不弹框直接执行（不写入授权记忆，下次仍重新审查）；`ToolSecurityVerdict.Alert` 弹框并通过 `ToolConfirmationContext.CurrentSecurityAlert` / `tool.confirm` 帧的 `alert: { reason }` 展示告警原因；`Unknown`/`null`/空原因/异常/超时一律退回普通弹框，不默认放行。
 - **子代理确认与授权共享**：编排子代理需要人工授权时与其他工具一样弹出确认；各宿主确认 UI 均为单槽，框架按会话串行化（同一时刻只放行一个确认，其余排队），避免先到请求被后到者覆盖后永久等待。授权结果写入同会话共享的本轮/本会话集合，主代理与所有子代理共用，因此允许一次后不再重复询问。**确认弹窗标注来源**：子代理发起确认时 `ToolConfirmationRequestedEvent.Origin` 携带节点标识、角色与描述（`ToolConfirmationOrigin`），三宿主的确认 UI 在标题（工具名）下方单独一行显示「来源：编排节点 <id>（角色 <role>）：<描述>」，主代理发起时不显示该行；来源仅用于展示，不参与授权判定，也不写入工具参数。远端宿主经 `HttpAgentHost` 收到帧后，在本地回调外层用 `ToolConfirmationContext.EnterOriginScope` 恢复来源，本地确认 UI 读 `ToolConfirmationContext.CurrentOrigin` 即可取到与发起端一致的来源。子代理内被拒绝只让该次工具调用失败（子代理收到拒绝消息后自行收尾，节点本身不因拒绝判定失败），**不触发**「拒绝即终止本轮」；**A2A 进程内执行器恒全放行**（`allowAll:true`，无配置开关、无人工确认通道）：不弹确认，按已允许集合代确认，删除类与工作区外等硬约束照常拒绝；**写入/删除记忆一律拒绝**（`MemorySave`/`MemoryDelete` 属子代理不可委派工具；Plan 模式下不执行，仅记为计划项），读取类（`MemorySearch`/`MemoryList`）不受限；该「不可委派」约束只在**进程内**生效——远端 A2A 宿主（`HttpAgentHost`）以自身主代理身份执行，不继承调用方作用域。
 - **工具耗时口径**：`TurnMetrics` 记的工具耗时为墙钟时间，从工具调用开始到工具返回，**包含**该工具等待人工确认的时间（确认发生在工具方法内部）；因此需要人工确认的工具，其耗时明显长于实际执行时间，与实时帧按 `at` 做差得到的「组耗时」口径一致。
 - **本轮/本会话允许集合**：`ToolConfirmationContext.AllowedThisTurn` 不再公开；宿主使用 `AllowThisTurn(toolName)`/`AllowThisSession(toolName)` 写入、框架使用 `IsAllowedThisTurn(toolName)`/`IsAllowedThisSession(toolName)` 读取。

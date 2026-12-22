@@ -332,10 +332,12 @@ public sealed class AgentHost(
                         var displayName = ToolInvocationRegistry.CurrentToolName ?? toolName;
                         // 来源在「确认发起处」读取：AskUserAsync 与子代理工具调用同处一条异步链，
                         // 编排节点的 AsyncLocal 来源在此可见；主代理发起的确认取到 null。
+                        // 安全审查告警同理由 AskUserAsync 在调用回调前写入 AsyncLocal。
                         channel.Writer.TryWrite(new ToolConfirmationRequestedEvent(
                             pending.ConfirmationId, displayName, arguments, confirmations.TimeoutSeconds,
                             ToolConfirmationContext.CurrentOrigin,
-                            ToolInvocationRegistry.CurrentCallId));
+                            ToolInvocationRegistry.CurrentCallId,
+                            ToolConfirmationContext.CurrentSecurityAlert));
                         var result = await confirmations.WaitAsync(pending, token).ConfigureAwait(false);
                         if (token.IsCancellationRequested)
                         {
@@ -638,7 +640,8 @@ public sealed class AgentHost(
             onPlannedAction: request.OnPlannedAction,
             onUserDenied: request.OnUserDenied,
             askCallback: request.AskUserHandlerAsync,
-            policyGuard: request.PolicyGuard);
+            policyGuard: request.PolicyGuard,
+            securityReviewer: request.SecurityReviewer);
 
         try
         {

@@ -37,21 +37,31 @@ public sealed class DefaultUserQuestionBroker : IUserQuestionBroker
     private readonly TimeSpan _timeout;
 
     /// <summary>创建 broker。</summary>
-    /// <param name="options">Agent 配置（读 <c>LuBanAgent:Interaction:TimeoutSeconds</c>，未配置时回退 <c>LuBanAgent:Confirmation:TimeoutSeconds</c>）。</param>
+    /// <param name="options">Agent 配置（读 <c>LuBanAgent:Interaction:TimeoutSeconds</c>，未配置(0)时回退 <c>LuBanAgent:Confirmation:TimeoutSeconds</c>；负值=永久等待）。</param>
     /// <param name="timeoutOverride">测试用超时覆盖；生产传 null。</param>
     public DefaultUserQuestionBroker(
         IOptions<LuBanAgentOptions> options,
         TimeSpan? timeoutOverride = null)
     {
-        // 提问要逐题点选/输入，比工具确认更耗时；未单独配置时仍按确认超时兜底
+        // 提问要逐题点选/输入，比工具确认更耗时；未单独配置(0)时仍按确认超时兜底；负数表示永久等待，不参与回退
         var seconds = options.Value.Interaction.TimeoutSeconds;
-        if (seconds <= 0)
+        if (seconds == 0)
             seconds = options.Value.Confirmation.TimeoutSeconds;
-        TimeoutSeconds = seconds > 0 ? seconds : 60;
-        _timeout = timeoutOverride ?? TimeSpan.FromSeconds(TimeoutSeconds);
+        if (seconds < 0)
+        {
+            // 永久等待：TimeoutSeconds 对外以 0 表示无上限（帧与快照据此不显示倒计时）
+            TimeoutSeconds = 0;
+            _timeout = timeoutOverride ?? Timeout.InfiniteTimeSpan;
+        }
+        else
+        {
+            TimeoutSeconds = seconds > 0 ? seconds : 60;
+            _timeout = timeoutOverride ?? TimeSpan.FromSeconds(TimeoutSeconds);
+        }
     }
 
     /// <inheritdoc />
+    /// <remarks>0 表示永久等待（无上限）。</remarks>
     public int TimeoutSeconds { get; }
 
     /// <inheritdoc />

@@ -43,6 +43,7 @@ public static class ToolConfirmationContextExtensions
     /// <param name="onPlannedAction">Plan 模式计划项回调，宿主用于收集或即时展示。</param>
     /// <param name="onUserDenied">用户明确拒绝工具调用时的回调；宿主应在此取消本轮令牌以终止对话（非 Esc 取消才会触发；子代理作用域内的拒绝不触发，只让该工具/节点失败）。</param>
     /// <param name="policyGuard">宿主工具访问策略（硬闸门）：拒绝优先于模式与免确认名单，放行只免除询问用户。</param>
+    /// <param name="securityReviewer">弹确认框前的异步安全审查；null 表示不审查。</param>
     /// <remarks>
     /// 框架的 <see cref="ToolConfirmationContext.Callback"/> 为异步 <c>Func&lt;.., Task&lt;ConfirmResult&gt;&gt;</c>，
     /// 但两端宿主目前仍以阻塞方式等待 UI 确认（CLI 用 ManualResetEventSlim、GUI 同理），
@@ -57,13 +58,15 @@ public static class ToolConfirmationContextExtensions
         ISessionContext? sessionContext = null,
         Action<string, IReadOnlyDictionary<string, object?>>? onPlannedAction = null,
         Action<string, IReadOnlyDictionary<string, object?>>? onUserDenied = null,
-        Func<string, IReadOnlyDictionary<string, object?>, ConfirmResult?>? policyGuard = null)
+        Func<string, IReadOnlyDictionary<string, object?>, ConfirmResult?>? policyGuard = null,
+        Func<string, IReadOnlyDictionary<string, object?>, CancellationToken, Task<ToolSecurityReview?>>? securityReviewer = null)
     {
         context.Mode = mode;
         context.CancellationToken = cancellationToken;
         // 方法组不能配合 ?. 使用（CS8978），故用显式三元；无会话上下文时不设检查器。
         context.WorkspacePathChecker = sessionContext is null ? null : sessionContext.IsWithinEffectiveRoot;
         context.PolicyGuard = policyGuard;
+        context.SecurityReviewer = securityReviewer;
         context.Callback = confirmCallback is null
             ? null
             : (toolName, args) => Task.FromResult(confirmCallback(toolName, args));
@@ -84,6 +87,7 @@ public static class ToolConfirmationContextExtensions
     /// <param name="onUserDenied">用户明确拒绝工具调用时的回调；宿主应在此取消本轮令牌（子代理作用域内的拒绝不触发）。</param>
     /// <param name="askCallback">用户交互提问回调（<c>AskUserQuestion</c> 工具）；null 表示宿主无交互通道。</param>
     /// <param name="policyGuard">宿主工具访问策略（硬闸门）：拒绝优先于模式与免确认名单，放行只免除询问用户。</param>
+    /// <param name="securityReviewer">弹确认框前的异步安全审查；null 表示不审查。</param>
     /// <remarks>
     /// 有意不做同名重载：调用方传 <c>null</c> 字面量时会与同步版二义。
     /// </remarks>
@@ -96,12 +100,14 @@ public static class ToolConfirmationContextExtensions
         Action<string, IReadOnlyDictionary<string, object?>>? onPlannedAction = null,
         Action<string, IReadOnlyDictionary<string, object?>>? onUserDenied = null,
         Func<IReadOnlyList<UserQuestion>, CancellationToken, Task<UserQuestionResult>>? askCallback = null,
-        Func<string, IReadOnlyDictionary<string, object?>, ConfirmResult?>? policyGuard = null)
+        Func<string, IReadOnlyDictionary<string, object?>, ConfirmResult?>? policyGuard = null,
+        Func<string, IReadOnlyDictionary<string, object?>, CancellationToken, Task<ToolSecurityReview?>>? securityReviewer = null)
     {
         context.Mode = mode;
         context.CancellationToken = cancellationToken;
         context.WorkspacePathChecker = sessionContext is null ? null : sessionContext.IsWithinEffectiveRoot;
         context.PolicyGuard = policyGuard;
+        context.SecurityReviewer = securityReviewer;
         context.Callback = confirmCallback is null
             ? null
             : (toolName, args) => confirmCallback(

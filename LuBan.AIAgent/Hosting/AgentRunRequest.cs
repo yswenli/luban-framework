@@ -74,6 +74,12 @@ public sealed record AgentRunRequest
     public Func<string, IReadOnlyDictionary<string, object?>, ConfirmResult?>? PolicyGuard { get; init; }
 
     /// <summary>
+    /// 弹确认框前的异步安全审查回调：<see cref="ToolSecurityVerdict.Allow"/> 放行不弹框，
+    /// <see cref="ToolSecurityVerdict.Alert"/> 弹框并带告警原因，其余（未知/null/异常）退回普通弹框。
+    /// </summary>
+    public Func<string, IReadOnlyDictionary<string, object?>, CancellationToken, Task<ToolSecurityReview?>>? SecurityReviewer { get; init; }
+
+    /// <summary>
     /// 用户交互提问处理器（<c>AskUserQuestion</c> 工具）；null 表示宿主未提供交互通道，
     /// 工具会返回「当前宿主不支持交互提问」而不是抛异常。
     /// </summary>
