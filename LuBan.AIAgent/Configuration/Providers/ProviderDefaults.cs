@@ -45,7 +45,9 @@ public static class ProviderDefaults
             ["tencent-ti"] = "https://api.lkeap.cloud.tencent.com/v1/",
             ["huawei-pangu"] = "https://pangu.huaweicloud.com/v1/",
             ["bedrock"] = "https://bedrock-runtime.us-east-1.amazonaws.com/",
-            ["openrouter"] = "https://openrouter.ai/api/v1/"
+            ["openrouter"] = "https://openrouter.ai/api/v1/",
+            ["ark"] = "https://ark.cn-beijing.volces.com/api/v3/",
+            ["bailian"] = "https://dashscope.aliyuncs.com/compatible-mode/v1/"
         });
 
     private static readonly IReadOnlyDictionary<string, string[]> DefaultModels =
@@ -135,6 +137,12 @@ public static class ProviderDefaults
                 "anthropic.claude-opus-4-20250515-v1:0", "anthropic.claude-sonnet-4-20250515-v1:0",
                 "anthropic.claude-3-5-sonnet-20241022-v1:0", "anthropic.claude-3-7-sonnet-20250219-v1:0",
                 "meta.llama3-8b-instruct-v1:0", "meta.llama4-maverick-v1:0"
+            ],
+            ["ark"] = ["doubao-pro-32k", "doubao-pro-128k", "doubao-lite-32k", "doubao-lite-128k"],
+            ["bailian"] =
+            [
+                "qwen-turbo", "qwen-plus", "qwen-max", "qwen-max-longcontext",
+                "qwen2.5-72b-instruct", "qwen2.5-32b-instruct"
             ],
             ["openrouter"] =
             [

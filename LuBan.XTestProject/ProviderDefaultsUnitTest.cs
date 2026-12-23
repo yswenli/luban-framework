@@ -64,4 +64,18 @@ public class ProviderDefaultsUnitTest
     {
         CollectionAssert.Contains(ProviderDefaults.ProviderIds.ToList(), "openai");
     }
+
+    [TestMethod]
+    public void GetDefaultModels_ArkAndBailian_NotEmpty()
+    {
+        CollectionAssert.Contains(ProviderDefaults.GetDefaultModels("ark").ToList(), "doubao-pro-32k");
+        CollectionAssert.Contains(ProviderDefaults.GetDefaultModels("bailian").ToList(), "qwen-max");
+    }
+
+    [TestMethod]
+    public void GetDefaultBaseUrl_ArkAndBailian_ReturnsUrl()
+    {
+        Assert.AreEqual("https://ark.cn-beijing.volces.com/api/v3/", ProviderDefaults.GetDefaultBaseUrl("ark"));
+        Assert.AreEqual("https://dashscope.aliyuncs.com/compatible-mode/v1/", ProviderDefaults.GetDefaultBaseUrl("bailian"));
+    }
 }
