@@ -6,7 +6,7 @@
 		<Nullable>enable</Nullable>
 		<GeneratePackageOnBuild>True</GeneratePackageOnBuild>
 		<Title>$(AssemblyName)</Title>
-		<Version>2026.12.23.1</Version>
+		<Version>2026.12.25.1</Version>
 		<Authors>yswenli</Authors>
 		<Description>LuBan Framework中ORM核心，基于YitIdHelper、Mapster、SqlSugar封装</Description>
 		<Copyright>$(Authors)</Copyright>
@@ -30,8 +30,8 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<PackageReference Include="Mapster" Version="10.0.15" />
-		<PackageReference Include="Mapster.DependencyInjection" Version="10.0.15" />
+		<PackageReference Include="Mapster" Version="10.0.16" />
+		<PackageReference Include="Mapster.DependencyInjection" Version="10.0.16" />
 		<PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="3.53.3" />
 		<PackageReference Include="Yitter.IdGenerator" Version="1.0.14" />
 		<PackageReference Include="SqlSugarCore" Version="5.1.4.222" />

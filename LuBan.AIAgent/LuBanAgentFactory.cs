@@ -364,8 +364,12 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
         string? usageCallId = null,
         string? usageName = null)
     {
+        // 同轮附件降级：首轮全量，首轮响应完成后剥离当前回合 user 消息的附件内容为引用占位。
+        var replayMetrics = _serviceProvider.GetService<Hosting.TurnMetrics>();
         IChatClient sanitizedClient = new SanitizingChatClient(
-            ChatClientResilience.Wrap(ResolveChatClient(modelName), opts), opts.LoopGuard);
+            new AttachmentReplayChatClient(
+                ChatClientResilience.Wrap(ResolveChatClient(modelName), opts), replayMetrics),
+            opts.LoopGuard);
         if (!string.IsNullOrEmpty(timingTag))
         {
             sanitizedClient = new TimingChatClient(sanitizedClient, timingTag);

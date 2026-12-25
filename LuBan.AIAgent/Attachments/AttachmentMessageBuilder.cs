@@ -38,6 +38,12 @@ namespace LuBan.AIAgent.Attachments;
 public static class AttachmentMessageBuilder
 {
     /// <summary>
+    /// 消息 <c>AdditionalProperties</c> 中承载附件引用清单的键；
+    /// 值为 <see cref="IReadOnlyList{AttachmentRef}"/>。
+    /// </summary>
+    public const string AttachmentRefsKey = "AttachmentRefs";
+
+    /// <summary>
     /// 构建含附件的用户消息。
     /// </summary>
     /// <param name="input">用户输入文本。</param>
@@ -47,9 +53,11 @@ public static class AttachmentMessageBuilder
     {
         var body = new StringBuilder(input ?? "");
         var media = new List<AIContent>();
+        var refs = new List<AttachmentRef>(attachments.Count);
 
         foreach (var a in attachments)
         {
+            refs.Add(new AttachmentRef(a.Info.FileName, a.Info.SourcePath, a.Info.Kind));
             switch (a)
             {
                 case { Info.Kind: AttachmentKind.TextFile, IsLargeText: false, Content: TextContent tc }:
@@ -69,6 +77,14 @@ public static class AttachmentMessageBuilder
 
         var contents = new List<AIContent> { new TextContent(body.ToString().TrimEnd()) };
         contents.AddRange(media);
-        return new ChatMessage(ChatRole.User, contents);
+        var message = new ChatMessage(ChatRole.User, contents);
+
+        if (refs.Count > 0)
+        {
+            message.AdditionalProperties ??= new AdditionalPropertiesDictionary();
+            message.AdditionalProperties[AttachmentRefsKey] = refs;
+        }
+
+        return message;
     }
 }
