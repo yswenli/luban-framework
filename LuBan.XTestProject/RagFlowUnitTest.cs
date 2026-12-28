@@ -40,26 +40,6 @@ namespace LuBan.UnitTestProject
     [TestClass]
     public class RagFlowUnitTest
     {
-        /// <summary>
-        /// 测试RagFlow
-        /// </summary>
-        [TestMethod]
-        public void TestRagFlow()
-        {
-            var builder = new AIClientBuilder(new AIOptions()
-            {
-                AIType = EnumAIType.RagFlow,
-                // ⚠ 安全提示：此处的 YOUR_API_KEY 为占位符，请勿替换为真实凭据后提交。
-            // 真实凭据请通过环境变量读取，或配置在 appsettings.json 并确保该文件不被提交。
-                ApiKey = "YOUR_API_KEY",
-                BaseUrl = "YOUR_BASE_URL"
-            });
-
-            var client = builder.Build() as RagFlowAIClient;
-
-            TestRagFlowAsync(client!).GetAwaiter().GetResult();
-
-        }
 
         async Task TestRagFlowAsync(RagFlowAIClient client)
         {

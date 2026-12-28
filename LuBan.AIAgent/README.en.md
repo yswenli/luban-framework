@@ -600,7 +600,7 @@ await foreach (var e in host.RunStreamingAsync(new AgentRunRequest { Input = "he
 | `tool.completed` | `{ callId, resultSummary, llmRound, at }` | `ToolCallCompletedEvent` |
 | `tool.failed` | `{ callId, error, llmRound, at }` | `ToolCallFailedEvent` |
 | `tool.confirm` | `{ confirmationId, callId?, toolName, arguments, timeoutSeconds, origin?, alert? }` (`timeoutSeconds: 0` means wait forever; `origin` = `{ nodeId, role, description }`, present only for orchestration sub-agents; `alert` = `{ reason }`, present only when the pre-dialog security review flags a risk) | `ToolConfirmationRequestedEvent` |
-| `tool.question` | `{ questionId, questions, timeoutSeconds, origin? }` (`timeoutSeconds: 0` means wait forever; `questions` = `[{ question, header?, multiSelect, options:[{ label, description? }] }]`; `origin` as in `tool.confirm`) | `UserQuestionRequestedEvent` |
+| `tool.question` | `{ questionId, callId?, questions, timeoutSeconds, origin? }` (`timeoutSeconds: 0` means wait forever; `callId` is the AskUserQuestion tool-call id that raised the question, used by the host to anchor the Q&A record card at the call site; `questions` = `[{ question, header?, multiSelect, options:[{ label, description? }] }]`; `origin` as in `tool.confirm`) | `UserQuestionRequestedEvent` |
 | `attachment.added` | `{ fileName, mediaType, fileSize, source }` | `AttachmentAddedEvent` |
 | `attachment.skipped` | `{ source, reason }` | `AttachmentSkippedEvent` |
 | `error` | `{ message }` | `ErrorEvent` |

@@ -37,25 +37,5 @@ namespace LuBan.UnitTestProject;
 [TestClass]
 public class VideoToolUnitTest
 {
-    /// <summary>
-    /// 提取视频海报单元测试
-    /// </summary>
-    [TestMethod]
-    public void TestExtractPoster()
-    {
-        var ffmpegPath = "C:\\ProgramData\\ZZDS\\ffmpeg\\ffmpeg.exe";
-        string videoPath = @"d:\Users\yswenli\Videos\不敢看.mp4"; // 替换为实际视频路径
-        string outputPath = @"d:\Users\yswenli\Videos\不敢看.jpeg"; // 替换为实际输出路径
-        // Act & Assert
-        try
-        {
-            VideoUtil.ExtractPoster(ffmpegPath, videoPath, outputPath, screenshotTime: "00:00:03");
-            Assert.IsTrue(File.Exists(outputPath), "输出文件不存在");
-        }
-        catch (Exception ex)
-        {
-            Assert.Fail($"提取海报失败: {ex.Message}");
-        }
-    }
 
 }

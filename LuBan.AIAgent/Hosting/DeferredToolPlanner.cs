@@ -187,7 +187,7 @@ public sealed class DeferredToolPlanner
     }
 
     /// <summary>搜索尚未加载的工具。</summary>
-    /// <param name="query">关键词、工具名或分组名。</param>
+    /// <param name="query">关键词、工具名或分组名；多个词用空格或标点分隔（词间取「全部命中」）。</param>
     /// <returns>候选列表文本。</returns>
     public string Search(string? query)
     {
@@ -202,14 +202,7 @@ public sealed class DeferredToolPlanner
             return GroupCatalogText();
         }
 
-        var matches = _entries
-            .Where(entry => Contains(entry.Tool.Name, keyword)
-                            || Contains(entry.Tool.Description, keyword)
-                            || Contains(entry.Group, keyword))
-            .OrderBy(entry => entry.Group, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(entry => entry.Tool.Name, StringComparer.OrdinalIgnoreCase)
-            .Take(Math.Max(1, _options.MaxSearchResults))
-            .ToList();
+        var matches = RankCandidates(keyword);
 
         if (matches.Count == 0)
         {
@@ -401,6 +394,90 @@ public sealed class DeferredToolPlanner
         }
     }
 
+    /// <summary>多词查询的分隔符：空白与常见中英文标点。</summary>
+    private static readonly char[] QuerySeparators =
+    [
+        ' ', '\t', '\r', '\n', ',', '，', ';', '；', '、', '。', ':', '：', '/', '|', '\\', '(', ')', '（', '）'
+    ];
+
+    /// <summary>
+    /// 按关键词筛选并按相关度排序候选工具。
+    /// </summary>
+    /// <param name="keyword">已 Trim 的查询串。</param>
+    /// <returns>按相关度排序的候选（已截断到 MaxSearchResults）。</returns>
+    /// <remarks>
+    /// 查询先切成词，词间取 AND（全部词都命中工具名、分组名或描述之一才算命中）；
+    /// 一个全命中的都没有时退回「至少命中一个词」，保证多词长句仍有候选而不是空结果。
+    /// 排序：命中词数降序 → 命中字段权重（工具名 3 / 分组名 2 / 描述 1）降序 → 分组名、工具名兜底，保证结果稳定。
+    /// </remarks>
+    private List<DeferredToolEntry> RankCandidates(string keyword)
+    {
+        var tokens = Tokenize(keyword);
+        var scored = new List<(DeferredToolEntry Entry, int Matched, int Weight)>();
+        foreach (var entry in _entries)
+        {
+            var matched = 0;
+            var weight = 0;
+            foreach (var token in tokens)
+            {
+                if (Contains(entry.Tool.Name, token))
+                {
+                    matched++;
+                    weight += 3;
+                }
+                else if (Contains(entry.Group, token))
+                {
+                    matched++;
+                    weight += 2;
+                }
+                else if (Contains(entry.Tool.Description, token))
+                {
+                    matched++;
+                    weight += 1;
+                }
+            }
+
+            if (matched > 0)
+            {
+                scored.Add((entry, matched, weight));
+            }
+        }
+
+        // 词间 AND：优先只保留全部词都命中的；全无收获时退回部分命中
+        var allMatched = scored.Where(item => item.Matched == tokens.Count).ToList();
+        var candidates = allMatched.Count > 0 ? allMatched : scored;
+
+        return candidates
+            .OrderByDescending(item => item.Matched)
+            .ThenByDescending(item => item.Weight)
+            .ThenBy(item => item.Entry.Group, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(item => item.Entry.Tool.Name, StringComparer.OrdinalIgnoreCase)
+            .Take(Math.Max(1, _options.MaxSearchResults))
+            .Select(item => item.Entry)
+            .ToList();
+    }
+
+    /// <summary>把查询串切成词：按空白与中英文标点切分、去重（忽略大小写）；切不出词时用整串。</summary>
+    private static List<string> Tokenize(string keyword)
+    {
+        var tokens = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var token in keyword.Split(QuerySeparators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (seen.Add(token))
+            {
+                tokens.Add(token);
+            }
+        }
+
+        if (tokens.Count == 0)
+        {
+            tokens.Add(keyword);
+        }
+
+        return tokens;
+    }
+
     private static bool Contains(string? text, string keyword)
         => !string.IsNullOrEmpty(text) && text.Contains(keyword, StringComparison.OrdinalIgnoreCase);
 
@@ -452,9 +529,9 @@ public sealed class DeferredToolGroup(DeferredToolPlanner planner)
     /// <summary>按关键词或分组搜索尚未加载的工具。</summary>
     /// <param name="query">关键词、工具名或分组名。</param>
     /// <returns>候选工具列表与加载提示。</returns>
-    [Description("搜索尚未加载的工具（按关键词、工具名或分组名）。用 load_tools 加载命中的工具组或工具名。")]
+    [Description("搜索尚未加载的工具（按关键词、工具名或分组名，可传多个词，词间取全部命中；一个都搜不到时退回部分命中）。用 load_tools 加载命中的工具组或工具名。")]
     public ToolResult<string> SearchTools(
-        [Description("关键词、工具名或分组名，如 git、commit、浏览器")] string query)
+        [Description("关键词、工具名或分组名，如 git、commit、浏览器；多个词用空格分隔，如「子智能体 派发」")] string query)
         => ToolResult.Ok(planner.Search(query));
 
     /// <summary>按分组名或工具名加载工具，加载后本会话持续可用。</summary>

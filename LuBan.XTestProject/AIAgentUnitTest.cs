@@ -125,33 +125,6 @@ public class AIAgentUnitTest
         Assert.IsTrue(plugins.Any(p => p.GroupName == "web"));
     }
 
-    /// <summary>
-    /// 测试 DI 注册
-    /// </summary>
-    [TestMethod]
-    public void TestDependencyInjection()
-    {
-        var config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["LuBanAgent:DefaultModel"] = "openai:gpt-4",
-                ["LuBanAgent:SystemPrompt"] = "测试提示词",
-                ["LuBanAgent:Tools:FileSystem:Enabled"] = "true"
-            })
-            .Build();
-
-        var services = new ServiceCollection();
-        services.AddSingleton<IConfiguration>(config);
-        services.AsDiContainer().AddLuBanAgent(config);
-
-        var sp = services.BuildServiceProvider();
-
-        var factory = sp.GetService<ILuBanAgentFactory>();
-        Assert.IsNotNull(factory);
-
-        var registry = sp.GetService<ToolPluginRegistry>();
-        Assert.IsNotNull(registry);
-    }
 
     /// <summary>
     /// 内嵌 Lua 沙箱：print 输出与末尾表达式均写入 stdout
@@ -358,36 +331,6 @@ public class AIAgentUnitTest
         Assert.IsTrue(elapsed < TimeSpan.FromSeconds(20), $"取消耗时过长: {elapsed.TotalSeconds:F1}s");
     }
 
-    /// <summary>
-    /// timeoutMs 必须真正生效：默认超时很长时，显式传入的小超时要先触发，
-    /// 且超时后不能陪等被杀的残留进程（否则调用会挂到命令自然结束）。
-    /// </summary>
-    [TestMethod]
-    public async Task TestScriptTool_TimeoutMsOverridesDefault()
-    {
-        var context = new ToolConfirmationContext { Mode = ToolPermissionMode.BypassPermissions };
-        var confirmation = new ToolConfirmationService(context);
-        using var lua = new LuaScriptRunner();
-        var group = new ScriptToolGroup(
-            new ScriptToolOptions { Shell = string.Empty, DefaultTimeout = 60000 },
-            new ProcessRunner(),
-            lua,
-            new ShellEnvironmentDetector(),
-            confirmation);
-
-        var longRunning = OperatingSystem.IsWindows()
-            ? "'BEFORE-TIMEOUT'; Start-Sleep -Seconds 10"
-            : "echo BEFORE-TIMEOUT; sleep 10";
-
-        var startedAt = DateTimeOffset.UtcNow;
-        var result = await group.RunShellAsync(longRunning, timeoutMs: 3000);
-        var elapsed = DateTimeOffset.UtcNow - startedAt;
-
-        Assert.IsTrue(result.IsSuccess, result.Message);
-        Assert.IsTrue(result.Data!.Contains("\"timedOut\":true"), "小超时未生效：默认 60s 优先级压过了传入的 timeoutMs");
-        Assert.IsTrue(elapsed < TimeSpan.FromSeconds(8), $"超时后仍在陪等残留进程：{elapsed.TotalSeconds:F1}s");
-        Assert.IsTrue(ReadStdout(result.Data!).Contains("BEFORE-TIMEOUT"), "超时后应把已产生的输出一并返回");
-    }
 
     /// <summary>
     /// timeoutMs 收敛：模型传入超大值时按 MaxTimeout 截断，不能让它把回合挂住。

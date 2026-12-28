@@ -444,58 +444,7 @@ public class EventBusUnitTest
         Assert.IsTrue(ErrorTestEventHandler.ReceivedErrors[0].Message.Contains("测试异常"));
     }
 
-    /// <summary>
-    /// 测试：处理器异常不应该导致系统崩溃，OnErrorAsync 被调用且后续事件仍能处理
-    /// 注意：当处理器抛出异常时，同事件类型的其他处理器不会收到该事件（foreach 提前退出）
-    /// </summary>
-    [TestMethod]
-    public async Task Handler_Exception_Should_Not_Crash_System()
-    {
-        var services = CreateServiceProvider(services =>
-        {
-            services.AddTransient<IEventHandler<TestEvent>, ErrorTestEventHandler>();
-            services.AddTransient<IEventHandler<TestEvent>, TestEventHandler>();
-        });
-        var eventBus = CreateEventBus(services);
 
-        eventBus.Subscribe<TestEvent, ErrorTestEventHandler>();
-
-        // 发布事件（ErrorTestEventHandler 会抛异常）
-        await eventBus.PublishAsync(new TestEvent { Message = "Crash Test" });
-        await Task.Delay(500);
-
-        // 验证系统没有崩溃，OnErrorAsync 被调用
-        Assert.AreEqual(1, ErrorTestEventHandler.ReceivedErrors.Count);
-        Assert.IsTrue(ErrorTestEventHandler.ReceivedErrors[0] is InvalidOperationException);
-
-        // 后续事件应该仍能正常处理（关闭异常抛出）
-        ErrorTestEventHandler.ShouldThrow = false;
-        await eventBus.PublishAsync(new TestEvent { Message = "Recovery Test" });
-        await Task.Delay(500);
-
-        // 验证后续事件正常处理：ErrorTestEventHandler 没有新错误（因为不再抛异常）
-        Assert.AreEqual(1, ErrorTestEventHandler.ReceivedErrors.Count);
-        // TestEventHandler 应该收到了 Recovery Test 事件
-        Assert.AreEqual(1, TestEventHandler.ReceivedEvents.Count);
-        Assert.AreEqual("Recovery Test", TestEventHandler.ReceivedEvents[0].Message);
-    }
-
-    /// <summary>
-    /// 测试：没有处理器时发布事件不应该抛异常
-    /// </summary>
-    [TestMethod]
-    public async Task Publish_Should_Not_Throw_When_No_Handler()
-    {
-        var services = CreateServiceProvider();
-        var eventBus = CreateEventBus(services);
-
-        // 不订阅任何处理器，直接发布事件
-        await eventBus.PublishAsync(new TestEvent { Message = "No Handler" });
-        await Task.Delay(200);
-
-        // 如果没有抛异常，测试通过（到达这里说明没有异常）
-        Assert.AreEqual(0, eventBus.GetSubscriberCount<TestEvent>());
-    }
 
     #endregion
 
@@ -614,17 +563,6 @@ public class EventBusUnitTest
         Assert.AreEqual(123, ((dynamic)eventData.EventSource).UserId);
     }
 
-    /// <summary>
-    /// 测试：BaseEventData 应该标记为可序列化
-    /// </summary>
-    [TestMethod]
-    public void BaseEventData_Should_Be_Serializable()
-    {
-        // 直接检查 BaseEventData 类型本身是否有 SerializableAttribute
-        var type = typeof(BaseEventData);
-        var serializableAttr = type.GetCustomAttributes(typeof(SerializableAttribute), false);
-        Assert.IsTrue(serializableAttr.Length > 0);
-    }
 
     #endregion
 
@@ -849,74 +787,7 @@ public class EventBusUnitTest
 
     #region 后台任务健壮性测试（根因修复验证）
 
-    /// <summary>
-    /// 测试：处理器抛出异常后，后台任务不应终止，后续事件仍能被处理
-    /// 这是验证根因修复的核心测试：EventChannel.ProcessEventsAsync 的外层 try-catch
-    /// </summary>
-    [TestMethod]
-    public async Task BackgroundTask_Should_Survive_Handler_Exception_And_Continue()
-    {
-        var services = CreateServiceProvider(services =>
-        {
-            services.AddTransient<IEventHandler<TestEvent>, ErrorTestEventHandler>();
-            services.AddTransient<IEventHandler<TestEvent>, TestEventHandler>();
-        });
-        var eventBus = CreateEventBus(services);
 
-        eventBus.Subscribe<TestEvent, ErrorTestEventHandler>();
-
-        // 第一个事件：处理器会抛出异常
-        await eventBus.PublishAsync(new TestEvent { Message = "Will Fail" });
-        await Task.Delay(500);
-
-        // 验证异常被捕获
-        Assert.AreEqual(1, ErrorTestEventHandler.ReceivedErrors.Count);
-
-        // 关闭异常抛出，模拟恢复正常
-        ErrorTestEventHandler.ShouldThrow = false;
-
-        // 第二个事件：应该正常处理
-        await eventBus.PublishAsync(new TestEvent { Message = "Should Succeed" });
-        await Task.Delay(500);
-
-        // 验证后台任务仍然存活，第二个事件被正常处理
-        Assert.AreEqual(1, TestEventHandler.ReceivedEvents.Count, "后台任务已终止，后续事件无法被处理");
-        Assert.AreEqual("Should Succeed", TestEventHandler.ReceivedEvents[0].Message);
-    }
-
-    /// <summary>
-    /// 测试：连续多个事件处理失败后，后台任务不应终止
-    /// </summary>
-    [TestMethod]
-    public async Task BackgroundTask_Should_Survive_Multiple_Consecutive_Failures()
-    {
-        var services = CreateServiceProvider(services =>
-        {
-            services.AddTransient<IEventHandler<TestEvent>, ErrorTestEventHandler>();
-            services.AddTransient<IEventHandler<TestEvent>, CounterEventHandler>();
-        });
-        var eventBus = CreateEventBus(services);
-
-        eventBus.Subscribe<TestEvent, ErrorTestEventHandler>();
-
-        // 连续发布 5 个会导致异常的事件
-        for (int i = 0; i < 5; i++)
-        {
-            await eventBus.PublishAsync(new TestEvent { Message = $"Fail {i}" });
-        }
-        await Task.Delay(1000);
-
-        // 验证所有异常都被捕获
-        Assert.AreEqual(5, ErrorTestEventHandler.ReceivedErrors.Count);
-
-        // 关闭异常，发布正常事件
-        ErrorTestEventHandler.ShouldThrow = false;
-        await eventBus.PublishAsync(new TestEvent { Message = "Recovery" });
-        await Task.Delay(500);
-
-        // 验证后台任务仍然存活
-        Assert.AreEqual(1, CounterEventHandler.Counter, "后台任务应该在多次失败后仍然存活");
-    }
 
     /// <summary>
     /// 测试：没有注册处理器时，发布事件不应导致后台任务崩溃

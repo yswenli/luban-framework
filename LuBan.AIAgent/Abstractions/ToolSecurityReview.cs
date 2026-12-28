@@ -44,3 +44,11 @@ public sealed record ToolSecurityReview(ToolSecurityVerdict Verdict, string? Rea
 /// </summary>
 /// <param name="Reason">风险原因，由安全审查给出。</param>
 public sealed record ToolSecurityAlert(string Reason);
+
+/// <summary>
+/// 随确认请求透传给宿主的中性提示信息：安全审查结论为 <see cref="ToolSecurityVerdict.Unknown"/>
+/// 但模型给出了原因时使用。它不是风险告警（不改变按钮语义），仅在确认弹窗中以中性样式展示，
+/// 解释「为什么审查没有自动放行」；随 <c>tool.confirm</c> 帧的 <c>notice</c> 字段与运行快照下发。
+/// </summary>
+/// <param name="Reason">未能自动确认的原因，由安全审查给出。</param>
+public sealed record ToolSecurityNotice(string Reason);

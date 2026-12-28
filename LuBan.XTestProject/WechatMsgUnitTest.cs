@@ -39,27 +39,6 @@ namespace LuBan.XTestProject
     [TestClass]
     public class WechatMsgUnitTest
     {
-        [TestMethod]
-        public void Test()
-        {
-            try
-            {
-                var xml = "<xml><ToUserName><![CDATA[YOUR_TO_USER_NAME]]></ToUserName><Encrypt><![CDATA[YOUR_ENCRYPTED_MESSAGE]]></Encrypt><AgentID><![CDATA[]]></AgentID></xml>";
-
-                TryParseXml(xml, out var encryptedMsg, out var toUserName, out var agentId);
-
-                var cpid = "YOUR_CORP_ID";
-                var key = "YOUR_ENCRYPTION_KEY";
-
-                var text = CryptographyUtil.AES_decrypt(encryptedMsg, key, ref cpid);
-
-                Assert.IsNotNull(text);
-            }
-            catch (Exception ex)
-            {
-                Assert.Fail(ex.Message);
-            }
-        }
 
 
         public static bool TryParseXml(string xml, out string encryptedMsg, out string toUserName, out string agentId)

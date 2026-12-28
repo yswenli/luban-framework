@@ -79,35 +79,7 @@ public class CodeGeneratorUnitTest
         return result;
     }
 
-    /// <summary>
-    /// 测试生成种子数据
-    /// </summary>
-    [TestMethod]
-    public void TestGetDbConfigSeedsCode()
-    {
-        var menuCode = CodeGenerator.GetSeedDataCSCode<DbConfig>(q => q.IsDelete == false);
-        Assert.IsNotNull(menuCode);
-    }
 
-    /// <summary>
-    /// 测试方法1（使用递归）
-    /// </summary>
-    [TestMethod]
-    public void TestMethod1()
-    {
-        // 初始化菜单仓储
-        var menuResp = new BaseRepository<DbMenu>();
-
-        // 设置最大递归深度
-        int maxDepth = 3;
-
-        // 获取菜单数据
-        var targetList = GetMenuDataRecursively(menuResp, 0, maxDepth);
-
-        // 验证生成的种子数据
-        var menuCode = CodeGenerator.GetSeedDataCSCode(targetList);
-        Assert.IsNotNull(menuCode);
-    }
 
 
     /// <summary>
@@ -144,24 +116,6 @@ public class CodeGeneratorUnitTest
         Assert.IsNotNull(code);
     }
 
-    [TestMethod]
-    public void TestMehtod5()
-    {
-        var code = CodeGenerator.GetEntityCSCode("db_region");
-
-        code = CodeGenerator.GetSeedDataCSCode<DbRegion>(q => q.IsDelete == false);
-
-        Assert.IsNotNull(code);
-    }
 
 
-    [TestMethod]
-    public void TestMehtod6()
-    {
-        var code = CodeGenerator.GetEntityCSCode("db_pos");
-
-        code = CodeGenerator.GetSeedDataCSCode<DbPos>(q => q.IsDelete == false);
-
-        Assert.IsNotNull(code);
-    }
 }

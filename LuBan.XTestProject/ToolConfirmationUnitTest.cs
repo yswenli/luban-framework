@@ -1213,6 +1213,51 @@ public class ToolConfirmationUnitTest
     }
 
     [TestMethod]
+    public async Task SecurityReview_UnknownWithReason_PassesNoticeIntoCallbackWithoutAlert()
+    {
+        var service = CreateService(out var context);
+        string? seenNotice = null;
+        ToolSecurityAlert? seenAlert = null;
+        var callbackInvoked = false;
+        Configure(context, callback: (_, _) =>
+        {
+            callbackInvoked = true;
+            seenNotice = ToolConfirmationContext.CurrentSecurityNotice?.Reason;
+            seenAlert = ToolConfirmationContext.CurrentSecurityAlert;
+            return Task.FromResult(ConfirmResult.Allow);
+        });
+        context.SecurityReviewer = (_, _, _) =>
+            Task.FromResult<ToolSecurityReview?>(new ToolSecurityReview(
+                ToolSecurityVerdict.Unknown, "命令执行工作区内脚本，无法确认脚本行为"));
+
+        var outcome = await service.EvaluateAsync("RunShellAsync", null,
+            new Dictionary<string, object?> { ["command"] = "python .luban-agent/temp/probe.py" });
+
+        Assert.IsTrue(callbackInvoked, "不确定仍应弹普通确认框");
+        Assert.AreEqual("命令执行工作区内脚本，无法确认脚本行为", seenNotice);
+        Assert.IsNull(seenAlert, "Unknown 原因只走中性 notice，不得伪装成风险 alert");
+        Assert.AreEqual(EnumConfirmationOutcome.Allowed, outcome);
+    }
+
+    [TestMethod]
+    public void SecurityNoticeScope_RestoresPreviousOnDispose()
+    {
+        Assert.IsNull(ToolConfirmationContext.CurrentSecurityNotice);
+        using (ToolConfirmationContext.EnterSecurityNoticeScope(new ToolSecurityNotice("外层")))
+        {
+            Assert.AreEqual("外层", ToolConfirmationContext.CurrentSecurityNotice?.Reason);
+            using (ToolConfirmationContext.EnterSecurityNoticeScope(new ToolSecurityNotice("内层")))
+            {
+                Assert.AreEqual("内层", ToolConfirmationContext.CurrentSecurityNotice?.Reason);
+            }
+
+            Assert.AreEqual("外层", ToolConfirmationContext.CurrentSecurityNotice?.Reason);
+        }
+
+        Assert.IsNull(ToolConfirmationContext.CurrentSecurityNotice);
+    }
+
+    [TestMethod]
     public async Task SecurityReview_NotInvoked_WhenAutoConfirmHitOrCallbackNull()
     {
         var service = CreateService(out var context);

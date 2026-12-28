@@ -371,6 +371,9 @@ public class ToolConfirmationContext
     /// <summary>当前确认携带的安全审查告警；无告警时为 <c>null</c>。</summary>
     private static readonly AsyncLocal<ToolSecurityAlert?> AlertInScope = new();
 
+    /// <summary>当前确认携带的安全审查中性提示（Unknown 但有原因）；无提示时为 <c>null</c>。</summary>
+    private static readonly AsyncLocal<ToolSecurityNotice?> NoticeInScope = new();
+
     /// <summary>当前调用链子智能体作用域的取消令牌（Task 超时/取消时触发），用于打断授权等待。</summary>
     private static readonly AsyncLocal<CancellationToken> SubAgentCancellationInScope = new();
 
@@ -397,6 +400,12 @@ public class ToolConfirmationContext
     /// 宿主在确认回调内读取并展示告警原因，不参与授权判定。
     /// </summary>
     public static ToolSecurityAlert? CurrentSecurityAlert => AlertInScope.Value;
+
+    /// <summary>
+    /// 当前确认携带的安全审查中性提示（审查判为不确定但给出原因）；无提示时为 <c>null</c>。
+    /// 宿主在确认回调内读取并以中性样式展示，不参与授权判定，也不同于风险告警。
+    /// </summary>
+    public static ToolSecurityNotice? CurrentSecurityNotice => NoticeInScope.Value;
 
     /// <summary>
     /// 当前调用链是否处于编排子智能体执行作用域。
@@ -472,6 +481,19 @@ public class ToolConfirmationContext
     }
 
     /// <summary>
+    /// 仅设置安全审查中性提示作用域（不改子智能体语义）。供远端宿主在本地回放确认帧时恢复提示，
+    /// 使本地确认回调能读到与发起端一致的 notice；Dispose 还原进入前的提示。
+    /// </summary>
+    /// <param name="notice">中性提示；null 表示清除当前提示。</param>
+    /// <returns>作用域令牌。</returns>
+    public static IDisposable EnterSecurityNoticeScope(ToolSecurityNotice? notice)
+    {
+        var previous = NoticeInScope.Value;
+        NoticeInScope.Value = notice;
+        return new NoticeScopeToken(previous);
+    }
+
+    /// <summary>
     /// 子智能体作用域令牌。必须按 LIFO 顺序释放；重复 Dispose 不再改写深度，避免作用域泄漏。
     /// </summary>
     private sealed class SubAgentScopeToken(
@@ -525,6 +547,22 @@ public class ToolConfirmationContext
             if (Interlocked.Exchange(ref _disposed, 1) == 1)
                 return;
             AlertInScope.Value = previous;
+        }
+    }
+
+    /// <summary>
+    /// 中性提示的轻量作用域令牌；Dispose 还原进入前的提示。
+    /// </summary>
+    private sealed class NoticeScopeToken(ToolSecurityNotice? previous) : IDisposable
+    {
+        private int _disposed;
+
+        /// <summary>还原进入前的中性提示；重复调用不再改动。</summary>
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 1)
+                return;
+            NoticeInScope.Value = previous;
         }
     }
 }
@@ -977,6 +1015,7 @@ public class ToolConfirmationService : IToolConfirmationService
         // 弹框前的异步安全审查：放行则不弹框直接执行；告警则带原因弹框；其余（不确定/异常/超时）退回普通弹框。
         // 审查不占交互串行门：判定放行的调用无需排在别的弹框后面等待。
         ToolSecurityAlert? alert = null;
+        ToolSecurityNotice? notice = null;
         if (_context.SecurityReviewer is { } reviewer)
         {
             ToolSecurityReview? review;
@@ -1006,6 +1045,11 @@ public class ToolConfirmationService : IToolConfirmationService
             {
                 alert = new ToolSecurityAlert(review.Reason!.Trim());
             }
+            else if (review is { Verdict: ToolSecurityVerdict.Unknown } && !string.IsNullOrWhiteSpace(review.Reason))
+            {
+                // 不确定但模型给出了原因：不改变授权语义（仍走普通确认框），仅作为中性提示透传给 UI
+                notice = new ToolSecurityNotice(review.Reason!.Trim());
+            }
         }
 
         // 并行子智能体可能同时请求确认，而宿主确认 UI 均为单槽，故串行化：
@@ -1029,9 +1073,10 @@ public class ToolConfirmationService : IToolConfirmationService
                 return EnumConfirmationOutcome.Denied;
             }
 
-            // 告警在「调用回调」这一层进入 AsyncLocal，宿主回调内读取 CurrentSecurityAlert 展示；
-            // 作用域必须覆盖回调调用本身（而不是只覆盖 await），AsyncLocal 才会流入宿主链路。
+            // 告警/中性提示在「调用回调」这一层进入 AsyncLocal，宿主回调内读取 CurrentSecurityAlert /
+            // CurrentSecurityNotice 展示；作用域必须覆盖回调调用本身（而不是只覆盖 await），AsyncLocal 才会流入宿主链路。
             using var alertScope = ToolConfirmationContext.EnterSecurityAlertScope(alert);
+            using var noticeScope = ToolConfirmationContext.EnterSecurityNoticeScope(notice);
             var callbackTask = activeCallback(toolName, arguments);
             if (effectiveToken.CanBeCanceled && !callbackTask.IsCompleted)
             {

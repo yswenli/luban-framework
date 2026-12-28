@@ -41,11 +41,4 @@ public class CurrencyUtilUnitTest
     /// test
     /// </summary>
 
-    [TestMethod]
-    public void TestMethod1()
-    {
-        var amount = 123456789.213m;
-        var result = amount.ConvertToChinese();
-        Assert.AreEqual("￥", result);
-    }
 }

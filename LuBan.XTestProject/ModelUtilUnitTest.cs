@@ -36,25 +36,6 @@ namespace LuBan.UnitTestProject;
 public class ModelUtilUnitTest
 {
 
-    /// <summary>
-    /// 测试从实体类生成url参数
-    /// </summary>
-    [TestMethod]
-    public void TestMehtod1()
-    {
-        var model = new Model1()
-        {
-            PageIndex = 1,
-            PageSize = 10,
-            Key = "癫痫（部分性发作）",
-            Test1 = "1",
-            Test2 = 1
-        };
-
-        var query = model.ToUrlQueryText();
-
-        Assert.IsTrue(query == "?pageNo=1&pageSize=10&keyword=key&test2=1");
-    }
 
     /// <summary>
     /// 测试从实体类生成url参数

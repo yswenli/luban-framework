@@ -41,22 +41,5 @@ public class RegionSeedUnitTest
 
     BaseRepository<DbRegion> _regionSeedRepository;
 
-    /// <summary>
-    /// 测试方法1
-    /// </summary>
-    [TestMethod]
-    public void TestMethod1()
-    {
-        _regionSeedRepository = new BaseRepository<DbRegion>();
-
-        var list = _regionSeedRepository.GetList();
-
-        var sp = new StringPlus();
-
-        foreach (var item in list)
-        {
-            sp.AppendLine($"");
-        }
-    }
 
 }

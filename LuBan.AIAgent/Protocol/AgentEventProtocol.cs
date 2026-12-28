@@ -83,12 +83,14 @@ public static class AgentEventProtocol
             origin = e.Origin is null
                 ? null
                 : new { nodeId = e.Origin.NodeId, role = e.Origin.Role, description = e.Origin.Description, kind = e.Origin.Kind },
-            alert = e.Alert is null ? null : new { reason = e.Alert.Reason }
+            alert = e.Alert is null ? null : new { reason = e.Alert.Reason },
+            notice = e.Notice is null ? null : new { reason = e.Notice.Reason }
         }),
         ToolConfirmationCancelledEvent e => new("tool.confirm.cancelled", new { confirmationId = e.ConfirmationId }),
         UserQuestionRequestedEvent e => new("tool.question", new
         {
             questionId = e.QuestionId,
+            callId = e.CallId,
             questions = e.Questions,
             timeoutSeconds = e.TimeoutSeconds,
             origin = e.Origin is null

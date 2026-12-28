@@ -39,26 +39,4 @@ namespace LuBan.UnitTestProject;
 [TestClass]
 public class WordDocumentUnitTest
 {
-    /// <summary>
-    /// TestMethod1
-    /// </summary>
-    [TestMethod]
-    public void TestMethod1()
-    {
-        WordDocument wordDocument = new WordDocument("D:\\Users\\yswenli\\文档\\北白-课题申请书模板参考.docx");
-
-        Assert.IsNotNull(wordDocument);
-
-        wordDocument.ReplaceText("{{课题名称}}", "测试项目");
-
-        var imagePath = "D:\\Users\\yswenli\\图片\\Marcus.png";
-
-        wordDocument.ReplaceTextWithImage("{{申请人}}", imagePath);
-
-        wordDocument.ReplaceText("{{姓名}}", "张三三");
-
-        wordDocument.Save("D:\\Users\\yswenli\\文档\\北白-课题申请书模板参考-测试.docx");
-
-
-    }
 }

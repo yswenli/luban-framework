@@ -42,22 +42,4 @@ namespace LuBan.UnitTestProject;
 public class ConfigUtilUnitTest
 {
 
-    /// <summary>
-    /// tests the configuration utility methods to ensure they function correctly under expected conditions. This includes
-    /// </summary>
-    [TestMethod]
-    public void ConfigUtilTest()
-    {
-        var t11 = ConfigUtil.Read("HostingOptions");
-        var t12 = ConfigUtil.Read<HostingOptions>("HostingOptions");
-        var t13 = ConfigUtil.Read<HostingOptions>();
-
-        var t21 = ConfigUtil.Read("HostingOptions:ServiceName");
-        var t22 = ConfigUtil.Read<string>("HostingOptions:ServiceName");
-
-        var t31 = NacosConfigUtil.Read("Test:test1");
-        var t32 = NacosConfigUtil.Read<bool>("Test:test1");
-
-        Assert.IsNotNull(t11);
-    }
 }

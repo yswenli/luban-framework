@@ -337,7 +337,8 @@ public sealed class AgentHost(
                             pending.ConfirmationId, displayName, arguments, confirmations.TimeoutSeconds,
                             ToolConfirmationContext.CurrentOrigin,
                             ToolInvocationRegistry.CurrentCallId,
-                            ToolConfirmationContext.CurrentSecurityAlert));
+                            ToolConfirmationContext.CurrentSecurityAlert,
+                            ToolConfirmationContext.CurrentSecurityNotice));
                         var result = await confirmations.WaitAsync(pending, token).ConfigureAwait(false);
                         if (token.IsCancellationRequested)
                         {
@@ -357,9 +358,11 @@ public sealed class AgentHost(
                     {
                         var pending = questionBroker.Register(runtime.SessionId, questions);
                         // 来源口径同确认：在发起处读取编排节点标注，供宿主 UI 展示「谁在提问」
+                        // 工具调用标识同理由工具包装层在调用期间写入，宿主据此把留痕卡吸附到该次调用处
                         channel.Writer.TryWrite(new UserQuestionRequestedEvent(
                             pending.QuestionId, pending.Questions, questionBroker.TimeoutSeconds,
-                            ToolConfirmationContext.CurrentOrigin));
+                            ToolConfirmationContext.CurrentOrigin,
+                            ToolInvocationRegistry.CurrentCallId));
                         return await questionBroker.WaitAsync(pending, token).ConfigureAwait(false);
                     }
                 };

@@ -145,6 +145,7 @@ public sealed record AttachmentAddedEvent(
 /// <param name="Origin">确认来源（编排子智能体节点）；主智能体发起的确认为 null。仅用于宿主 UI 标注。</param>
 /// <param name="CallId">本确认所属的工具调用标识；无法关联时为 null。</param>
 /// <param name="Alert">弹框前的安全审查告警；无告警时为 null。</param>
+/// <param name="Notice">安全审查判为不确定但给出原因时的中性提示；无提示时为 null（与 Alert 互斥）。</param>
 public sealed record ToolConfirmationRequestedEvent(
     string ConfirmationId,
     string ToolName,
@@ -152,7 +153,8 @@ public sealed record ToolConfirmationRequestedEvent(
     int TimeoutSeconds,
     ToolConfirmationOrigin? Origin = null,
     string? CallId = null,
-    ToolSecurityAlert? Alert = null) : AgentStreamEvent;
+    ToolSecurityAlert? Alert = null,
+    ToolSecurityNotice? Notice = null) : AgentStreamEvent;
 
 /// <summary>
 /// 已发出的工具确认请求被取消（如子智能体超时/回合取消），宿主据此关闭确认弹窗并释放等待。
@@ -167,11 +169,13 @@ public sealed record ToolConfirmationCancelledEvent(string ConfirmationId) : Age
 /// <param name="Questions">待回答的问题列表。</param>
 /// <param name="TimeoutSeconds">等待上限；超时按取消处理（不失败节点）。</param>
 /// <param name="Origin">提问来源（编排子智能体节点）；主智能体发起时为 null，仅用于宿主 UI 标注。</param>
+/// <param name="CallId">发起提问的 AskUserQuestion 工具调用标识；无法关联时为 null。宿主据此把问答留痕卡放回调用位置。</param>
 public sealed record UserQuestionRequestedEvent(
     string QuestionId,
     IReadOnlyList<UserQuestion> Questions,
     int TimeoutSeconds,
-    ToolConfirmationOrigin? Origin = null) : AgentStreamEvent;
+    ToolConfirmationOrigin? Origin = null,
+    string? CallId = null) : AgentStreamEvent;
 
 /// <summary>
 /// 附件被跳过（下载失败 / 路径不存在 / 类型不支持 / 超限 / 处理失败）。

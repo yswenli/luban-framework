@@ -599,7 +599,7 @@ await foreach (var e in host.RunStreamingAsync(new AgentRunRequest { Input = "�
 | `tool.completed` | `{ callId, resultSummary, llmRound, at }` | `ToolCallCompletedEvent` |
 | `tool.failed` | `{ callId, error, llmRound, at }` | `ToolCallFailedEvent` |
 | `tool.confirm` | `{ confirmationId, callId?, toolName, arguments, timeoutSeconds, origin?, alert? }`（`timeoutSeconds: 0` 表示永久等待；`origin` = `{ nodeId, role, description }`，编排子智能体发起时才有；`alert` = `{ reason }`，弹框前安全审查判为告警时才有） | `ToolConfirmationRequestedEvent` |
-| `tool.question` | `{ questionId, questions, timeoutSeconds, origin? }`（`timeoutSeconds: 0` 表示永久等待；`questions` = `[{ question, header?, multiSelect, options:[{ label, description? }] }]`；`origin` 同 `tool.confirm`） | `UserQuestionRequestedEvent` |
+| `tool.question` | `{ questionId, callId?, questions, timeoutSeconds, origin? }`（`timeoutSeconds: 0` 表示永久等待；`callId` 为发起提问的 AskUserQuestion 工具调用标识，宿主据此把问答留痕卡放回调用位置；`questions` = `[{ question, header?, multiSelect, options:[{ label, description? }] }]`；`origin` 同 `tool.confirm`） | `UserQuestionRequestedEvent` |
 | `attachment.added` | `{ fileName, mediaType, fileSize, source }` | `AttachmentAddedEvent` |
 | `attachment.skipped` | `{ source, reason }` | `AttachmentSkippedEvent` |
 | `error` | `{ message }` | `ErrorEvent` |

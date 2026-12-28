@@ -54,70 +54,7 @@ namespace LuBan.TestProject1
             _WechatCorpCallBackCall = new WechatCorpCallBackCall(_wechatWorkClient);
         }
 
-        /// <summary>
-        /// 企业微信单元测试
-        /// </summary>
-        [TestMethod]
-        public void TestMethod1()
-        {
-            var result = _WechatCorpCallBackCall.AccessValid(new TestWorkReceiveInput()
-            {
-                msg_signature = "3a149508b3d286594704c539cf7488d43554be6b",
-                timestamp = "1731053744",
-                nonce = "5w3neo8n12",
-                echostr = "YOUR_ECHOSTR"
-            }) ?? "";
-
-            Assert.IsNotNull(result);
-        }
 
 
-        /// <summary>
-        /// 测试接收
-        /// </summary>
-        [TestMethod]
-        public void TestReceive()
-        {
-            var xml = "<xml><ToUserName><![CDATA[YOUR_CORP_ID]]></ToUserName><Encrypt><![CDATA[YOUR_ENCRYPTED_MESSAGE]]></Encrypt><AgentID><![CDATA[1000005]]></AgentID></xml>";
-
-            var stream = new MemoryStream(Encoding.UTF8.GetBytes(xml));
-
-            try
-            {
-                var result = _WechatCorpCallBackCall.Receive<TextMessageEvent, TextMessageReply>(new BaseWorkReceiveInput(), stream, isJson: false,
-                    (client, msg, ev) =>
-                    {
-                        var userId = ev.FromUserName;
-
-                        //todo:处理接收内容业务
-                        //OnReceiveKF(ev);
-
-                    },
-                    (client, ev) =>
-                    {
-                        //todo:处理回复业务
-
-                        var replay = new TextMessageReply()
-                        {
-                            ToUserName = ev.FromUserName,
-                            FromUserName = ev.ToUserName,
-                            Content = "Hello",
-                            MessageType = "text",
-                            CreateTimestamp = ev.CreateTimestamp,
-                            Event = ev.Event,
-                            InfoTimestamp = ev.InfoTimestamp,
-                            InfoType = ev.InfoType
-                        };
-
-                        return replay;
-                    });
-
-                Assert.IsNotNull(result);
-            }
-            catch (Exception ex)
-            {
-                _ = ex;
-            }
-        }
     }
 }

@@ -99,6 +99,43 @@ public class AgentEventProtocolUnitTest
     }
 
     [TestMethod]
+    public void ConfirmEvent_CarriesNotice_WhenReviewUnknownWithReason()
+    {
+        var frame = AgentEventProtocol.ToFrame(new ToolConfirmationRequestedEvent(
+            "cid", "RunShellAsync", new Dictionary<string, object?> { ["command"] = "python x.py" }, 0,
+            null, null, null, new ToolSecurityNotice("审查未能确认脚本行为")));
+
+        var payload = AgentEventProtocol.SerializePayload(frame!.Payload);
+        StringAssert.Contains(payload, "\"notice\":{\"reason\":\"审查未能确认脚本行为\"}");
+        StringAssert.Contains(payload, "\"alert\":null");
+    }
+
+    [TestMethod]
+    public void QuestionEvent_CarriesCallId()
+    {
+        var questions = new List<UserQuestion>
+        {
+            new("选哪个数据库？", [new UserQuestionOption("PostgreSQL"), new UserQuestionOption("SQLite")])
+        };
+        var frame = AgentEventProtocol.ToFrame(new UserQuestionRequestedEvent(
+            "q-1", questions, 120, null, "call-ask-1"));
+
+        Assert.AreEqual("tool.question", frame!.Name);
+        var payload = AgentEventProtocol.SerializePayload(frame.Payload);
+        StringAssert.Contains(payload, "\"questionId\":\"q-1\"");
+        StringAssert.Contains(payload, "\"callId\":\"call-ask-1\"");
+    }
+
+    [TestMethod]
+    public void QuestionEvent_CallIdIsNull_WhenNotProvided()
+    {
+        var frame = AgentEventProtocol.ToFrame(new UserQuestionRequestedEvent("q-1", [], 0));
+
+        var payload = AgentEventProtocol.SerializePayload(frame!.Payload);
+        StringAssert.Contains(payload, "\"callId\":null");
+    }
+
+    [TestMethod]
     public void AttachmentEvents_MapAddedAndSkipped()
     {
         Assert.AreEqual("attachment.added", AgentEventProtocol.ToFrame(

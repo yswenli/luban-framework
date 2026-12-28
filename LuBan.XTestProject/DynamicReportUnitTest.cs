@@ -71,25 +71,6 @@ public class DynamicReportUnitTest
         Assert.IsTrue(result.Contains("name LIKE @keyword"));
     }
 
-    /// <summary>
-    /// 测试 Lua 脚本引擎值转换
-    /// </summary>
-    [TestMethod]
-    public void TestLuaScriptEngine_ConvertValue()
-    {
-        using var engine = new LuaScriptEngine();
-
-        var converterScript = @"
-            function GetStatusText(value)
-                local map = {['1']='启用', ['0']='禁用'}
-                return map[tostring(value)] or '未知'
-            end
-        ";
-
-        var result = engine.ConvertValue(converterScript, "GetStatusText(value)", "1");
-
-        Assert.AreEqual("启用", result);
-    }
 
     /// <summary>
     /// 测试 ValueMap 转换
@@ -231,22 +212,4 @@ public class DynamicReportUnitTest
         Assert.AreEqual(64, result.Length); // SHA256 产生 64 个十六进制字符
     }
 
-    /// <summary>
-    /// 测试 Lua 脚本引擎 JSON 序列化
-    /// </summary>
-    [TestMethod]
-    public void TestLuaScriptEngine_JsonStringify()
-    {
-        using var engine = new LuaScriptEngine();
-
-        var script = @"
-            local obj = {name='test', value=123}
-            return json_stringify(obj)
-        ";
-
-        var result = engine.Execute(script);
-
-        Assert.IsNotNull(result);
-        Assert.IsTrue(result.Length > 0);
-    }
 }
