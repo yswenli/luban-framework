@@ -118,6 +118,12 @@ public sealed class DeferredToolPlanner
     public IReadOnlyCollection<string> LoadedToolNames => _loaded;
 
     /// <summary>
+    /// 目录是否输出分组与工具的用途简述。默认 false（启用全部工具组时只列名称，节省常驻 token）；
+    /// 工具组经预设裁剪后由工厂显式设为 true，帮助模型判断剩余工具用途。
+    /// </summary>
+    public bool IncludeDescriptions { get; set; }
+
+    /// <summary>
     /// 把工具目录追加到系统提示词。
     /// </summary>
     /// <param name="instructions">已构建的完整系统提示词。</param>
@@ -129,17 +135,6 @@ public sealed class DeferredToolPlanner
             return instructions;
         }
 
-        var groupSummaries = _entries
-            .GroupBy(entry => entry.Group, StringComparer.OrdinalIgnoreCase)
-            .Select(group => new
-            {
-                Name = group.Key,
-                Count = group.Count(),
-                Description = Trim(group.First().GroupDescription, _options.GroupDescriptionMaxChars)
-            })
-            .OrderBy(group => group.Name, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
         var builder = new StringBuilder(instructions);
         builder.AppendLine();
         builder.AppendLine();
@@ -148,18 +143,7 @@ public sealed class DeferredToolPlanner
         builder.AppendLine("- `search_tools(query)`：按关键词或工具组搜索尚未加载的工具；");
         builder.AppendLine("- `load_tools(group)` 或 `load_tools(\"ToolName,ToolName\")`：加载工具组或指定工具；");
         builder.AppendLine("- 加载后本会话后续请求可直接调用，无需重复加载。");
-        builder.AppendLine("可用工具组：");
-        foreach (var group in groupSummaries)
-        {
-            builder.Append("- ").Append(group.Name).Append("（").Append(group.Count).Append(" 个）");
-            if (group.Description.Length > 0)
-            {
-                builder.Append("：").Append(group.Description);
-            }
-
-            builder.AppendLine();
-        }
-
+        AppendCatalogBody(builder);
         return builder.ToString();
     }
 
@@ -312,22 +296,73 @@ public sealed class DeferredToolPlanner
         return builder.ToString();
     }
 
+    /// <summary>search_tools 空查询或无命中时的目录兜底，与常驻目录保持一致。</summary>
     private string GroupCatalogText()
     {
-        var builder = new StringBuilder("可加载的工具组：");
-        foreach (var group in _entries
-                     .GroupBy(entry => entry.Group, StringComparer.OrdinalIgnoreCase)
-                     .OrderBy(group => group.Key, StringComparer.OrdinalIgnoreCase))
+        var builder = new StringBuilder();
+        AppendCatalogBody(builder);
+        return builder.ToString().TrimEnd();
+    }
+
+    private void AppendCatalogBody(StringBuilder builder)
+    {
+        var groups = _entries
+            .GroupBy(entry => entry.Group, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(group => group.Key, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (_options.CatalogListTools)
         {
-            builder.Append("\n- ").Append(group.Key).Append("（").Append(group.Count()).Append(" 个）");
-            var description = Trim(group.First().GroupDescription, _options.GroupDescriptionMaxChars);
-            if (description.Length > 0)
+            builder.AppendLine(IncludeDescriptions
+                ? "可按需加载的工具（仅列名称与用途，调用前用 `load_tools(\"ToolName\")` 展开完整参数）："
+                : "可按需加载的工具（仅列名称，调用前用 `load_tools(\"ToolName\")` 展开完整参数与用途）：");
+            var listed = 0;
+            var truncated = false;
+            var maxEntries = Math.Max(0, _options.CatalogMaxEntries);
+            foreach (var group in groups)
             {
-                builder.Append("：").Append(description);
+                var entries = group
+                    .OrderBy(entry => entry.Tool.Name, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                AppendGroupHeader(builder, group.Key, entries.Count,
+                    IncludeDescriptions ? group.First().GroupDescription : null);
+                foreach (var entry in entries)
+                {
+                    if (listed >= maxEntries)
+                    {
+                        truncated = true;
+                        break;
+                    }
+
+                    builder.Append("  - ").Append(entry.Tool.Name);
+                    if (IncludeDescriptions)
+                    {
+                        var description = Trim(entry.Tool.Description, _options.CatalogDescriptionMaxChars);
+                        if (description.Length > 0)
+                        {
+                            builder.Append("：").Append(description);
+                        }
+                    }
+
+                    builder.AppendLine();
+                    listed++;
+                }
+            }
+
+            if (truncated)
+            {
+                builder.AppendLine("（名单已达条数上限，其余工具请用 `search_tools` 查询）");
             }
         }
-
-        return builder.ToString();
+        else
+        {
+            builder.AppendLine("可用工具组：");
+            foreach (var group in groups)
+            {
+                AppendGroupHeader(builder, group.Key, group.Count(),
+                    IncludeDescriptions ? group.First().GroupDescription : null);
+            }
+        }
     }
 
     /// <summary>
@@ -372,15 +407,39 @@ public sealed class DeferredToolPlanner
     private static string NormalizeToolName(string name)
         => name.EndsWith("Async", StringComparison.OrdinalIgnoreCase) ? name[..^5] : name;
 
+    private void AppendGroupHeader(StringBuilder builder, string name, int count, string? description)
+    {
+        builder.Append("- ").Append(name).Append("（").Append(count).Append(" 个）");
+        var compact = Trim(description, _options.GroupDescriptionMaxChars);
+        if (compact.Length > 0)
+        {
+            builder.Append("：").Append(compact);
+        }
+
+        builder.AppendLine();
+    }
+
     private static string Trim(string? text, int maxChars)
     {
-        if (string.IsNullOrWhiteSpace(text))
+        if (string.IsNullOrWhiteSpace(text) || maxChars <= 0)
         {
             return string.Empty;
         }
 
         var compact = string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-        return compact.Length <= maxChars ? compact : compact[..maxChars] + "…";
+        if (compact.Length <= maxChars)
+        {
+            return compact;
+        }
+
+        // 截断位置不能落在 UTF-16 代理对中间，否则会出现孤立的高/低代理字符
+        var cut = maxChars;
+        if (char.IsHighSurrogate(compact[cut - 1]) && char.IsLowSurrogate(compact[cut]))
+        {
+            cut--;
+        }
+
+        return compact[..cut] + "…";
     }
 }
 

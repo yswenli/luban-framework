@@ -70,4 +70,20 @@ public sealed class DeferredToolOptions
     /// 工具目录单个分组说明的最大字符数（默认 60）。
     /// </summary>
     public int GroupDescriptionMaxChars { get; set; } = 60;
+
+    /// <summary>
+    /// 是否在系统提示词的工具目录中逐条列出延迟工具的名称与简短用途（默认 true）。
+    /// 关闭时只列工具组，模型需通过 search_tools 发现具体工具名。
+    /// </summary>
+    public bool CatalogListTools { get; set; } = true;
+
+    /// <summary>
+    /// 工具目录中单条工具用途说明的最大字符数（默认 50）。
+    /// </summary>
+    public int CatalogDescriptionMaxChars { get; set; } = 50;
+
+    /// <summary>
+    /// 工具目录最多列出的工具条数（默认 128），超出部分提示用 search_tools 查询。
+    /// </summary>
+    public int CatalogMaxEntries { get; set; } = 128;
 }

@@ -104,7 +104,10 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
         List<AITool> tools;
         if (opts.DeferredTools.Enabled)
         {
-            deferredPlanner = new DeferredToolPlanner(toolGroupInfos, opts.DeferredTools);
+            deferredPlanner = new DeferredToolPlanner(toolGroupInfos, opts.DeferredTools)
+            {
+                IncludeDescriptions = !IsUnfilteredToolGroups(toolGroups, toolGroupInfos, toolsOptions)
+            };
             if (deferredPlanner.IsActive)
             {
                 instructions = deferredPlanner.AppendCatalog(instructions);
@@ -188,7 +191,10 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
         List<AITool> tools;
         if (opts.DeferredTools.Enabled)
         {
-            deferredPlanner = new DeferredToolPlanner(toolGroupInfos, opts.DeferredTools);
+            deferredPlanner = new DeferredToolPlanner(toolGroupInfos, opts.DeferredTools)
+            {
+                IncludeDescriptions = !IsUnfilteredToolGroups(toolGroups, toolGroupInfos, toolsOptions)
+            };
             if (deferredPlanner.IsActive)
             {
                 systemPrompt = deferredPlanner.AppendCatalog(systemPrompt);
@@ -274,6 +280,39 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
     /// <returns>装饰后的工具列表。</returns>
     private List<AITool> BuildTools(IEnumerable<string>? toolGroups, ToolGroupOptions? toolsOptions = null)
         => FlattenTools(BuildToolGroups(toolGroups, toolsOptions));
+
+    /// <summary>
+    /// 是否启用了全部实际产出工具的工具组（null 或显式列出所有非空组）。
+    /// 未裁剪时目录只列工具名，避免简述常驻 token；空组（如未配置检索源时的 retrieval）不影响判定。
+    /// </summary>
+    private bool IsUnfilteredToolGroups(
+        IEnumerable<string>? toolGroups,
+        IReadOnlyList<DeferredToolGroupInfo> builtGroups,
+        ToolGroupOptions? toolsOptions)
+    {
+        if (toolGroups is null)
+        {
+            return true;
+        }
+
+        var requested = new HashSet<string>(
+            toolGroups.Where(name => !string.IsNullOrWhiteSpace(name)).Select(name => name.Trim()),
+            StringComparer.OrdinalIgnoreCase);
+        if (!builtGroups.All(group => requested.Contains(group.Group)))
+        {
+            return false;
+        }
+
+        foreach (var plugin in _pluginRegistry.GetPlugins(null))
+        {
+            if (!requested.Contains(plugin.GroupName) && plugin.GetTools(_serviceProvider, toolsOptions).Any())
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     /// <summary>
     /// 按插件分组构建工具，并逐个应用必填参数守卫与规则装饰。
