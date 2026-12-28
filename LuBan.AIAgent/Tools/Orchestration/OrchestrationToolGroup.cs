@@ -133,15 +133,15 @@ public class OrchestrationToolGroup
     }
 
     /// <summary>
-    /// 执行 plan_task 已登记的任务图谱，调度子代理执行并返回最终结果。
+    /// 执行 plan_task 已登记的任务图谱，调度子智能体执行并返回最终结果。
     /// </summary>
     /// <param name="graphId">plan_task 返回的图谱标识。</param>
     /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>编排结果文本。</returns>
     [Description("执行 plan_task 已登记的任务图谱（graphId 来自 plan_task 返回值），" +
-                 "调度子代理执行并返回最终结果。必须先调用 plan_task。")]
+                 "调度子智能体执行并返回最终结果。必须先调用 plan_task。")]
     /// <summary>
-    /// 执行已登记的任务图谱，调度子代理完成各节点并汇总结果。
+    /// 执行已登记的任务图谱，调度子智能体完成各节点并汇总结果。
     /// </summary>
     /// <param name="graphId"><c>plan_task</c> 返回的图谱标识。</param>
     /// <param name="cancellationToken">取消令牌。</param>

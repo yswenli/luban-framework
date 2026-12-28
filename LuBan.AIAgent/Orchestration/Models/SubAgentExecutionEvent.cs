@@ -17,18 +17,18 @@
 *创建人：yswenli
 *电子邮箱：yswenli@outlook.com
 *创建时间：2026/10/8
-*描述：子代理执行事件，作为 ISubAgentExecutor 的流式产出，框架原生、不泄漏任何 A2A/SDK 类型
+*描述：子智能体执行事件，作为 ISubAgentExecutor 的流式产出，框架原生、不泄漏任何 A2A/SDK 类型
 *
 *****************************************************************************/
 namespace LuBan.AIAgent.Orchestration.Models;
 
 /// <summary>
-/// 子代理执行过程中的事件种类。事件流以 <see cref="Started"/> 开始，
+/// 子智能体执行过程中的事件种类。事件流以 <see cref="Started"/> 开始，
 /// 以 <see cref="Completed"/> 或 <see cref="Failed"/> 结束。
 /// </summary>
 public enum SubAgentEventKind
 {
-    /// <summary>子代理已创建，<see cref="SubAgentExecutionEvent.SessionId"/> 可用。</summary>
+    /// <summary>子智能体已创建，<see cref="SubAgentExecutionEvent.SessionId"/> 可用。</summary>
     Started = 0,
 
     /// <summary>思考增量，<see cref="SubAgentExecutionEvent.Text"/> 为增量文本。</summary>
@@ -51,12 +51,12 @@ public enum SubAgentEventKind
 }
 
 /// <summary>
-/// 子代理执行事件。由 <see cref="ISubAgentExecutor"/> 逐条产出，<see cref="DagScheduler"/>
+/// 子智能体执行事件。由 <see cref="ISubAgentExecutor"/> 逐条产出，<see cref="DagScheduler"/>
 /// 消费后转发为 <see cref="OrchestrationProgress"/> 的节点活动与结果。
 /// 仅携带框架原生数据类型，不泄漏任何 A2A/SDK 类型。
 /// </summary>
 /// <param name="Kind">事件种类。</param>
-/// <param name="SessionId">子代理会话标识；<see cref="SubAgentEventKind.Started"/> 起可用。</param>
+/// <param name="SessionId">子智能体会话标识；<see cref="SubAgentEventKind.Started"/> 起可用。</param>
 /// <param name="Text">文本载荷，含义随 <paramref name="Kind"/> 而定。</param>
 /// <param name="Detail">附加说明（如工具调用参数摘要）。</param>
 public readonly record struct SubAgentExecutionEvent(

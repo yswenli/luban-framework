@@ -17,7 +17,7 @@
 *创建人：yswenli
 *电子邮箱：yswenli@outlook.com
 *创建时间：2026/12/1
-*描述：子代理派发工具组插件
+*描述：任务子智能体（TaskSubAgent）工具组插件
 *
 *****************************************************************************/
 
@@ -26,7 +26,7 @@ using Microsoft.Extensions.Options;
 namespace LuBan.AIAgent.Tools.SubAgent;
 
 /// <summary>
-/// 子代理派发工具组插件（非 opt-in，默认启用）。
+/// 任务子智能体（TaskSubAgent）工具组插件（非 opt-in，默认启用）。
 /// </summary>
 public class TaskToolPlugin : ILuBanToolPlugin
 {
@@ -45,7 +45,7 @@ public class TaskToolPlugin : ILuBanToolPlugin
     public string GroupName => TaskToolGroup.GroupName;
 
     /// <inheritdoc />
-    public string? Description => "子代理派发工具：把独立子任务交给上下文隔离的子代理执行";
+    public string? Description => "任务子智能体（task sub-agent）：把独立子任务交给上下文隔离的子智能体执行";
 
     /// <inheritdoc />
     public bool IsEnabled(LuBanAgentOptions options) => options.Tools.Task.Enabled;

@@ -109,7 +109,7 @@ data: {"sessionId":"b1f2c3...","elapsedMs":8421}
 | `tool.started` | `{ callId, name, arguments, llmRound, at }` | `ToolCallStartedEvent` |
 | `tool.completed` | `{ callId, resultSummary, llmRound, at }` | `ToolCallCompletedEvent` |
 | `tool.failed` | `{ callId, error, llmRound, at }` | `ToolCallFailedEvent` |
-| `tool.confirm` | `{ confirmationId, toolName, arguments, timeoutSeconds, origin? }`（`origin` = `{ nodeId, role, description }`，编排子代理发起时才有） | `ToolConfirmationRequestedEvent` |
+| `tool.confirm` | `{ confirmationId, toolName, arguments, timeoutSeconds, origin? }`（`origin` = `{ nodeId, role, description }`，编排子智能体发起时才有） | `ToolConfirmationRequestedEvent` |
 | `attachment.added` | `{ fileName, mediaType, fileSize, source }` | `AttachmentAddedEvent` |
 | `attachment.skipped` | `{ source, reason }` | `AttachmentSkippedEvent` |
 | `error` | `{ message }` | `ErrorEvent` |

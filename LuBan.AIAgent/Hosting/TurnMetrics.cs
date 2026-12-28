@@ -35,13 +35,13 @@ public sealed class TurnMetrics
     private long _requestCount;
     private bool _hasUsage;
 
-    /// <summary>回合序号：每次 BeginTurn 递增，用于丢弃上一回合迟到子代理的上报。</summary>
+    /// <summary>回合序号：每次 BeginTurn 递增，用于丢弃上一回合迟到子智能体的上报。</summary>
     private long _turnVersion;
 
-    /// <summary>本轮各子代理的用量明细，按运行标识去重（同为 Task 派发时运行标识唯一）。</summary>
+    /// <summary>本轮各子智能体的用量明细，按运行标识去重（同为 TaskSubAgent 派发时运行标识唯一）。</summary>
     private readonly Dictionary<string, SubAgentUsageDetails> _subAgents = new(StringComparer.Ordinal);
 
-    /// <summary>子代理明细的首次出现顺序，保证界面上按派发顺序展示。</summary>
+    /// <summary>子智能体明细的首次出现顺序，保证界面上按派发顺序展示。</summary>
     private readonly List<string> _subAgentOrder = [];
 
     /// <summary>当前思考区间起点；<see cref="DateTimeOffset.MinValue"/> 表示没有进行中的思考区间。</summary>
@@ -141,21 +141,21 @@ public sealed class TurnMetrics
         }
     }
 
-    /// <summary>当前回合序号；子代理创建时记录该值，上报时用于校验是否仍属同一回合。</summary>
+    /// <summary>当前回合序号；子智能体创建时记录该值，上报时用于校验是否仍属同一回合。</summary>
     public long TurnVersion
     {
         get { lock (_gate) return _turnVersion; }
     }
 
     /// <summary>
-    /// 上报一次子代理任务的累计用量：既并入本轮合计（输入/缓存/思考/输出/合计/请求次数），
-    /// 也记录子代理明细；同一运行标识重复上报时按增量合并。
+    /// 上报一次子智能体任务的累计用量：既并入本轮合计（输入/缓存/思考/输出/合计/请求次数），
+    /// 也记录子智能体明细；同一运行标识重复上报时按增量合并。
     /// </summary>
-    /// <param name="turnVersion">子代理创建时取得的回合序号；与当前回合不一致则丢弃。</param>
-    /// <param name="runKey">本次子代理运行的唯一标识。</param>
-    /// <param name="usage">该子代理当前的累计用量。</param>
+    /// <param name="turnVersion">子智能体创建时取得的回合序号；与当前回合不一致则丢弃。</param>
+    /// <param name="runKey">本次子智能体运行的唯一标识。</param>
+    /// <param name="usage">该子智能体当前的累计用量。</param>
     /// <remarks>
-    /// 不改写 <see cref="_lastInputTokens"/>：当前上下文占用仍取自主代理最近一次请求。
+    /// 不改写 <see cref="_lastInputTokens"/>：当前上下文占用仍取自主智能体最近一次请求。
     /// </remarks>
     public void RecordSubAgentUsage(long turnVersion, string runKey, SubAgentUsageDetails usage)
     {
@@ -186,7 +186,7 @@ public sealed class TurnMetrics
         }
     }
 
-    /// <summary>本轮已上报的子代理用量明细（按首次出现顺序）；无子代理时返回空集合。</summary>
+    /// <summary>本轮已上报的子智能体用量明细（按首次出现顺序）；无子智能体时返回空集合。</summary>
     public IReadOnlyList<SubAgentUsageDetails> SubAgentUsages
     {
         get

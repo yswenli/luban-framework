@@ -33,7 +33,7 @@ public class DagScheduler
     private readonly IOptions<LuBanAgentOptions> _options;
 
     /// <summary>
-    /// 测试接缝：非 null 时替代真实子代理执行（返回节点输出），用于在不创建 LLM 子代理的
+    /// 测试接缝：非 null 时替代真实子智能体执行（返回节点输出），用于在不创建 LLM 子智能体的
     /// 前提下驱动调度算法（并行度、状态传播、传递跳过）。仅测试使用。
     /// </summary>
     internal Func<TaskGraph, TaskNode, string, CancellationToken, Task<string>>? NodeRunnerOverride { get; set; }
@@ -41,7 +41,7 @@ public class DagScheduler
     /// <summary>
     /// 创建 DagScheduler 实例。
     /// </summary>
-    /// <param name="subAgentExecutor">子代理执行器（默认 <see cref="SubAgentFactory"/>；启用 A2A 后为进程内传输实现）。</param>
+    /// <param name="subAgentExecutor">子智能体执行器（默认 <see cref="SubAgentFactory"/>；启用 A2A 后为进程内传输实现）。</param>
     /// <param name="contextStore">跨节点上下文存储。</param>
     /// <param name="options">配置选项。</param>
     public DagScheduler(
@@ -280,8 +280,8 @@ public class DagScheduler
     }
 
     /// <summary>
-    /// 执行单个节点：优先走测试接缝 <see cref="NodeRunnerOverride"/>，否则创建真实子代理并流式执行。
-    /// 流式执行把子 Agent 的思考/正文/工具调用/工具结果按时间轴上报，使上层 UI 能实时看到子代理在做什么。
+    /// 执行单个节点：优先走测试接缝 <see cref="NodeRunnerOverride"/>，否则创建真实子智能体并流式执行。
+    /// 流式执行把子 Agent 的思考/正文/工具调用/工具结果按时间轴上报，使上层 UI 能实时看到子智能体在做什么。
     /// </summary>
     /// <param name="graph">任务图谱。</param>
     /// <param name="node">当前节点。</param>
@@ -320,7 +320,7 @@ public class DagScheduler
         var failed = false;
         string? failureMessage = null;
 
-        // 子代理执行（含创建）委托给 ISubAgentExecutor；确认作用域由执行器内部管理。
+        // 子智能体执行（含创建）委托给 ISubAgentExecutor；确认作用域由执行器内部管理。
         await foreach (var evt in _subAgentExecutor.ExecuteAsync(spec, ct).WithCancellation(ct).ConfigureAwait(false))
         {
             switch (evt.Kind)
@@ -367,7 +367,7 @@ public class DagScheduler
         Logger.Info($"[OrchDiag] node timing: id={node.Id} run={swRun.Elapsed.TotalSeconds:F1}s");
 
         if (failed)
-            throw new InvalidOperationException(failureMessage ?? $"节点 '{node.Id}' 子代理执行失败");
+            throw new InvalidOperationException(failureMessage ?? $"节点 '{node.Id}' 子智能体执行失败");
 
         return output;
     }

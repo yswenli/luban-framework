@@ -163,7 +163,7 @@ public class SubAgentExecutorUnitTest
 
         Assert.IsTrue(events.Count >= 2);
         Assert.AreEqual(SubAgentEventKind.Started, events[0].Kind);
-        Assert.IsFalse(string.IsNullOrEmpty(events[0].SessionId), "Started 应携带子代理 SessionId");
+        Assert.IsFalse(string.IsNullOrEmpty(events[0].SessionId), "Started 应携带子智能体 SessionId");
         Assert.AreEqual(SubAgentEventKind.Completed, events[^1].Kind);
         StringAssert.Contains(events[^1].Text ?? "", "hello");
     }

@@ -3,7 +3,7 @@
 *CLR版本： .net10.0
 *命名空间：LuBan.XTestProject
 *文件名： SubAgentUsageChatClientUnitTest
-*描述：验证子代理用量装饰器：捕获 UsageContent、回传回合采集器、异常时也保留已产生用量
+*描述：验证子智能体用量装饰器：捕获 UsageContent、回传回合采集器、异常时也保留已产生用量
 *****************************************************************************/
 using LuBan.AIAgent.Hosting;
 using LuBan.AIAgent.Tools.SubAgent;
@@ -55,7 +55,7 @@ public class SubAgentUsageChatClientUnitTest
         {
         }
 
-        // 子代理两次模型调用的用量并入本轮合计，但不改写主代理的最近输入与上下文
+        // 子智能体两次模型调用的用量并入本轮合计，但不改写主智能体的最近输入与上下文
         Assert.AreEqual(1000L, metrics.InputTokens);
         Assert.AreEqual(300L, metrics.CachedInputTokens);
         Assert.AreEqual(5L, metrics.ReasoningTokens);

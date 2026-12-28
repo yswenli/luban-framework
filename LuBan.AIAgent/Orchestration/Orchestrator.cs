@@ -107,7 +107,7 @@ public class Orchestrator : IOrchestrator
         var maxReplan = orchestrationOpts.MaxReplanAttempts;
 
         // 编排分支不经过 SessionChatHistoryProvider，需在此显式执行 context-build 规则
-        // （长期记忆召回等）并注入到图谱，再由调度器透传给每个子代理，否则子代理零记忆。
+        // （长期记忆召回等）并注入到图谱，再由调度器透传给每个子智能体，否则子智能体零记忆。
         graph.SharedContext ??= await _contextInjectBuilder.BuildTextAsync(originalTask);
 
         var attempt = 0;

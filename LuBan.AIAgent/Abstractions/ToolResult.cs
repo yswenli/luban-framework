@@ -102,21 +102,21 @@ public class ToolResult
         };
 
     /// <summary>
-    /// 创建"子代理全放行策略下需用户授权、已自动阻止"的失败结果。
-    /// 仅用于 A2A 进程内执行器（<c>allowAll:true</c>，子代理无 UI 可确认）自动拒绝的场景。
+    /// 创建"子智能体全放行策略下需用户授权、已自动阻止"的失败结果。
+    /// 仅用于 A2A 进程内执行器（<c>allowAll:true</c>，子智能体无 UI 可确认）自动拒绝的场景。
     /// 与 <see cref="Cancelled{T}"/> 区分：<b>不是用户拒绝</b>（UserCancelled=false）。
     /// </summary>
     public static ToolResult<T> SubAgentDenied<T>()
         => new()
         {
             IsSuccess = false,
-            Message = "该操作需要用户授权，子代理场景已自动阻止本次调用。"
-                + "请改用无需人工确认的操作（如工作区内读写），或把该步骤交由主代理直接执行。"
+            Message = "该操作需要用户授权，子智能体场景已自动阻止本次调用。"
+                + "请改用无需人工确认的操作（如工作区内读写），或把该步骤交由主智能体直接执行。"
         };
 
     /// <summary>
-    /// 按当前执行作用域生成拒绝结果：A2A 全放行子代理作用域返回 <see cref="SubAgentDenied{T}"/>（自动阻止），
-    /// 其余情形（主代理，或已向用户弹确认的子代理——拒绝即用户的真实选择）返回 <see cref="Cancelled{T}"/>。
+    /// 按当前执行作用域生成拒绝结果：A2A 全放行子智能体作用域返回 <see cref="SubAgentDenied{T}"/>（自动阻止），
+    /// 其余情形（主智能体，或已向用户弹确认的子智能体——拒绝即用户的真实选择）返回 <see cref="Cancelled{T}"/>。
     /// </summary>
     public static ToolResult<T> Denied<T>()
         => ToolConfirmationContext.IsSubAgentAllowAll ? SubAgentDenied<T>() : Cancelled<T>();

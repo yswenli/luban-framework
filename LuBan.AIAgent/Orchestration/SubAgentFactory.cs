@@ -130,7 +130,7 @@ public class SubAgentFactory : ISubAgentExecutor
            + BuildSharedContext(spec);
 
     /// <summary>
-    /// 构建工作区路径上下文。子代理不会继承父 Agent 的系统提示词，
+    /// 构建工作区路径上下文。子智能体不会继承父 Agent 的系统提示词，
     /// 缺少该上下文时 LLM 会漏传 <c>rootPath</c>/<c>path</c> 等必填参数，
     /// 导致 AIFunctionFactory 参数绑定抛 ArgumentException（表现为工具调用失败）。
     /// </summary>
@@ -152,8 +152,8 @@ public class SubAgentFactory : ISubAgentExecutor
 
     /// <summary>
     /// 构建跨节点共享上下文片段（长期记忆召回、规则注入等）。
-    /// 子代理不继承父 Agent 的会话历史与规则注入，需由编排入口显式传入，
-    /// 否则子代理会丢失工作区长期记忆，表现为"有记忆却用不上"。
+    /// 子智能体不继承父 Agent 的会话历史与规则注入，需由编排入口显式传入，
+    /// 否则子智能体会丢失工作区长期记忆，表现为"有记忆却用不上"。
     /// </summary>
     /// <param name="spec">SubAgent 规格。</param>
     /// <returns>共享上下文片段；无内容时返回空串。</returns>
@@ -163,12 +163,12 @@ public class SubAgentFactory : ISubAgentExecutor
             : "\n\n以下是当前工作区的长期记忆与规则上下文，回答时请优先参考：\n" + spec.SharedContext;
 
     /// <summary>
-    /// 默认执行实现：直接创建子代理并在子代理确认作用域内流式执行，产出框架原生事件流。
-    /// 需要人工授权时与主代理一样弹确认（各宿主 UI 单槽，由确认服务按会话串行化），
-    /// 授权写入同会话共享集合，主代理与所有子代理共用；用户拒绝只让该次工具调用失败，
-    /// 不触发「拒绝即终止本轮」，子代理收到拒绝消息后自行收尾。
+    /// 默认执行实现：直接创建子智能体并在子智能体确认作用域内流式执行，产出框架原生事件流。
+    /// 需要人工授权时与主智能体一样弹确认（各宿主 UI 单槽，由确认服务按会话串行化），
+    /// 授权写入同会话共享集合，主智能体与所有子智能体共用；用户拒绝只让该次工具调用失败，
+    /// 不触发「拒绝即终止本轮」，子智能体收到拒绝消息后自行收尾。
     /// </summary>
-    /// <param name="spec">子代理规格。</param>
+    /// <param name="spec">子智能体规格。</param>
     /// <param name="ct">取消令牌。</param>
     /// <returns>执行事件流。</returns>
     public async IAsyncEnumerable<SubAgentExecutionEvent> ExecuteAsync(
@@ -198,7 +198,7 @@ public class SubAgentFactory : ISubAgentExecutor
         yield return new SubAgentExecutionEvent(SubAgentEventKind.Started, spec.SessionId, null, null);
 
         var output = new StringBuilder();
-        // 子代理执行期进入确认作用域：需要授权时与主代理一样弹确认（确认服务串行化），
+        // 子智能体执行期进入确认作用域：需要授权时与主智能体一样弹确认（确认服务串行化），
         // 拒绝只失败当前工具调用、不触发「拒绝即终止本轮」；授权写入同会话共享集合。
         // 来源（节点/角色/描述）随作用域写入，宿主确认 UI 据此标注「谁在要权限」。
         using (ToolConfirmationContext.EnterSubAgentScope(

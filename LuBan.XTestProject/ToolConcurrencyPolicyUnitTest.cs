@@ -50,7 +50,7 @@ public class ToolConcurrencyPolicyUnitTest
     [TestMethod]
     public void RequiresSerialization_NonFileTools_ReturnsFalse()
     {
-        foreach (var name in new[] { "Task", "TodoWrite", "WebFetch", "Skill", "AskUserQuestion", "MemorySave", null, "" })
+        foreach (var name in new[] { "TaskSubAgent", "TodoWrite", "WebFetch", "Skill", "AskUserQuestion", "MemorySave", null, "" })
         {
             Assert.IsFalse(ToolConcurrencyPolicy.RequiresSerialization(name), $"{name} 不应被串行");
         }

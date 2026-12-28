@@ -9,9 +9,9 @@
 *CLR版本： .net10.0
 *命名空间：LuBan.XTestProject
 *文件名： ToolConfirmationUnitTest
-*唯一标识：工具确认引擎与子代理确认单测
+*唯一标识：工具确认引擎与子智能体确认单测
 *创建时间：2026/9/18
-*描述：验证确认三态、用户拒绝钩子（排除取消）、子代理弹确认与授权共享、A2A 全放行代确认
+*描述：验证确认三态、用户拒绝钩子（排除取消）、子智能体弹确认与授权共享、A2A 全放行代确认
 *
 *****************************************************************************/
 using LuBan.AIAgent.Abstractions;
@@ -159,7 +159,7 @@ public class ToolConfirmationUnitTest
             Assert.AreEqual(EnumConfirmationOutcome.Denied, outcome);
         }
 
-        Assert.IsTrue(sw.ElapsedMilliseconds < 5000, $"子代理取消后应立即结束确认等待，实际 {sw.ElapsedMilliseconds}ms");
+        Assert.IsTrue(sw.ElapsedMilliseconds < 5000, $"子智能体取消后应立即结束确认等待，实际 {sw.ElapsedMilliseconds}ms");
         Assert.IsTrue(context.UiGate.Wait(0), "确认等待取消后应释放交互门");
         context.UiGate.Release();
     }
@@ -249,8 +249,8 @@ public class ToolConfirmationUnitTest
             outcome = await service.EvaluateAsync("WriteFileAsync", @"D:\other\a.txt", new Dictionary<string, object?>());
         }
 
-        Assert.AreEqual(EnumConfirmationOutcome.Allowed, outcome, "子代理需要授权时应弹确认，用户允许后放行");
-        Assert.IsTrue(callbackInvoked, "子代理应与其他工具一样向用户弹确认");
+        Assert.AreEqual(EnumConfirmationOutcome.Allowed, outcome, "子智能体需要授权时应弹确认，用户允许后放行");
+        Assert.IsTrue(callbackInvoked, "子智能体应与其他工具一样向用户弹确认");
     }
 
     [TestMethod]
@@ -269,7 +269,7 @@ public class ToolConfirmationUnitTest
         }
 
         Assert.AreEqual(EnumConfirmationOutcome.Denied, outcome);
-        Assert.IsFalse(hookFired, "子代理被拒只失败当前节点，不应触发终止整轮的钩子");
+        Assert.IsFalse(hookFired, "子智能体被拒只失败当前节点，不应触发终止整轮的钩子");
     }
 
     [TestMethod]
@@ -306,11 +306,11 @@ public class ToolConfirmationUnitTest
         }
         var outside = ToolResult.Denied<string>();
 
-        Assert.IsTrue(prompted.UserCancelled, "已弹确认的子代理被拒即用户拒绝");
+        Assert.IsTrue(prompted.UserCancelled, "已弹确认的子智能体被拒即用户拒绝");
         StringAssert.Contains(prompted.Message, "用户拒绝");
 
-        Assert.IsFalse(autoBlocked.UserCancelled, "A2A 全放行子代理无 UI 可确认，自动阻止不代表用户拒绝");
-        StringAssert.Contains(autoBlocked.Message, "子代理");
+        Assert.IsFalse(autoBlocked.UserCancelled, "A2A 全放行子智能体无 UI 可确认，自动阻止不代表用户拒绝");
+        StringAssert.Contains(autoBlocked.Message, "子智能体");
 
         Assert.IsTrue(outside.UserCancelled);
         StringAssert.Contains(outside.Message, "用户拒绝");
@@ -332,7 +332,7 @@ public class ToolConfirmationUnitTest
         Configure(context, callback: (_, _) => { afterCallback = true; return Task.FromResult(ConfirmResult.Deny); });
         var outside = await service.EvaluateAsync("RunShellAsync", null, new Dictionary<string, object?>());
 
-        Assert.AreEqual(EnumConfirmationOutcome.Allowed, outside, "子代理授权写入共享的本轮已允许集合，主代理同样可见");
+        Assert.AreEqual(EnumConfirmationOutcome.Allowed, outside, "子智能体授权写入共享的本轮已允许集合，主智能体同样可见");
         Assert.IsFalse(afterCallback);
     }
 
@@ -403,7 +403,7 @@ public class ToolConfirmationUnitTest
             Assert.AreEqual(EnumConfirmationOutcome.Allowed, second);
         }
 
-        Assert.AreEqual(2, calls, "删除类即使选「本轮全部允许」也不记忆，子代理内每次都要确认");
+        Assert.AreEqual(2, calls, "删除类即使选「本轮全部允许」也不记忆，子智能体内每次都要确认");
         Assert.IsFalse(context.IsAllowedThisTurn("DeleteFileAsync"));
     }
 
@@ -455,7 +455,7 @@ public class ToolConfirmationUnitTest
     [TestMethod]
     public void SubAgentAllowAll_ScopeFlag_IsOptInOnly()
     {
-        Assert.IsFalse(ToolConfirmationContext.IsSubAgentAllowAll, "默认不在子代理作用域");
+        Assert.IsFalse(ToolConfirmationContext.IsSubAgentAllowAll, "默认不在子智能体作用域");
 
         using (ToolConfirmationContext.EnterSubAgentScope())
         {
@@ -504,7 +504,7 @@ public class ToolConfirmationUnitTest
         }
 
         Assert.AreEqual(EnumConfirmationOutcome.Allowed, outcome);
-        Assert.IsFalse(callbackInvoked, "全放行子代理不应弹用户确认");
+        Assert.IsFalse(callbackInvoked, "全放行子智能体不应弹用户确认");
     }
 
     [TestMethod]
@@ -534,7 +534,7 @@ public class ToolConfirmationUnitTest
             outcome = await service.EvaluateAsync("ReadFileAsync", @"D:\other\a.txt", new Dictionary<string, object?>());
         }
 
-        Assert.AreEqual(EnumConfirmationOutcome.Denied, outcome, "子代理全放行下越界路径为硬约束，只读也拒绝");
+        Assert.AreEqual(EnumConfirmationOutcome.Denied, outcome, "子智能体全放行下越界路径为硬约束，只读也拒绝");
     }
 
     [TestMethod]
@@ -844,7 +844,7 @@ public class ToolConfirmationUnitTest
     [TestMethod]
     public void OriginScope_DefaultsToNull_AndRestoresAfterExit()
     {
-        Assert.IsNull(ToolConfirmationContext.CurrentOrigin, "主代理调用链没有确认来源");
+        Assert.IsNull(ToolConfirmationContext.CurrentOrigin, "主智能体调用链没有确认来源");
 
         var origin = new ToolConfirmationOrigin("build", "coder", "生成构建脚本");
         using (ToolConfirmationContext.EnterSubAgentScope(allowAll: false, origin: origin))
@@ -884,7 +884,7 @@ public class ToolConfirmationUnitTest
         using (ToolConfirmationContext.EnterOriginScope(origin))
         {
             Assert.AreSame(origin, ToolConfirmationContext.CurrentOrigin);
-            Assert.IsFalse(ToolConfirmationContext.IsInSubAgentScope, "来源作用域不改子代理语义");
+            Assert.IsFalse(ToolConfirmationContext.IsInSubAgentScope, "来源作用域不改子智能体语义");
         }
 
         Assert.IsNull(ToolConfirmationContext.CurrentOrigin);
@@ -933,11 +933,11 @@ public class ToolConfirmationUnitTest
         using (ToolConfirmationContext.EnterSubAgentScope(allowAll: true))
         {
             outcome = await service.EvaluateAsync(toolName, null,
-                new Dictionary<string, object?> { ["content"] = "子代理写入的记忆" });
+                new Dictionary<string, object?> { ["content"] = "子智能体写入的记忆" });
         }
 
         Assert.AreEqual(EnumConfirmationOutcome.Denied, outcome,
-            "子代理无人工确认通道，写/删记忆会以用户身份留下长期资产，必须拒绝");
+            "子智能体无人工确认通道，写/删记忆会以用户身份留下长期资产，必须拒绝");
     }
 
     [TestMethod]
@@ -955,7 +955,7 @@ public class ToolConfirmationUnitTest
                 new Dictionary<string, object?> { ["query"] = "偏好" });
         }
 
-        Assert.AreEqual(EnumConfirmationOutcome.Allowed, outcome, "读取记忆无副作用，子代理可正常使用");
+        Assert.AreEqual(EnumConfirmationOutcome.Allowed, outcome, "读取记忆无副作用，子智能体可正常使用");
     }
 
     [TestMethod]
@@ -969,29 +969,29 @@ public class ToolConfirmationUnitTest
         using (ToolConfirmationContext.EnterSubAgentScope(allowAll: false, origin: new ToolConfirmationOrigin("build")))
         {
             outcome = await service.EvaluateAsync(LocalMemoryToolGroup.SaveToolName, null,
-                new Dictionary<string, object?> { ["content"] = "子代理写入的记忆" });
+                new Dictionary<string, object?> { ["content"] = "子智能体写入的记忆" });
         }
 
-        Assert.AreEqual(EnumConfirmationOutcome.Denied, outcome, "编排子代理同样不得写记忆");
+        Assert.AreEqual(EnumConfirmationOutcome.Denied, outcome, "编排子智能体同样不得写记忆");
         Assert.IsFalse(callbackInvoked, "该拒绝来自内置约束，不应弹确认");
     }
 
     [TestMethod]
     [DataRow(true, DisplayName = "A2A 全放行 + 策略放行：仍不得写记忆")]
-    [DataRow(false, DisplayName = "编排子代理 + 策略放行：仍不得写记忆")]
+    [DataRow(false, DisplayName = "编排子智能体 + 策略放行：仍不得写记忆")]
     public async Task PolicyGuard_Allow_DoesNotBypassSubAgentForbiddenTools(bool allowAll)
     {
         var service = CreateService(out var context);
         var callbackInvoked = false;
         Configure(context, callback: (_, _) => { callbackInvoked = true; return Task.FromResult(ConfirmResult.Allow); });
-        // 策略放行只替代「询问用户」，不能越过子代理禁止名单
+        // 策略放行只替代「询问用户」，不能越过子智能体禁止名单
         context.PolicyGuard = (_, _) => ConfirmResult.Allow;
 
         EnumConfirmationOutcome outcome;
         using (ToolConfirmationContext.EnterSubAgentScope(allowAll, origin: new ToolConfirmationOrigin("build")))
         {
             outcome = await service.EvaluateAsync(LocalMemoryToolGroup.SaveToolName, null,
-                new Dictionary<string, object?> { ["content"] = "子代理写入的记忆" });
+                new Dictionary<string, object?> { ["content"] = "子智能体写入的记忆" });
         }
 
         Assert.AreEqual(EnumConfirmationOutcome.Denied, outcome, "禁止名单早于策略放行生效");
@@ -1053,7 +1053,7 @@ public class ToolConfirmationUnitTest
         EnumConfirmationOutcome outcome;
         using (ToolConfirmationContext.EnterSubAgentScope(allowAll: true))
         {
-            // 用非「子代理不可委派」工具，确保本用例只验证闸门优先级
+            // 用非「子智能体不可委派」工具，确保本用例只验证闸门优先级
             outcome = await service.EvaluateAsync("WriteFileAsync", @"C:\work\a.txt",
                 new Dictionary<string, object?> { ["content"] = "x" });
         }

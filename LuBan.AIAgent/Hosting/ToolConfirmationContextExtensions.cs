@@ -41,7 +41,7 @@ public static class ToolConfirmationContextExtensions
     /// <param name="confirmCallback">确认回调；仅在需要人工确认时被框架调用，返回用户的三态/授权选择。</param>
     /// <param name="sessionContext">会话上下文；提供时以该会话的 EffectiveRoot/AllowedRoots 做会话级路径检查（含 worktree）。</param>
     /// <param name="onPlannedAction">Plan 模式计划项回调，宿主用于收集或即时展示。</param>
-    /// <param name="onUserDenied">用户明确拒绝工具调用时的回调；宿主应在此取消本轮令牌以终止对话（非 Esc 取消才会触发；子代理作用域内的拒绝不触发，只让该工具/节点失败）。</param>
+    /// <param name="onUserDenied">用户明确拒绝工具调用时的回调；宿主应在此取消本轮令牌以终止对话（非 Esc 取消才会触发；子智能体作用域内的拒绝不触发，只让该工具/节点失败）。</param>
     /// <param name="policyGuard">宿主工具访问策略（硬闸门）：拒绝优先于模式与免确认名单，放行只免除询问用户。</param>
     /// <param name="securityReviewer">弹确认框前的异步安全审查；null 表示不审查。</param>
     /// <remarks>
@@ -84,7 +84,7 @@ public static class ToolConfirmationContextExtensions
     /// <param name="confirmCallback">异步确认回调。</param>
     /// <param name="sessionContext">会话上下文；提供时做会话级路径检查。</param>
     /// <param name="onPlannedAction">Plan 模式计划项回调。</param>
-    /// <param name="onUserDenied">用户明确拒绝工具调用时的回调；宿主应在此取消本轮令牌（子代理作用域内的拒绝不触发）。</param>
+    /// <param name="onUserDenied">用户明确拒绝工具调用时的回调；宿主应在此取消本轮令牌（子智能体作用域内的拒绝不触发）。</param>
     /// <param name="askCallback">用户交互提问回调（<c>AskUserQuestion</c> 工具）；null 表示宿主无交互通道。</param>
     /// <param name="policyGuard">宿主工具访问策略（硬闸门）：拒绝优先于模式与免确认名单，放行只免除询问用户。</param>
     /// <param name="securityReviewer">弹确认框前的异步安全审查；null 表示不审查。</param>

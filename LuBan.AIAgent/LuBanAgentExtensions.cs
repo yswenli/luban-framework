@@ -152,7 +152,7 @@ public static class LuBanAgentExtensions
         // 编排进度出口：宿主可在调用 AddLuBanAgent 前覆盖注册 UI 实现，否则保持 no-op
         services.TryAddSingleton<Orchestration.IOrchestrationProgressSink, Orchestration.NullOrchestrationProgressSink>();
 
-        // Task 子代理活动出口：同上，宿主替换后界面才能看到子代理的思考/正文/工具调用
+        // 任务子智能体（TaskSubAgent）活动出口：同上，宿主替换后界面才能看到子智能体的思考/正文/工具调用
         services.TryAddSingleton<Tools.SubAgent.ISubAgentActivitySink, Tools.SubAgent.NullSubAgentActivitySink>();
 
         // SubAgent 角色注册表
@@ -164,7 +164,7 @@ public static class LuBanAgentExtensions
 
         // SubAgentFactory / DagScheduler / Orchestrator 依赖 Scoped 的 LuBanAgentFactory，必须 Scoped
         services.AddScoped<Orchestration.SubAgentFactory>();
-        // 子代理执行器接缝：默认实现为 SubAgentFactory（直接创建子代理）；启用 A2A 后由入口替换
+        // 子智能体执行器接缝：默认实现为 SubAgentFactory（直接创建子智能体）；启用 A2A 后由入口替换
         services.AddScoped<Orchestration.ISubAgentExecutor>(sp => sp.GetRequiredService<Orchestration.SubAgentFactory>());
         services.AddScoped<Orchestration.DagScheduler>();
 

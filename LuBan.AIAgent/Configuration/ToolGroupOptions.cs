@@ -101,7 +101,7 @@ public class ToolGroupOptions
     public McpManageToolOptions McpManage { get; set; } = new();
 
     /// <summary>
-    /// 子代理派发工具组配置。
+    /// 任务子智能体（TaskSubAgent）工具组配置。
     /// </summary>
     public TaskToolOptions Task { get; set; } = new();
 

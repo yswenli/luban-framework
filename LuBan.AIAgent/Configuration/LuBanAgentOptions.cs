@@ -57,7 +57,7 @@ public class LuBanAgentOptions
     /// <summary>
     /// 是否允许同一轮内的多个工具调用并发执行。默认 false（逐个串行）。
     /// <para>
-    /// 开启后，模型在一条消息里发出的多个 <c>Task</c> 子代理会真正同时推进；
+    /// 开启后，模型在一条消息里发出的多个 <c>TaskSubAgent</c> 任务子智能体会真正同时推进；
     /// 文件系统、脚本（Bash/Lua/Python）与 Git 工具仍会按工作区串行排队
     /// （见 ToolConcurrencyPolicy / ToolConcurrencyGate），避免同一文件/同一仓库的并发写
     /// 互相覆盖或抢占 .git/index.lock。其余工具不受此开关影响。
@@ -108,7 +108,7 @@ public class LuBanAgentOptions
 
     /// <summary>
     /// 当前工作区根目录（由宿主在初始化 Agent 时显式设置）。
-    /// 用于向子代理注入路径上下文，避免子代理因不知道工作区根目录而漏传
+    /// 用于向子智能体注入路径上下文，避免子智能体因不知道工作区根目录而漏传
     /// <c>rootPath</c>/<c>path</c> 等必填参数。null 表示未设置。
     /// </summary>
     public string? WorkspaceRoot { get; set; }

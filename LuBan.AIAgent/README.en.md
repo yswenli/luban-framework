@@ -157,7 +157,7 @@ Skills, MCPs, and Rules use a three-tier priority registry pattern; Skills addit
 | **Skill Management Tools** | `skillmanage` | Create/overwrite/delete workspace-level Skills (workspace files may override same-id built-ins; pure built-ins cannot be deleted); write/delete operations require user confirmation (enabled by default) |
 | **MCP Management Tools** | `mcpmanage` | Create/overwrite/delete workspace-level MCP configurations, test MCP connections; built-in MCPs cannot be overwritten or deleted; write/delete operations require user confirmation (enabled by default) |
 | **Connector Management Tools** | `connectormanage` | List connector states (declared / enabled / provider availability), create or overwrite, and delete workspace-level connector declarations; the provider must already be registered and credential parameters must be `$credential:` references; write/delete operations require user confirmation (enabled by default) |
-| **Sub-Agent Dispatch Tools** | `task` | Expose `Task`: hand an independent sub-task to a context-isolated sub-agent (it cannot see the current conversation, so the prompt must be self-contained) and return its final text; the sub-agent gets every enabled non-opt-in tool group except `task` and `orchestration` (prevents recursion); results longer than `Tools:Task:MaxResultCharacters` (default 20000 characters) are truncated (enabled by default, non-opt-in) |
+| **Task Sub-Agent** | `task` | Expose `TaskSubAgent` (task sub-agent / 任务子智能体, always-on core tool): hand an independent sub-task to a context-isolated sub-agent (it cannot see the current conversation, so the prompt must be self-contained) and return its final text; the sub-agent gets every enabled non-opt-in tool group except `task` and `orchestration` (prevents recursion); results longer than `Tools:Task:MaxResultCharacters` (default 20000 characters) are truncated (enabled by default, non-opt-in) |
 | **Session Todo Tools** | `todo` | Expose `TodoWrite`: overwrite the session todo list (`content` / `status` / `activeForm`), an empty array clears it; statuses are `pending` / `in_progress` / `completed`, unknown values fall back to `pending` and are noted in the result; hosts render progress from it (enabled by default, non-opt-in) |
 
 > **Script execution notes**: The Shell tool auto-detects the runtime (on Windows `pwsh` > `powershell` > `cmd`; on Unix-like `bash` > `sh`), adapts argument style and quoting to the interpreter, and returns the actual `shell`/`shellPath`/`platform` in the result. The Lua tool runs on an embedded MoonSharp soft sandbox with no external `lua` interpreter required; the sandbox has no file-system or system-command access, and results are emitted via `print`.
@@ -1138,7 +1138,7 @@ LuBan.AIAgent/
 │   ├── GitToolOptions.cs              # Git tool options
 │   ├── RetrievalToolOptions.cs        # Retrieval tool options
 │   ├── LocalMemoryOptions.cs          # Local memory options
-│   ├── TaskToolOptions.cs             # Sub-agent dispatch tool-group options
+│   ├── TaskToolOptions.cs             # Task sub-agent tool-group options
 │   ├── TodoToolOptions.cs             # Session todo tool-group options
 │   ├── ModelEndpointOptions.cs        # Model endpoint options
 │   ├── OrchestrationOptions.cs        # Orchestration options
@@ -1171,9 +1171,9 @@ LuBan.AIAgent/
 │   │   └── OrchestrationToolGroup.cs  # Orchestration tool group
 │   ├── Interaction/                   # User interaction tools
 │   │   └── InteractionToolPlugin.cs   # Question tool (AskUserQuestion; force-injected even with explicit tool groups)
-│   ├── SubAgent/                      # Sub-agent dispatch tools
-│   │   ├── TaskToolPlugin.cs          # task tool plugin
-│   │   ├── TaskToolGroup.cs           # Task implementation (sub-agent tool-group resolution, result truncation)
+│   ├── SubAgent/                      # Task sub-agent tools
+│   │   ├── TaskToolPlugin.cs          # task tool-group plugin (TaskSubAgent)
+│   │   ├── TaskToolGroup.cs           # TaskSubAgent implementation (sub-agent tool-group resolution, result truncation)
 │   │   ├── SubAgentTaskRunner.cs      # Sub-agent runner (confirmation scope + streaming text capture + activity reporting)
 │   │   └── ISubAgentActivitySink.cs   # Sub-agent activity outlet (no-op by default; hosts may replace)
 │   ├── Todo/                          # Session todo tools

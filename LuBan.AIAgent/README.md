@@ -148,14 +148,14 @@ Skills、MCPs、Rules 采用三级优先级注册表模式；其中 Skill 允许
 | **本地记忆工具** | `localmemory` | 长期记忆的存储、查询和管理：`MemorySave` / `MemorySearch` / `MemoryList` / `MemoryDelete`；保存免确认（Plan 模式仍只记计划），删除逐次确认 |
 | **MCP 外部工具** | `mcp` | 将已连接 MCP 客户端（内置文件系统客户端 + 外部服务器热加载）的工具并入 Agent 工具注册表 |
 | **编排工具** | `orchestration` | 向模型暴露 `plan_task` / `run_orchestration`，由模型自行判定复合任务并调度 SubAgent 执行 DAG（opt-in，需 `Orchestration.Enabled=true`） |
-| **用户交互工具** | `interaction` | 向模型暴露 `AskUserQuestion`：一次提出 1～4 个选择题（每题 2～4 个选项，支持多选与「其它」自由输入）并等待作答；问题正文与同一题的选项文案必须唯一（解析期即拒收重复，否则宿主按正文/文案回链会错位）；默认启用，且对显式工具组筛选强制并入，子代理/编排节点同样可提问；用户取消按「已取消」返回（不是拒绝执行），宿主无交互通道时返回「不可用」说明 |
+| **用户交互工具** | `interaction` | 向模型暴露 `AskUserQuestion`：一次提出 1～4 个选择题（每题 2～4 个选项，支持多选与「其它」自由输入）并等待作答；问题正文与同一题的选项文案必须唯一（解析期即拒收重复，否则宿主按正文/文案回链会错位）；默认启用，且对显式工具组筛选强制并入，子智能体/编排节点同样可提问；用户取消按「已取消」返回（不是拒绝执行），宿主无交互通道时返回「不可用」说明 |
 | **Wiki 知识库工具** | `wiki` | 读取/写入/删除 wiki 页面、向量搜索、健康检查（opt-in，需在 `ToolGroups` 中显式点名） |
 | **大日志分析工具** | `log` | 大日志文件聚合概览、正则检索（级别/时间/行区间过滤）、按行切片，恒定内存（默认启用，非 opt-in） |
 | **Skill 消费工具** | `skill` | 列出可用 Skill（支持关键词搜索）、加载并使用 Skill 模板指令；工作区根路径内免确认（默认启用） |
 | **Skill 管理工具** | `skillmanage` | 创建/覆盖/删除工作区级 Skill（工作区文件可覆盖同名内置，纯内置不可删除）；写/删操作需用户确认（默认启用） |
 | **MCP 管理工具** | `mcpmanage` | 创建/覆盖/删除工作区级 MCP 配置、测试 MCP 连接；内置 MCP 不可覆盖删除；写/删操作需用户确认（默认启用） |
 | **连接器管理工具** | `connectormanage` | 列出连接器状态（已声明/已启用/提供方可用性）、创建或覆盖、删除工作区级连接器声明；提供方须已注册，凭据参数必须是 `$credential:` 引用；写/删操作需用户确认（默认启用） |
-| **子代理派发工具** | `task` | 向模型暴露 `Task`：把一个独立子任务交给上下文隔离的子代理执行（子代理看不到当前对话，prompt 必须自包含），返回其最终文本；子代理工具组取「当前全部已启用、非 opt-in 组」并剔除 `task` 与 `orchestration` 防递归；结果超过 `Tools:Task:MaxResultCharacters`（默认 20000 字）截断（默认启用，非 opt-in） |
+| **任务子智能体（task sub-agent）** | `task` | 向模型暴露 `TaskSubAgent`（任务子智能体 / task sub-agent，常驻基础工具）：把一个独立子任务交给上下文隔离的子智能体执行（子智能体看不到当前对话，prompt 必须自包含），返回其最终文本；子智能体工具组取「当前全部已启用、非 opt-in 组」并剔除 `task` 与 `orchestration` 防递归；结果超过 `Tools:Task:MaxResultCharacters`（默认 20000 字）截断（默认启用，非 opt-in） |
 | **会话待办工具** | `todo` | 向模型暴露 `TodoWrite`：整体覆盖式写入会话待办清单（`content` / `status` / `activeForm`），空数组表示清空；状态只认 `pending` / `in_progress` / `completed`，未知值按 `pending` 处理并在结果中提示；供宿主界面展示进度（默认启用，非 opt-in） |
 
 > **脚本执行说明**：Shell 工具会自动探测运行环境（Windows 优先 `pwsh` > `powershell` > `cmd`，类 Unix 优先 `bash` > `sh`），并按解释器自动适配参数风格与引用方式，执行结果中回传实际使用的 `shell`/`shellPath`/`platform`。Lua 工具基于内嵌 MoonSharp 软沙箱执行，无需外部 `lua` 解释器，沙箱不具备文件系统与系统命令能力，结果通过 `print` 输出。
@@ -415,8 +415,8 @@ AI: [调用 WriteConnectorAsync] 已创建连接器声明，凭据请到设置�
 | 组件 | 说明 |
 |------|------|
 | `ToolConfirmationService` | 工具执行确认服务：工作区内直接放行，工作区外路径经用户确认后放行，危险操作前要求用户确认 |
-| `ToolConfirmationContext` | 确认上下文：承载本轮/本会话三档授权（按路径所在根记忆），`AllowThisTurn`/`IsAllowedThisTurn`、`AllowThisSession`/`IsAllowedThisSession`；`CurrentOrigin` 暴露编排子代理确认来源（仅供 UI 标注）；`CurrentSecurityAlert` 暴露弹框前安全审查告警（`SecurityReviewer` 三档：`Allow` 放行不弹框 / `Alert` 弹框带告警 / 其余退回普通弹框） |
-| `ToolConfirmationOrigin` | 确认来源（编排节点标识、角色、描述）；随 `EnterSubAgentScope`/`EnterOriginScope` 写入 AsyncLocal，主代理为 null |
+| `ToolConfirmationContext` | 确认上下文：承载本轮/本会话三档授权（按路径所在根记忆），`AllowThisTurn`/`IsAllowedThisTurn`、`AllowThisSession`/`IsAllowedThisSession`；`CurrentOrigin` 暴露编排子智能体确认来源（仅供 UI 标注）；`CurrentSecurityAlert` 暴露弹框前安全审查告警（`SecurityReviewer` 三档：`Allow` 放行不弹框 / `Alert` 弹框带告警 / 其余退回普通弹框） |
+| `ToolConfirmationOrigin` | 确认来源（编排节点标识、角色、描述）；随 `EnterSubAgentScope`/`EnterOriginScope` 写入 AsyncLocal，主智能体为 null |
 | `ToolSecurityReview` / `ToolSecurityAlert` | 安全审查结论（`ToolSecurityVerdict`：`Unknown`/`Allow`/`Alert`）与透传给宿主的告警原因（`EnterSecurityAlertScope` 写入 AsyncLocal） |
 | `ConfirmResult` | 用户确认结果：`Allow`（本次）/ `AllowAll`（本轮全部）/ `AllowSession`（本会话全部）/ `Deny`（拒绝） |
 | `PathGuard` | 路径安全守卫，工作区根快捷放行（不再作为工作区外访问的硬门） |
@@ -433,14 +433,14 @@ AI: [调用 WriteConnectorAsync] 已创建连接器声明，凭据请到设置�
 | `LlmTaskPlanner` | 基于 LLM 的规划器，通过提示词引导模型生成 DAG |
 | `GraphPlanStore` | 任务图谱暂存（`plan_task` 生成、`run_orchestration` 取用），带 TTL 与容量淘汰 |
 | `IOrchestrationProgressSink` | 编排进度出口，默认 no-op，宿主可注册实现（如 TUI 实时渲染） |
-| `ISubAgentActivitySink` | Task 子代理活动出口（思考/正文/工具调用/结果），默认 no-op，宿主可注册实现（如 Web 子任务面板） |
+| `ISubAgentActivitySink` | Task 子智能体活动出口（思考/正文/工具调用/结果），默认 no-op，宿主可注册实现（如 Web 子任务面板） |
 | `DagScheduler` | DAG 调度器，基于拓扑分层实现同层并行、跨层串行 |
 | `SubAgentFactory` | SubAgent 工厂，封装 LuBanAgentFactory 的子 Agent 创建 |
 | `SubAgentRoleRegistry` | SubAgent 角色注册表，管理内置角色与自定义角色 |
 | `SubAgentRole` | SubAgent 角色定义，包含名称、系统提示词模板、默认工具组 |
 | `ContextStore` | 跨节点上下文存储，按图谱 ID 隔离，线程安全 |
 | `TaskGraph` / `TaskNode` | DAG 数据模型，支持依赖声明、占位符引用、关键节点、角色指定；`TaskGraph.SharedContext` 承载工作区记忆/规则上下文 |
-| `SubAgentSpec` | SubAgent 规格（提示词、工具组、工作区根等），其 `SharedContext` 会追加到子代理系统提示词 |
+| `SubAgentSpec` | SubAgent 规格（提示词、工具组、工作区根等），其 `SharedContext` 会追加到子智能体系统提示词 |
 | `OrchestrationToolPlugin` | 工具插件，将编排能力暴露给主 Agent 自动调用 |
 | `OrchestrationProgress` / `OrchestrationProgressContent` | 编排进度事件与流式内容载体（`AIContent`），供 UI 在规划/节点执行期间实时渲染 |
 | `ReflectionResult` / `ReplanContext` | 动态重规划数据模型，关键节点失败后 LLM 分析并生成修正图谱 |
@@ -598,7 +598,7 @@ await foreach (var e in host.RunStreamingAsync(new AgentRunRequest { Input = "�
 | `tool.started` | `{ callId, name, arguments, llmRound, at }` | `ToolCallStartedEvent` |
 | `tool.completed` | `{ callId, resultSummary, llmRound, at }` | `ToolCallCompletedEvent` |
 | `tool.failed` | `{ callId, error, llmRound, at }` | `ToolCallFailedEvent` |
-| `tool.confirm` | `{ confirmationId, callId?, toolName, arguments, timeoutSeconds, origin?, alert? }`（`timeoutSeconds: 0` 表示永久等待；`origin` = `{ nodeId, role, description }`，编排子代理发起时才有；`alert` = `{ reason }`，弹框前安全审查判为告警时才有） | `ToolConfirmationRequestedEvent` |
+| `tool.confirm` | `{ confirmationId, callId?, toolName, arguments, timeoutSeconds, origin?, alert? }`（`timeoutSeconds: 0` 表示永久等待；`origin` = `{ nodeId, role, description }`，编排子智能体发起时才有；`alert` = `{ reason }`，弹框前安全审查判为告警时才有） | `ToolConfirmationRequestedEvent` |
 | `tool.question` | `{ questionId, questions, timeoutSeconds, origin? }`（`timeoutSeconds: 0` 表示永久等待；`questions` = `[{ question, header?, multiSelect, options:[{ label, description? }] }]`；`origin` 同 `tool.confirm`） | `UserQuestionRequestedEvent` |
 | `attachment.added` | `{ fileName, mediaType, fileSize, source }` | `AttachmentAddedEvent` |
 | `attachment.skipped` | `{ source, reason }` | `AttachmentSkippedEvent` |
@@ -623,8 +623,8 @@ await foreach (var e in host.RunStreamingAsync(new AgentRunRequest { Input = "�
     "SystemPrompt": "你是一个智能助手。",
     "MaxToolLoopIterations": 10,
     // 同一轮内模型发出的多个工具调用是否并发执行；默认 false（按序执行）。
-    // 设为 true 时并行的 Task 子代理才能真正同时推进，但同一文件/仓库的并发写不再排队，
-    // 竞态需由模型或子代理自行规避。
+    // 设为 true 时并行的 Task 子智能体才能真正同时推进，但同一文件/仓库的并发写不再排队，
+    // 竞态需由模型或子智能体自行规避。
     "ConcurrentToolInvocation": false,
     // 数组：每项一个 provider:model 组合；同一 Provider 多条时 ApiKey/BaseUrl 必须一致
     // BaseUrl 可省略，但仅当 Provider 有内置地址时安全（deepseek/openai/kimi 等）；
@@ -909,7 +909,7 @@ var result2 = await orchestrator.RunAsync(
 
 **记忆上下文注入**：编排入口（`Orchestrator.ExecuteGraphAsync`）会通过 `ContextInjectBuilder` 构建工作区长期记忆与规则上下文，
 一次性写入 `TaskGraph.SharedContext`（仅填充一次，重规划生成的修正图谱继承同一份），再由 `SubAgentFactory` 追加到每个
-SubAgent 的系统提示词，使子代理与主 Agent 对话共享同一份工作区记忆。常规对话路径则由 `SessionChatHistoryProvider`
+SubAgent 的系统提示词，使子智能体与主 Agent 对话共享同一份工作区记忆。常规对话路径则由 `SessionChatHistoryProvider`
 直接把召回结果作为 System 消息注入，两条路径共用同一个 `ContextInjectBuilder`。
 
 **关键概念**：
@@ -918,7 +918,7 @@ SubAgent 的系统提示词，使子代理与主 Agent 对话共享同一份工�
 - **非关键节点**：失败时后继节点继续执行，整体状态为 `partial`
 - **占位符**：`{dep:节点id}` 引用前驱节点输出，运行时自动替换
 - **并行度**：`MaxParallelism` 限制同层最大并行节点数，0 表示不限制
-- **共享上下文**（`SharedContext`）：工作区记忆/规则上下文，由编排入口构建并注入所有子代理
+- **共享上下文**（`SharedContext`）：工作区记忆/规则上下文，由编排入口构建并注入所有子智能体
 
 ### 10. 错误处理与自动重试
 
@@ -972,12 +972,12 @@ options.Value.OnApiRetry = notice =>
 - **只读免确认（仅 Plan）**：Plan 模式下只读工具（`ReadFileAsync`/`ReadSpreadsheetAsync`/`ListDirectoryAsync`/`GetWorkspaceOverviewAsync`/`SearchFilesAsync`/`GrepAsync`/`GetFileInfoAsync`，以及本地记忆读取 `MemorySearch`/`MemoryList`）在已授权范围内直接放行，便于读取上下文产出计划；越界只读记录为计划项而非放行。
 - **删除类硬确认**：`AlwaysConfirmTools`（默认 `DeleteFileAsync`/`DeleteDirectoryAsync`/`DeletePageAsync`，以及本地记忆删除 `MemoryDelete`）无论路径是否在工作区内都必须确认，且「本轮/本会话全部允许」对删除类不记忆，每次必确认。
 - **内置免确认**：`ToolConfirmationService` 自带一组内置免确认项（当前为本地记忆 `MemorySave`/`MemorySearch`/`MemoryList`、编排工具 `plan_task` / `run_orchestration`、用户提问 `AskUserQuestion`），与配置 `LuBanAgent:Confirmation:AutoConfirmTools` 取并集——宿主只能追加，无法整体抹掉内置项。免确认只跳过「询问用户」，不改变 Plan 模式语义：Plan 下这类工具仍只记录为计划项、不执行（用户提问本就只取信息、不产生副作用，因此 Plan 下也可发起提问，由触发提问的工具自身受 Plan 约束）。
-- **宿主策略硬闸门**：宿主可经 `ToolConfirmationContext.PolicyGuard`（或 `AgentRunRequest.PolicyGuard`）挂一条纯策略判断——拒绝优先于权限模式、免确认名单与子代理放行，放行只免除「询问用户」（Plan 模式仍只记录计划项，删除类仍须确认）。用于「不需要人工交互、但不能被免确认绕过」的安全白名单场景。
+- **宿主策略硬闸门**：宿主可经 `ToolConfirmationContext.PolicyGuard`（或 `AgentRunRequest.PolicyGuard`）挂一条纯策略判断——拒绝优先于权限模式、免确认名单与子智能体放行，放行只免除「询问用户」（Plan 模式仍只记录计划项，删除类仍须确认）。用于「不需要人工交互、但不能被免确认绕过」的安全白名单场景。
 - **弹框前安全审查**：宿主可经 `ToolConfirmationContext.SecurityReviewer`（或 `AgentRunRequest.SecurityReviewer`）挂一条异步审查回调，只在「确实要弹确认框」之前调用（免确认名单、工作区内授权、Plan/Bypass 不触发；不占交互串行门）——`ToolSecurityVerdict.Allow` 不弹框直接执行（不写入授权记忆，下次仍重新审查）；`ToolSecurityVerdict.Alert` 弹框并通过 `ToolConfirmationContext.CurrentSecurityAlert` / `tool.confirm` 帧的 `alert: { reason }` 展示告警原因；`Unknown`/`null`/空原因/异常/超时一律退回普通弹框，不默认放行。
-- **子代理确认与授权共享**：编排子代理需要人工授权时与其他工具一样弹出确认；各宿主确认 UI 均为单槽，框架按会话串行化（同一时刻只放行一个确认，其余排队），避免先到请求被后到者覆盖后永久等待。授权结果写入同会话共享的本轮/本会话集合，主代理与所有子代理共用，因此允许一次后不再重复询问。**确认弹窗标注来源**：子代理发起确认时 `ToolConfirmationRequestedEvent.Origin` 携带节点标识、角色与描述（`ToolConfirmationOrigin`），三宿主的确认 UI 在标题（工具名）下方单独一行显示「来源：编排节点 <id>（角色 <role>）：<描述>」，主代理发起时不显示该行；来源仅用于展示，不参与授权判定，也不写入工具参数。远端宿主经 `HttpAgentHost` 收到帧后，在本地回调外层用 `ToolConfirmationContext.EnterOriginScope` 恢复来源，本地确认 UI 读 `ToolConfirmationContext.CurrentOrigin` 即可取到与发起端一致的来源。子代理内被拒绝只让该次工具调用失败（子代理收到拒绝消息后自行收尾，节点本身不因拒绝判定失败），**不触发**「拒绝即终止本轮」；**A2A 进程内执行器恒全放行**（`allowAll:true`，无配置开关、无人工确认通道）：不弹确认，按已允许集合代确认，删除类与工作区外等硬约束照常拒绝；**写入/删除记忆一律拒绝**（`MemorySave`/`MemoryDelete` 属子代理不可委派工具；Plan 模式下不执行，仅记为计划项），读取类（`MemorySearch`/`MemoryList`）不受限；该「不可委派」约束只在**进程内**生效——远端 A2A 宿主（`HttpAgentHost`）以自身主代理身份执行，不继承调用方作用域。
+- **子智能体确认与授权共享**：编排子智能体需要人工授权时与其他工具一样弹出确认；各宿主确认 UI 均为单槽，框架按会话串行化（同一时刻只放行一个确认，其余排队），避免先到请求被后到者覆盖后永久等待。授权结果写入同会话共享的本轮/本会话集合，主智能体与所有子智能体共用，因此允许一次后不再重复询问。**确认弹窗标注来源**：子智能体发起确认时 `ToolConfirmationRequestedEvent.Origin` 携带节点标识、角色与描述（`ToolConfirmationOrigin`），三宿主的确认 UI 在标题（工具名）下方单独一行显示「来源：编排节点 <id>（角色 <role>）：<描述>」，主智能体发起时不显示该行；来源仅用于展示，不参与授权判定，也不写入工具参数。远端宿主经 `HttpAgentHost` 收到帧后，在本地回调外层用 `ToolConfirmationContext.EnterOriginScope` 恢复来源，本地确认 UI 读 `ToolConfirmationContext.CurrentOrigin` 即可取到与发起端一致的来源。子智能体内被拒绝只让该次工具调用失败（子智能体收到拒绝消息后自行收尾，节点本身不因拒绝判定失败），**不触发**「拒绝即终止本轮」；**A2A 进程内执行器恒全放行**（`allowAll:true`，无配置开关、无人工确认通道）：不弹确认，按已允许集合代确认，删除类与工作区外等硬约束照常拒绝；**写入/删除记忆一律拒绝**（`MemorySave`/`MemoryDelete` 属子智能体不可委派工具；Plan 模式下不执行，仅记为计划项），读取类（`MemorySearch`/`MemoryList`）不受限；该「不可委派」约束只在**进程内**生效——远端 A2A 宿主（`HttpAgentHost`）以自身主智能体身份执行，不继承调用方作用域。
 - **工具耗时口径**：`TurnMetrics` 记的工具耗时为墙钟时间，从工具调用开始到工具返回，**包含**该工具等待人工确认的时间（确认发生在工具方法内部）；因此需要人工确认的工具，其耗时明显长于实际执行时间，与实时帧按 `at` 做差得到的「组耗时」口径一致。
 - **本轮/本会话允许集合**：`ToolConfirmationContext.AllowedThisTurn` 不再公开；宿主使用 `AllowThisTurn(toolName)`/`AllowThisSession(toolName)` 写入、框架使用 `IsAllowedThisTurn(toolName)`/`IsAllowedThisSession(toolName)` 读取。
-- **子代理等待无限期**：`Orchestration.DefaultNodeTimeoutSeconds` 与 `ReflectionTimeoutSeconds` 默认 0（无限期）；显式配置大于 0 时才限时，节点仍可用 `TimeoutSeconds` 单独覆盖。
+- **子智能体等待无限期**：`Orchestration.DefaultNodeTimeoutSeconds` 与 `ReflectionTimeoutSeconds` 默认 0（无限期）；显式配置大于 0 时才限时，节点仍可用 `TimeoutSeconds` 单独覆盖。
 - **规划不再「长时间无响应」**：`Orchestration.PlannerReasoningEffort` 控制规划/反思调用的推理强度，推理模型（如 glm-5）默认开思考时会在规划阶段输出大量 reasoning 内容，单次规划耗时可达 1 分钟以上；建议设为 `"none"` 关闭（默认 `null` 表示不传递该参数，兼容不支持 `reasoning_effort` 的非推理模型）。
 
 ### 12. 插件体系
@@ -1133,7 +1133,7 @@ LuBan.AIAgent/
 │   ├── GitToolOptions.cs              # Git 工具选项
 │   ├── RetrievalToolOptions.cs        # 检索工具选项
 │   ├── LocalMemoryOptions.cs          # 本地记忆选项
-│   ├── TaskToolOptions.cs             # 子代理派发工具组选项
+│   ├── TaskToolOptions.cs             # 任务子智能体工具组选项
 │   ├── TodoToolOptions.cs             # 会话待办工具组选项
 │   ├── ModelEndpointOptions.cs        # 模型端点选项
 │   ├── OrchestrationOptions.cs        # 编排选项
@@ -1166,11 +1166,11 @@ LuBan.AIAgent/
 │   │   └── OrchestrationToolGroup.cs  # 编排工具组
 │   ├── Interaction/                   # 用户交互工具
 │   │   └── InteractionToolPlugin.cs   # 提问工具（AskUserQuestion，显式工具组筛选下也强制并入）
-│   ├── SubAgent/                      # 子代理派发工具
-│   │   ├── TaskToolPlugin.cs          # task 工具插件
-│   │   ├── TaskToolGroup.cs           # Task 工具实现（子代理工具组解析与结果截断）
-│   │   ├── SubAgentTaskRunner.cs      # 子代理执行器（确认作用域 + 流式取正文 + 活动上报）
-│   │   └── ISubAgentActivitySink.cs   # 子代理活动出口（默认 no-op，宿主可替换）
+│   ├── SubAgent/                      # 任务子智能体工具
+│   │   ├── TaskToolPlugin.cs          # task 工具组插件（TaskSubAgent）
+│   │   ├── TaskToolGroup.cs           # TaskSubAgent 实现（子智能体工具组解析与结果截断）
+│   │   ├── SubAgentTaskRunner.cs      # 子智能体执行器（确认作用域 + 流式取正文 + 活动上报）
+│   │   └── ISubAgentActivitySink.cs   # 子智能体活动出口（默认 no-op，宿主可替换）
 │   ├── Todo/                          # 会话待办工具
 │   │   ├── TodoToolPlugin.cs          # todo 工具插件
 │   │   └── TodoToolGroup.cs           # TodoWrite 工具实现（整体覆盖语义）

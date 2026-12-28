@@ -23,7 +23,7 @@
 namespace LuBan.AIAgent.Orchestration.Models;
 
 /// <summary>
-/// 子 Agent 节点内部活动类型，用于上层 UI 还原"这个子代理到底干了什么"。
+/// 子 Agent 节点内部活动类型，用于上层 UI 还原"这个子智能体到底干了什么"。
 /// </summary>
 public enum NodeActivityKind
 {

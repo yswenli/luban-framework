@@ -24,7 +24,7 @@ using LuBan.AIAgent.Protocol;
 namespace LuBan.AIAgent.Tools.Interaction;
 
 /// <summary>
-/// 用户交互工具插件。该组「总是注入」：子代理与编排节点同样需要向用户提问，
+/// 用户交互工具插件。该组「总是注入」：子智能体与编排节点同样需要向用户提问，
 /// 而显式工具组列表（角色默认组/配置默认组）不会自动带上本组。
 /// </summary>
 public class InteractionToolPlugin : ILuBanToolPlugin
@@ -37,7 +37,7 @@ public class InteractionToolPlugin : ILuBanToolPlugin
 
     /// <inheritdoc />
     /// <remarks>
-    /// 显式工具组筛选时也强制并入本组，保证子代理/编排节点能向用户提问。
+    /// 显式工具组筛选时也强制并入本组，保证子智能体/编排节点能向用户提问。
     /// </remarks>
     public bool IsAlwaysInjected => true;
 

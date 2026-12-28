@@ -83,7 +83,7 @@ public class AgentEventProtocolUnitTest
         var payload = AgentEventProtocol.SerializePayload(frame.Payload);
         StringAssert.Contains(payload, "\"confirmationId\":\"cid\"");
         StringAssert.Contains(payload, "\"timeoutSeconds\":60");
-        StringAssert.Contains(payload, "\"origin\":null", "主代理发起的确认无来源");
+        StringAssert.Contains(payload, "\"origin\":null", "主智能体发起的确认无来源");
     }
 
     [TestMethod]

@@ -115,7 +115,7 @@ public class ToolConfirmationContext
 
     /// <summary>
     /// 判断本轮是否已允许指定工具（用户选择过"本轮全部允许"，无路径语义的工具按工具名记忆）。
-    /// 线程安全：主代理写入与并行子代理读取可能并发。
+    /// 线程安全：主智能体写入与并行子智能体读取可能并发。
     /// </summary>
     /// <param name="toolName">工具名称。</param>
     /// <returns>本轮已允许返回 true。</returns>
@@ -309,7 +309,7 @@ public class ToolConfirmationContext
     /// <summary>
     /// 用户明确拒绝本轮工具调用时的通知回调。宿主订阅后应立即取消本轮令牌以终止对话：
     /// 仅当用户确认回调返回 false、且本轮取消令牌尚未取消时触发（Esc 取消不触发）。
-    /// 子代理作用域内的拒绝不触发（只失败当前节点，是否终止由 DAG 自行决定）。
+    /// 子智能体作用域内的拒绝不触发（只失败当前节点，是否终止由 DAG 自行决定）。
     /// </summary>
     public Action<string, IReadOnlyDictionary<string, object?>>? OnUserDenied { get; set; }
 
@@ -319,7 +319,7 @@ public class ToolConfirmationContext
     /// </summary>
     /// <remarks>
     /// 与 <see cref="Callback"/> 的区别是<b>不需要人工交互</b>：它承载「安全白名单」这类纯策略判断。
-    /// 拒绝优先于权限模式、免确认名单与子代理放行——避免「免人工确认」被误读成「免策略拒绝」；
+    /// 拒绝优先于权限模式、免确认名单与子智能体放行——避免「免人工确认」被误读成「免策略拒绝」；
     /// 放行只免除「询问用户」，Plan 模式仍只记录计划项、不执行。
     /// </remarks>
     public Func<string, IReadOnlyDictionary<string, object?>, ConfirmResult?>? PolicyGuard { get; set; }
@@ -359,8 +359,8 @@ public class ToolConfirmationContext
     private static readonly AsyncLocal<int> SubAgentScopeDepth = new();
 
     /// <summary>
-    /// 当前调用链子代理作用域是否启用"全放行但守硬约束"策略（A2A 进程内执行器开启）。
-    /// 为 true 时子代理不弹窗、按本轮已允许集合代确认；为 false 时与主代理一样逐项请求用户确认。
+    /// 当前调用链子智能体作用域是否启用"全放行但守硬约束"策略（A2A 进程内执行器开启）。
+    /// 为 true 时子智能体不弹窗、按本轮已允许集合代确认；为 false 时与主智能体一样逐项请求用户确认。
     /// 与 <see cref="SubAgentScopeDepth"/> 同为 AsyncLocal；嵌套时只放大不收窄：
     /// 外层已开启则内层仍为 true，内层无法把外层已放行的链路重新收紧为逐项确认。
     /// </summary>
@@ -371,12 +371,12 @@ public class ToolConfirmationContext
     /// <summary>当前确认携带的安全审查告警；无告警时为 <c>null</c>。</summary>
     private static readonly AsyncLocal<ToolSecurityAlert?> AlertInScope = new();
 
-    /// <summary>当前调用链子代理作用域的取消令牌（Task 超时/取消时触发），用于打断授权等待。</summary>
+    /// <summary>当前调用链子智能体作用域的取消令牌（Task 超时/取消时触发），用于打断授权等待。</summary>
     private static readonly AsyncLocal<CancellationToken> SubAgentCancellationInScope = new();
 
     /// <summary>
-    /// 解析本次工具确认应使用的取消令牌：处于子代理作用域且带令牌时用子代理令牌（已链接主回合取消），
-    /// 否则退回主回合令牌。保证子代理超时后授权等待能及时结束，不遗留过期弹窗或占用交互门。
+    /// 解析本次工具确认应使用的取消令牌：处于子智能体作用域且带令牌时用子智能体令牌（已链接主回合取消），
+    /// 否则退回主回合令牌。保证子智能体超时后授权等待能及时结束，不遗留过期弹窗或占用交互门。
     /// </summary>
     /// <param name="fallback">主回合取消令牌。</param>
     /// <returns>生效的取消令牌。</returns>
@@ -387,7 +387,7 @@ public class ToolConfirmationContext
     }
 
     /// <summary>
-    /// 当前调用链的确认来源（编排子代理节点）；主代理为 <c>null</c>。
+    /// 当前调用链的确认来源（编排子智能体节点）；主智能体为 <c>null</c>。
     /// 宿主在确认回调内读取并展示，仅用于 UI 标注来源，不参与授权判定。
     /// </summary>
     public static ToolConfirmationOrigin? CurrentOrigin => OriginInScope.Value;
@@ -399,20 +399,20 @@ public class ToolConfirmationContext
     public static ToolSecurityAlert? CurrentSecurityAlert => AlertInScope.Value;
 
     /// <summary>
-    /// 当前调用链是否处于编排子代理执行作用域。
-    /// 该作用域只改变「用户拒绝后是否终止整轮」：子代理内被拒只让当前工具/节点失败；
-    /// 需要人工授权时仍与其他工具一样弹确认，授权结果由同会话所有子代理共享。
+    /// 当前调用链是否处于编排子智能体执行作用域。
+    /// 该作用域只改变「用户拒绝后是否终止整轮」：子智能体内被拒只让当前工具/节点失败；
+    /// 需要人工授权时仍与其他工具一样弹确认，授权结果由同会话所有子智能体共享。
     /// </summary>
     public static bool IsInSubAgentScope => SubAgentScopeDepth.Value > 0;
 
     /// <summary>
-    /// 当前子代理作用域是否启用"全放行但守硬约束"策略。默认 false（行为不变）；
+    /// 当前子智能体作用域是否启用"全放行但守硬约束"策略。默认 false（行为不变）；
     /// 仅 A2A 进程内执行器通过 <c>EnterSubAgentScope(allowAll: true)</c> 显式开启。
     /// </summary>
     public static bool IsSubAgentAllowAll => SubAgentScopeDepth.Value > 0 && SubAgentAllowAllInScope.Value;
 
     /// <summary>
-    /// 进入子代理执行作用域（子代理执行器在节点执行期调用）；Dispose 退出。
+    /// 进入子智能体执行作用域（子智能体执行器在节点执行期调用）；Dispose 退出。
     /// AsyncLocal 保证并行节点各自独立，互不串扰。
     /// 返回的令牌必须按 LIFO 顺序释放（重复释放会被忽略）。
     /// </summary>
@@ -420,12 +420,12 @@ public class ToolConfirmationContext
     public static IDisposable EnterSubAgentScope() => EnterSubAgentScope(allowAll: false);
 
     /// <summary>
-    /// 进入子代理执行作用域，并指定是否启用"全放行但守硬约束"策略、确认来源与取消令牌。
-    /// 取消令牌用于打断该子代理等待中的用户确认（超时/取消时立即以拒绝收尾）。
+    /// 进入子智能体执行作用域，并指定是否启用"全放行但守硬约束"策略、确认来源与取消令牌。
+    /// 取消令牌用于打断该子智能体等待中的用户确认（超时/取消时立即以拒绝收尾）。
     /// </summary>
     /// <param name="allowAll">是否启用"全放行但守硬约束"（删除类/工作区外仍硬拒）。</param>
     /// <param name="origin">确认来源；未知时为 null，仅用于宿主 UI 标注。</param>
-    /// <param name="cancellationToken">子代理执行取消令牌；default 表示沿用主回合令牌。</param>
+    /// <param name="cancellationToken">子智能体执行取消令牌；default 表示沿用主回合令牌。</param>
     /// <returns>作用域令牌。</returns>
     public static IDisposable EnterSubAgentScope(
         bool allowAll,
@@ -438,7 +438,7 @@ public class ToolConfirmationContext
         var previousToken = SubAgentCancellationInScope.Value;
         SubAgentScopeDepth.Value = previousDepth + 1;
         // 只放大不收窄：外层已全放行时，内层再传 false 不得把链路降级为逐项确认，
-        // 否则内层（如非 A2A 路径的子代理）会让外层已获授权的执行重新弹确认。
+        // 否则内层（如非 A2A 路径的子智能体）会让外层已获授权的执行重新弹确认。
         SubAgentAllowAllInScope.Value = previousAllowAll || allowAll;
         OriginInScope.Value = origin;
         SubAgentCancellationInScope.Value = cancellationToken.CanBeCanceled ? cancellationToken : previousToken;
@@ -446,7 +446,7 @@ public class ToolConfirmationContext
     }
 
     /// <summary>
-    /// 仅设置确认来源作用域（不改子代理语义）。供远端宿主在本地回放确认帧时恢复来源，
+    /// 仅设置确认来源作用域（不改子智能体语义）。供远端宿主在本地回放确认帧时恢复来源，
     /// 使本地确认回调能读到与发起端一致的来源；Dispose 还原进入前的来源。
     /// </summary>
     /// <param name="origin">确认来源；null 表示清除当前来源。</param>
@@ -459,7 +459,7 @@ public class ToolConfirmationContext
     }
 
     /// <summary>
-    /// 仅设置安全审查告警作用域（不改子代理语义）。供远端宿主在本地回放确认帧时恢复告警，
+    /// 仅设置安全审查告警作用域（不改子智能体语义）。供远端宿主在本地回放确认帧时恢复告警，
     /// 使本地确认回调能读到与发起端一致的告警；Dispose 还原进入前的告警。
     /// </summary>
     /// <param name="alert">告警信息；null 表示清除当前告警。</param>
@@ -472,7 +472,7 @@ public class ToolConfirmationContext
     }
 
     /// <summary>
-    /// 子代理作用域令牌。必须按 LIFO 顺序释放；重复 Dispose 不再改写深度，避免作用域泄漏。
+    /// 子智能体作用域令牌。必须按 LIFO 顺序释放；重复 Dispose 不再改写深度，避免作用域泄漏。
     /// </summary>
     private sealed class SubAgentScopeToken(
         int previousDepth,
@@ -483,7 +483,7 @@ public class ToolConfirmationContext
         private int _disposed;
 
         /// <summary>
-        /// 退出子代理作用域，还原进入前的深度、放行策略、来源与取消令牌；重复调用不再改动。
+        /// 退出子智能体作用域，还原进入前的深度、放行策略、来源与取消令牌；重复调用不再改动。
         /// </summary>
         public void Dispose()
         {
@@ -600,7 +600,7 @@ public class ToolConfirmationService : IToolConfirmationService
     /// <summary>
     /// 内置默认：免人工确认工具名。收录标准是「低风险，或用户无法就其内容作出有意义裁决的
     /// Agent 内部动作」；免确认不等于放开副作用——路径授权与删除类规则照常生效。
-    /// 子代理作用域不在免确认判断中拦截，只影响「用户拒绝后是否终止整轮」与拒绝文案。
+    /// 子智能体作用域不在免确认判断中拦截，只影响「用户拒绝后是否终止整轮」与拒绝文案。
     /// 与配置 <c>LuBanAgent:Confirmation:AutoConfirmTools</c> 取并集，宿主只能追加、不能整体抹掉内置项。
     /// </summary>
     /// <remarks>
@@ -656,15 +656,15 @@ public class ToolConfirmationService : IToolConfirmationService
     ];
 
     /// <summary>
-    /// 内置默认：子代理作用域内不得委派的工具名（命中即拒绝）。
+    /// 内置默认：子智能体作用域内不得委派的工具名（命中即拒绝）。
     /// </summary>
     /// <remarks>
-    /// 子代理作用域覆盖两种进程内形态：编排子代理以 <c>allowAll: false</c> 进入（需要授权时照常弹确认），
+    /// 子智能体作用域覆盖两种进程内形态：编排子智能体以 <c>allowAll: false</c> 进入（需要授权时照常弹确认），
     /// A2A 进程内执行器以 <c>allowAll: true</c> 进入（无人工确认通道，按已允许集合代确认）。
     /// 两者都不得委派记忆写入/删除：记忆是<b>以用户身份留下的跨会话长期资产</b>，并行节点写入后
-    /// 用户难以逐一复核；即便有确认通道，子代理的确认也可能落在没人盯着的后台链路里。
+    /// 用户难以逐一复核；即便有确认通道，子智能体的确认也可能落在没人盯着的后台链路里。
     /// 读取类（<c>MemorySearch</c> / <c>MemoryList</c>）不受限。
-    /// 该约束只在进程内生效——远端 A2A 宿主（<c>HttpAgentHost</c>）以自己的主代理身份执行，不继承调用方的作用域。
+    /// 该约束只在进程内生效——远端 A2A 宿主（<c>HttpAgentHost</c>）以自己的主智能体身份执行，不继承调用方的作用域。
     /// 单独成表而不复用 <see cref="DefaultAlwaysConfirmTools"/>：后者可被宿主配置整体替换，
     /// 用它兜底会在宿主自定义名单时把这条保护一并抹掉。
     /// </remarks>
@@ -750,7 +750,7 @@ public class ToolConfirmationService : IToolConfirmationService
             return EnumConfirmationOutcome.Denied;
         }
 
-        // 宿主策略硬闸门：拒绝优先于后续一切判定（含子代理放行与免确认名单）。
+        // 宿主策略硬闸门：拒绝优先于后续一切判定（含子智能体放行与免确认名单）。
         // 放行只是「不必询问用户」，因此不在此处提前返回，交给下面的模式分发决定是否执行。
         var guardVerdict = _context.PolicyGuard?.Invoke(toolName, arguments);
         if (guardVerdict == ConfirmResult.Deny)
@@ -760,9 +760,9 @@ public class ToolConfirmationService : IToolConfirmationService
 
         var guardAllowed = guardVerdict is not null;
 
-        // 子代理不可委派：写入/删除记忆会以用户身份留下跨会话长期资产，并行节点写入后用户难以逐一复核，
-        // 故在子代理作用域内一律拒绝。覆盖两种进程内作用域：编排子代理（有确认通道也不放行）与
-        // A2A 全放行（无确认通道）。远端 A2A 宿主以主代理身份执行，不继承本作用域。
+        // 子智能体不可委派：写入/删除记忆会以用户身份留下跨会话长期资产，并行节点写入后用户难以逐一复核，
+        // 故在子智能体作用域内一律拒绝。覆盖两种进程内作用域：编排子智能体（有确认通道也不放行）与
+        // A2A 全放行（无确认通道）。远端 A2A 宿主以主智能体身份执行，不继承本作用域。
         // Plan 模式例外：本就不执行工具，按计划项记录，避免用一条「拒绝」掩盖用户想做的事。
         if (ToolConfirmationContext.IsInSubAgentScope && DefaultSubAgentForbiddenTools.Contains(toolName))
         {
@@ -775,8 +775,8 @@ public class ToolConfirmationService : IToolConfirmationService
             return EnumConfirmationOutcome.Denied;
         }
 
-        // 子代理"全放行但守硬约束"作用域（仅 A2A 进程内执行器恒开，其他子代理不启用）：
-        // 视为本轮全部已允许；工作区外路径为硬约束，直接拒绝（子代理无 UI 可确认），工作区内一律放行。
+        // 子智能体"全放行但守硬约束"作用域（仅 A2A 进程内执行器恒开，其他子智能体不启用）：
+        // 视为本轮全部已允许；工作区外路径为硬约束，直接拒绝（子智能体无 UI 可确认），工作区内一律放行。
         if (ToolConfirmationContext.IsSubAgentAllowAll)
         {
             if (AlwaysConfirmTools.Contains(toolName))
@@ -841,7 +841,7 @@ public class ToolConfirmationService : IToolConfirmationService
         }
 
         // 宿主策略已放行（白名单类）：只替代「询问用户」；放在框架自有免确认规则之后，
-        // 避免宿主白名单改变工作区授权语义。删除类与 Plan / 子代理分支上面已各自给出结论。
+        // 避免宿主白名单改变工作区授权语义。删除类与 Plan / 子智能体分支上面已各自给出结论。
         if (guardAllowed)
         {
             return EnumConfirmationOutcome.Allowed;
@@ -967,7 +967,7 @@ public class ToolConfirmationService : IToolConfirmationService
             return EnumConfirmationOutcome.Denied;
         }
 
-        // 使用子代理有效令牌：子代理超时/取消时排队与等待都必须立即结束，不能占死在交互门上。
+        // 使用子智能体有效令牌：子智能体超时/取消时排队与等待都必须立即结束，不能占死在交互门上。
         var effectiveToken = ToolConfirmationContext.ResolveEffectiveCancellationToken(_context.CancellationToken);
         if (effectiveToken.IsCancellationRequested)
         {
@@ -996,7 +996,7 @@ public class ToolConfirmationService : IToolConfirmationService
 
             if (review is { Verdict: ToolSecurityVerdict.Allow })
             {
-                // 审查 await 期间本轮/子代理可能已被取消：取消优先，不能放行已取消的调用
+                // 审查 await 期间本轮/子智能体可能已被取消：取消优先，不能放行已取消的调用
                 return effectiveToken.IsCancellationRequested
                     ? EnumConfirmationOutcome.Denied
                     : EnumConfirmationOutcome.Allowed;
@@ -1008,7 +1008,7 @@ public class ToolConfirmationService : IToolConfirmationService
             }
         }
 
-        // 并行子代理可能同时请求确认，而宿主确认 UI 均为单槽，故串行化：
+        // 并行子智能体可能同时请求确认，而宿主确认 UI 均为单槽，故串行化：
         // 同一会话同一时刻只允许一个交互（确认或提问）在途，其余排队，避免先到请求被覆盖后永久等待。
         try
         {
@@ -1035,7 +1035,7 @@ public class ToolConfirmationService : IToolConfirmationService
             var callbackTask = activeCallback(toolName, arguments);
             if (effectiveToken.CanBeCanceled && !callbackTask.IsCompleted)
             {
-                // 即使宿主回调不响应取消令牌（同步阻塞确认），也不能让子代理超时后继续占用交互门
+                // 即使宿主回调不响应取消令牌（同步阻塞确认），也不能让子智能体超时后继续占用交互门
                 var canceled = Task.Delay(Timeout.Infinite, effectiveToken);
                 if (await Task.WhenAny(callbackTask, canceled).ConfigureAwait(false) != callbackTask)
                 {
@@ -1062,8 +1062,8 @@ public class ToolConfirmationService : IToolConfirmationService
                 return EnumConfirmationOutcome.Allowed;
             }
 
-            // 用户明确拒绝：主代理作用域通知宿主终止本轮；子代理作用域只让该次工具调用失败，
-            // 子代理收到拒绝消息后自行收尾，避免单个节点被拒就终止整轮。
+            // 用户明确拒绝：主智能体作用域通知宿主终止本轮；子智能体作用域只让该次工具调用失败，
+            // 子智能体收到拒绝消息后自行收尾，避免单个节点被拒就终止整轮。
             if (!ToolConfirmationContext.IsInSubAgentScope
                 && !_context.CancellationToken.IsCancellationRequested)
             {

@@ -88,7 +88,7 @@ public class AgentStreamEventUnitTest
         Assert.AreEqual("DeleteFileAsync", evt.ToolName);
         Assert.AreEqual("a.txt", evt.Arguments["path"]);
         Assert.AreEqual(60, evt.TimeoutSeconds);
-        Assert.IsNull(evt.Origin, "主代理发起的确认没有来源");
+        Assert.IsNull(evt.Origin, "主智能体发起的确认没有来源");
     }
 
     [TestMethod]

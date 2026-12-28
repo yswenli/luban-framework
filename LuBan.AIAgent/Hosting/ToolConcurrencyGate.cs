@@ -19,7 +19,7 @@
 *创建时间：2026/12/10
 *描述：文件类工具串行闸门。模型同一轮里可以并发调用工具（AllowConcurrentInvocation），
 *      但文件系统、脚本与 Git 共享同一份磁盘资源：并发读写会读到串的内容、写丢更新、
-*      抢 .git/index.lock。这里按工作区根给这几类工具排队，其他工具（尤其 Task 子代理）
+*      抢 .git/index.lock。这里按工作区根给这几类工具排队，其他工具（尤其 TaskSubAgent）
 *      保持并发。
 *
 *****************************************************************************/
@@ -87,7 +87,7 @@ public static class ToolConcurrencyPolicy
 /// </remarks>
 public static class ToolConcurrencyGate
 {
-    /// <summary>每个资源键一把闸门；进程内共享，子代理与主代理命中同一把。</summary>
+    /// <summary>每个资源键一把闸门；进程内共享，子智能体与主智能体命中同一把。</summary>
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> Gates =
         new(StringComparer.OrdinalIgnoreCase);
 

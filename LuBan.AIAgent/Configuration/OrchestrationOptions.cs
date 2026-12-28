@@ -46,7 +46,7 @@ public class OrchestrationOptions
     public ReasoningEffort? PlannerReasoningEffort { get; set; }
 
     /// <summary>
-    /// 获取或设置 SubAgent 默认超时时间（秒）。默认 0 表示<b>无限期</b>等待子代理完成；
+    /// 获取或设置 SubAgent 默认超时时间（秒）。默认 0 表示<b>无限期</b>等待子智能体完成；
     /// 显式配置大于 0 时作为节点执行的墙钟上限（需覆盖「多轮 LLM 调用 + 全部工具调用」的累计耗时）。
     /// 节点可通过 <see cref="Orchestration.Models.TaskNode.TimeoutSeconds"/> 单独覆盖（0/负数=无限）。
     /// </summary>

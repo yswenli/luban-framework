@@ -33,8 +33,8 @@ public sealed class DeferredToolOptions
     /// 常驻工具名（不区分大小写）。未在注册表中出现的名字会被忽略。
     /// </summary>
     /// <remarks>
-    /// 默认覆盖日常任务最高频的读写、搜索、Shell、待办、交互、压缩、Skill 与网页抓取；
-    /// Git / 浏览器 / 检索 / 记忆 / 编排 / MCP 管理 / 连接器 / 子代理等按需加载。
+    /// 默认覆盖日常任务最高频的读写、搜索、Shell、待办、交互、压缩、Skill、网页抓取与任务子智能体；
+    /// Git / 浏览器 / 检索 / 记忆 / 编排 / MCP 管理 / 连接器等按需加载。
     /// </remarks>
     public string[] CoreTools { get; set; } =
     [
@@ -58,7 +58,9 @@ public sealed class DeferredToolOptions
         "AskUserQuestion",
         "CompactContext",
         "Skill",
-        "WebFetch"
+        "WebFetch",
+        // 任务子智能体（task sub-agent）：常驻以便所有预设下都能直接派发上下文隔离的子任务
+        "TaskSubAgent"
     ];
 
     /// <summary>

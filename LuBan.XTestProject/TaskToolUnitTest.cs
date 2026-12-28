@@ -9,7 +9,7 @@
 *CLR版本： .net10.0
 *命名空间：LuBan.XTestProject
 *文件名： TaskToolUnitTest
-*描述：验证 Task 工具的子代理工具组解析、结果截断与参数校验
+*描述：验证任务子智能体（TaskSubAgent）工具的子智能体工具组解析、结果截断与参数校验
 *
 *****************************************************************************/
 using LuBan.AIAgent.Abstractions;
@@ -23,6 +23,21 @@ namespace LuBan.XTestProject;
 [TestClass]
 public class TaskToolUnitTest
 {
+    [TestMethod]
+    public void 工具名与描述_中英文均可识别()
+    {
+        Assert.AreEqual("TaskSubAgent", TaskToolGroup.ToolName);
+        Assert.AreEqual("task", TaskToolGroup.GroupName);
+        var description = typeof(TaskToolGroup).GetMethod(nameof(TaskToolGroup.DispatchAsync))!
+            .GetCustomAttributes(typeof(System.ComponentModel.DescriptionAttribute), false)
+            .Cast<System.ComponentModel.DescriptionAttribute>()
+            .First().Description;
+        StringAssert.Contains(description, "任务子智能体");
+        StringAssert.Contains(description, "task sub-agent");
+        Assert.AreEqual("任务子智能体", ToolDisplayNames.GetAction(TaskToolGroup.ToolName));
+        Assert.AreEqual("🤖", ToolDisplayNames.GetIcon(TaskToolGroup.ToolName));
+    }
+
     [TestMethod]
     public void ResolveToolGroups_SkipsOptInAndExcludesTaskOrchestrationAndTodo()
     {
@@ -56,7 +71,7 @@ public class TaskToolUnitTest
     [TestMethod]
     public async System.Threading.Tasks.Task DispatchAsync_ReturnsRunnerOutputAndPassesToolGroups()
     {
-        var runner = new RecordingRunner("子代理结论");
+        var runner = new RecordingRunner("子智能体结论");
         var group = new TaskToolGroup(
             runner, BuildRegistry(new FakePlugin("filesystem")), new TaskToolOptions(), @"D:\work");
 
@@ -66,7 +81,7 @@ public class TaskToolUnitTest
             agentType: "reviewer");
 
         Assert.IsTrue(result.IsSuccess);
-        Assert.AreEqual("子代理结论", result.Data);
+        Assert.AreEqual("子智能体结论", result.Data);
         Assert.IsNotNull(runner.LastRequest);
         CollectionAssert.AreEqual(new[] { "filesystem" }, runner.LastRequest!.ToolGroups.ToArray());
         StringAssert.Contains(runner.LastRequest.SystemPrompt, @"D:\work");
@@ -175,7 +190,7 @@ public class TaskToolUnitTest
     {
         var runner = new DelegatingRunner(async _ =>
         {
-            // 模拟卡在不响应取消令牌的工具/确认等待里的子代理；Task 仍应按预算超时返回
+            // 模拟卡在不响应取消令牌的工具/确认等待里的子智能体；Task 仍应按预算超时返回
             await System.Threading.Tasks.Task.Delay(TimeSpan.FromSeconds(10));
             return "never";
         });

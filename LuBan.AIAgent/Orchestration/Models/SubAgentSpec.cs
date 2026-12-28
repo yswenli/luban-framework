@@ -67,14 +67,14 @@ public class SubAgentSpec
 
     /// <summary>
     /// 获取或设置工作区根目录（由编排器显式传入）。
-    /// 用于向子代理注入路径上下文，避免其漏传 <c>rootPath</c>/<c>path</c> 等必填参数。
-    /// null 表示未传入，此时子代理提示词回退到当前进程工作目录。
+    /// 用于向子智能体注入路径上下文，避免其漏传 <c>rootPath</c>/<c>path</c> 等必填参数。
+    /// null 表示未传入，此时子智能体提示词回退到当前进程工作目录。
     /// </summary>
     public string? WorkspaceRoot { get; set; }
 
     /// <summary>
     /// 获取或设置跨节点共享上下文（如长期记忆召回、规则注入文本）。
-    /// 由调度器从 <see cref="TaskGraph.SharedContext"/> 透传，子代理工厂会将其追加到系统提示词。
+    /// 由调度器从 <see cref="TaskGraph.SharedContext"/> 透传，子智能体工厂会将其追加到系统提示词。
     /// null 表示无共享上下文。
     /// </summary>
     public string? SharedContext { get; set; }

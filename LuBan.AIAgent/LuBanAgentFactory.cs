@@ -168,8 +168,8 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
     /// <param name="toolGroups">工具组列表，null 表示全部已启用组（不含 opt-in 组）。</param>
     /// <param name="systemPrompt">系统提示词。</param>
     /// <param name="cancellationToken">取消令牌。</param>
-    /// <param name="usageCallId">子代理归属的 Task 调用标识（编排子代理为节点标识）；用于用量明细。</param>
-    /// <param name="usageName">子代理任务名称（Task 的 description）；用于用量明细展示。</param>
+    /// <param name="usageCallId">子智能体归属的 TaskSubAgent 调用标识（编排子智能体为节点标识）；用于用量明细。</param>
+    /// <param name="usageName">子智能体任务名称（TaskSubAgent 的 description）；用于用量明细展示。</param>
     /// <returns>LuBanAgent 实例。</returns>
     public Task<LuBanAgent> CreateSubAgentAsync(
         string? modelName,
@@ -185,7 +185,7 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
         var opts = _options.Value;
         var toolGroupInfos = BuildToolGroups(toolGroups, toolsOptions);
 
-        // 子代理与主代理一致启用工具延迟加载：先给核心工具 + search_tools/load_tools，
+        // 子智能体与主智能体一致启用工具延迟加载：先给核心工具 + search_tools/load_tools，
         // 其余按需加载，避免把全部 80+ 工具 schema 常驻每轮请求并诱发无关探索。
         DeferredToolPlanner? deferredPlanner = null;
         List<AITool> tools;
@@ -211,7 +211,7 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
             tools = FlattenTools(toolGroupInfos);
         }
 
-        // 子代理用量回传：解析当前回合的 TurnMetrics（Scoped），由装饰器在每次模型调用后上报
+        // 子智能体用量回传：解析当前回合的 TurnMetrics（Scoped），由装饰器在每次模型调用后上报
         var turnMetrics = _serviceProvider.GetService<Hosting.TurnMetrics>();
         var functionClient = BuildFunctionClient(
             tools, opts, modelName, timingTag, deferred: deferredPlanner, maxIterations: maxIterations,
@@ -386,11 +386,11 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
     /// <param name="tools">工具列表。</param>
     /// <param name="opts">配置选项。</param>
     /// <param name="modelName">模型名称（格式 "provider:model"），null 表示默认模型。</param>
-    /// <param name="timingTag">计时标签（子代理用）。</param>
+    /// <param name="timingTag">计时标签（子智能体用）。</param>
     /// <param name="deferred">延迟加载规划器；null 表示不启用。</param>
-    /// <param name="usageMetrics">回合级用量采集器；仅子代理传入，用于回传子代理用量。</param>
-    /// <param name="usageCallId">子代理归属的 Task 调用标识；用于用量明细。</param>
-    /// <param name="usageName">子代理任务名称；用于用量明细展示。</param>
+    /// <param name="usageMetrics">回合级用量采集器；仅子智能体传入，用于回传子智能体用量。</param>
+    /// <param name="usageCallId">子智能体归属的 TaskSubAgent 调用标识；用于用量明细。</param>
+    /// <param name="usageName">子智能体任务名称；用于用量明细展示。</param>
     /// <returns>FunctionInvokingChatClient（启用延迟加载时外层再包一层工具注入器）。</returns>
     private IChatClient BuildFunctionClient(
         List<AITool> tools,
@@ -418,14 +418,14 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
         if (maxIterations is > 0)
         {
             // 预算守卫先于 FunctionInvokingChatClient 的静默停止触发，超限时明确抛出异常，
-            // 避免达到上限后把空结果当成正常完成返回给主代理。
+            // 避免达到上限后把空结果当成正常完成返回给主智能体。
             sanitizedClient = new SubAgentIterationLimitChatClient(sanitizedClient, maxIterations.Value);
             effectiveMaxIterations = Math.Max(1, maxIterations.Value) + 1;
         }
 
         if (usageMetrics is not null)
         {
-            // 包在 FICC 之内，逐次模型调用捕获用量并上报回合采集器；子代理不经 AgentHost，不会重复计数
+            // 包在 FICC 之内，逐次模型调用捕获用量并上报回合采集器；子智能体不经 AgentHost，不会重复计数
             sanitizedClient = new SubAgentUsageChatClient(sanitizedClient, usageMetrics, usageCallId, usageName);
         }
 
@@ -433,7 +433,7 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
         var client = new FunctionInvokingChatClient(sanitizedClient, loggerFactory, _serviceProvider)
         {
             MaximumIterationsPerRequest = effectiveMaxIterations,
-            // 同轮多工具并发：默认关闭保持串行；Web 宿主开启后并行的多个 Task 子代理才会真正同时推进。
+            // 同轮多工具并发：默认关闭保持串行；Web 宿主开启后并行的多个 TaskSubAgent 子智能体才会真正同时推进。
             // 文件系统/脚本/Git 由 ToolConcurrencyGate 按工作区额外串行，不受此开关放开。
             AllowConcurrentInvocation = opts.ConcurrentToolInvocation
         };
@@ -530,7 +530,7 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
             }
 
             // 文件系统 / 脚本 / Git 共享同一份磁盘资源：即使允许同轮并发，也必须按工作区排队。
-            // 其他工具（尤其 Task 子代理）不受影响，仍可同时推进。
+            // 其他工具（尤其 TaskSubAgent）不受影响，仍可同时推进。
             if (ToolConcurrencyPolicy.RequiresSerialization(context.Function.Name))
             {
                 var resourceKey = workspaceRootProvider?.Invoke();

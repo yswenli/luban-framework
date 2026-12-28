@@ -17,7 +17,7 @@
 *创建人：yswenli
 *电子邮箱：yswenli@outlook.com
 *创建时间：2026/12/1
-*描述：Task 工具的子代理执行器
+*描述：任务子智能体（TaskSubAgent）的执行器
 *
 *****************************************************************************/
 
@@ -26,50 +26,50 @@ using System.Text;
 namespace LuBan.AIAgent.Tools.SubAgent;
 
 /// <summary>
-/// 一次子代理派发请求。
+/// 一次子智能体派发请求。
 /// </summary>
 public sealed class TaskSubAgentRequest
 {
-    /// <summary>交给子代理的任务描述（子代理看不到父会话历史，需自包含）。</summary>
+    /// <summary>交给子智能体的任务描述（子智能体看不到父会话历史，需自包含）。</summary>
     public required string Prompt { get; init; }
 
-    /// <summary>子代理系统提示词（任务说明 + 工作区路径上下文）。</summary>
+    /// <summary>子智能体系统提示词（任务说明 + 工作区路径上下文）。</summary>
     public required string SystemPrompt { get; init; }
 
-    /// <summary>子代理使用的模型名（provider:model）；null 表示沿用默认模型。</summary>
+    /// <summary>子智能体使用的模型名（provider:model）；null 表示沿用默认模型。</summary>
     public string? ModelName { get; init; }
 
-    /// <summary>子代理可用的工具组。</summary>
+    /// <summary>子智能体可用的工具组。</summary>
     public IReadOnlyList<string> ToolGroups { get; init; } = [];
 
-    /// <summary>派发该子代理的 Task 工具调用标识；用于把活动归到界面上对应的那一行。</summary>
+    /// <summary>派发该子智能体的 TaskSubAgent 工具调用标识；用于把活动归到界面上对应的那一行。</summary>
     public string CallId { get; init; } = "";
 
-    /// <summary>本次子代理任务允许的最大模型调用轮次；null 表示沿用宿主配置。</summary>
+    /// <summary>本次子智能体任务允许的最大模型调用轮次；null 表示沿用宿主配置。</summary>
     public int? MaxIterations { get; init; }
 
-    /// <summary>确认来源（Task 子代理标识与任务描述）；仅用于宿主确认 UI 标注。</summary>
+    /// <summary>确认来源（任务子智能体标识与任务描述）；仅用于宿主确认 UI 标注。</summary>
     public ToolConfirmationOrigin? Origin { get; init; }
 }
 
 /// <summary>
-/// 子代理执行器抽象：<see cref="TaskToolGroup"/> 只依赖该接口，
+/// 子智能体执行器抽象：<see cref="TaskToolGroup"/> 只依赖该接口，
 /// 便于单测注入假执行器（真实实现见 <see cref="SubAgentTaskRunner"/>）。
 /// </summary>
 public interface ISubAgentTaskRunner
 {
     /// <summary>
-    /// 执行一次子代理派发，返回子代理的最终文本结果。
+    /// 执行一次子智能体派发，返回子智能体的最终文本结果。
     /// </summary>
     /// <param name="request">派发请求。</param>
-    /// <param name="cancellationToken">取消令牌；取消时连同子代理在途工具调用一起中止。</param>
-    /// <returns>子代理最终文本（已去除首尾空白）。</returns>
+    /// <param name="cancellationToken">取消令牌；取消时连同子智能体在途工具调用一起中止。</param>
+    /// <returns>子智能体最终文本（已去除首尾空白）。</returns>
     System.Threading.Tasks.Task<string> RunAsync(
         TaskSubAgentRequest request, CancellationToken cancellationToken = default);
 }
 
 /// <summary>
-/// 基于 <see cref="LuBanAgentFactory.CreateSubAgentAsync"/> 的子代理执行器。
+/// 基于 <see cref="LuBanAgentFactory.CreateSubAgentAsync"/> 的子智能体执行器。
 /// </summary>
 public sealed class SubAgentTaskRunner : ISubAgentTaskRunner
 {
@@ -78,7 +78,7 @@ public sealed class SubAgentTaskRunner : ISubAgentTaskRunner
 
     /// <summary>创建执行器。</summary>
     /// <param name="factory">LuBan Agent 工厂。</param>
-    /// <param name="activitySink">子代理活动出口；不展示活动的宿主传空实现。</param>
+    /// <param name="activitySink">子智能体活动出口；不展示活动的宿主传空实现。</param>
     public SubAgentTaskRunner(LuBanAgentFactory factory, ISubAgentActivitySink activitySink)
     {
         _factory = factory ?? throw new ArgumentNullException(nameof(factory));
@@ -87,10 +87,10 @@ public sealed class SubAgentTaskRunner : ISubAgentTaskRunner
 
     /// <inheritdoc />
     /// <remarks>
-    /// 进入子代理确认作用域（<c>allowAll: false</c>）：子代理需要写文件时照常弹确认，
-    /// 用户拒绝只让该次工具调用失败、不终止主代理回合；授权仍按会话共享。
-    /// 确认来源以 Task 子代理标识传入（<c>Origin</c>），宿主确认框据此标注来源，不参与授权判定。
-    /// 思考/正文/工具调用/工具结果同时上报到活动出口，宿主界面据此展示子代理在做什么。
+    /// 进入子智能体确认作用域（<c>allowAll: false</c>）：子智能体需要写文件时照常弹确认，
+    /// 用户拒绝只让该次工具调用失败、不终止主智能体回合；授权仍按会话共享。
+    /// 确认来源以任务子智能体标识传入（<c>Origin</c>），宿主确认框据此标注来源，不参与授权判定。
+    /// 思考/正文/工具调用/工具结果同时上报到活动出口，宿主界面据此展示子智能体在做什么。
     /// </remarks>
     public async System.Threading.Tasks.Task<string> RunAsync(
         TaskSubAgentRequest request, CancellationToken cancellationToken = default)
@@ -105,7 +105,7 @@ public sealed class SubAgentTaskRunner : ISubAgentTaskRunner
             usageName: request.Origin?.Description).ConfigureAwait(false);
 
         var output = new StringBuilder();
-        // 每次调用独立的上报器：同一个 runner 会被并发的 Task 调用共用，状态不能挂在实例上
+        // 每次调用独立的上报器：同一个 runner 会被并发的 TaskSubAgent 调用共用，状态不能挂在实例上
         var reporter = new ActivityReporter(_activitySink, request.CallId);
         try
         {
@@ -153,7 +153,7 @@ public sealed class SubAgentTaskRunner : ISubAgentTaskRunner
         }
         finally
         {
-            // 正常结束、超时、预算超限或取消都要把最后一段缓冲吐出去，界面内容才与子代理实际产出一致
+            // 正常结束、超时、预算超限或取消都要把最后一段缓冲吐出去，界面内容才与子智能体实际产出一致
             reporter.Flush();
         }
 
@@ -161,15 +161,15 @@ public sealed class SubAgentTaskRunner : ISubAgentTaskRunner
     }
 
     /// <summary>
-    /// 子代理活动上报器（单次调用一个实例）。
+    /// 子智能体活动上报器（单次调用一个实例）。
     /// </summary>
     /// <remarks>
     /// 思考 / 正文按时间窗合并后再上报：内容全量保留，但不会逐 token 播成上千帧，
-    /// 帧量与主代理自身的流式输出同量级，避免把 SSE 订阅者挤成「慢订阅者」。
+    /// 帧量与主智能体自身的流式输出同量级，避免把 SSE 订阅者挤成「慢订阅者」。
     /// 工具调用 / 结果先冲刷文本再即时上报，保证界面顺序与执行顺序一致。
     /// </remarks>
     /// <param name="sink">活动出口。</param>
-    /// <param name="callId">派发该子代理的 Task 调用标识。</param>
+    /// <param name="callId">派发该子智能体的 TaskSubAgent 调用标识。</param>
     private sealed class ActivityReporter(ISubAgentActivitySink sink, string callId)
     {
         /// <summary>文本增量的合并时间窗（毫秒）。</summary>
@@ -193,7 +193,7 @@ public sealed class SubAgentTaskRunner : ISubAgentTaskRunner
         /// <summary>上报一次工具调用（先冲刷缓冲的文本）。</summary>
         /// <param name="toolName">工具名。</param>
         /// <param name="arguments">参数摘要。</param>
-        /// <param name="innerCallId">子代理内部工具调用标识。</param>
+        /// <param name="innerCallId">子智能体内部工具调用标识。</param>
         public void ToolCall(string? toolName, string? arguments, string? innerCallId)
         {
             Flush();
@@ -202,7 +202,7 @@ public sealed class SubAgentTaskRunner : ISubAgentTaskRunner
 
         /// <summary>上报一次工具结果（先冲刷缓冲的文本）。</summary>
         /// <param name="content">结果摘要。</param>
-        /// <param name="innerCallId">子代理内部工具调用标识。</param>
+        /// <param name="innerCallId">子智能体内部工具调用标识。</param>
         public void ToolResult(string? content, string? innerCallId)
         {
             Flush();
@@ -253,8 +253,8 @@ public sealed class SubAgentTaskRunner : ISubAgentTaskRunner
             }
             catch (Exception ex)
             {
-                // 订阅方（UI）异常不能打断子代理执行
-                Logger.Warn($"子代理活动上报失败: {ex.Message}");
+                // 订阅方（UI）异常不能打断子智能体执行
+                Logger.Warn($"子智能体活动上报失败: {ex.Message}");
             }
         }
     }

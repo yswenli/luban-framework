@@ -48,8 +48,8 @@ public static class ToolDisplayNames
         ["WebFetch"] = "抓取网页",
         ["Skill"] = "加载技能",
         ["ListSkills"] = "列出技能",
-        // 子代理与待办
-        ["Task"] = "派发子代理",
+        // 子智能体与待办
+        ["TaskSubAgent"] = "任务子智能体",
         ["TodoWrite"] = "更新待办",
         // FileSystem
         ["ReadFile"] = "读取文件",
@@ -160,8 +160,8 @@ public static class ToolDisplayNames
         ["WebFetch"] = "🌐",
         ["Skill"] = "🧠",
         ["ListSkills"] = "🧠",
-        // 子代理与待办
-        ["Task"] = "🤖",
+        // 子智能体与待办
+        ["TaskSubAgent"] = "🤖",
         ["TodoWrite"] = "📋",
         // FileSystem
         ["ReadFile"] = "📄",

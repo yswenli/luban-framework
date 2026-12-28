@@ -89,7 +89,7 @@ public class LocalMemoryToolGroup
     public const string DeleteToolName = "MemoryDelete";
 
     // 四个记忆工具统一用模型可见名做确认/策略判定，而不是 nameof(XxxAsync)：
-    // 框架的免确认、硬确认、只读、子代理禁止四张名单都按字符串匹配，
+    // 框架的免确认、硬确认、只读、子智能体禁止四张名单都按字符串匹配，
     // 而 SearchAsync / DeleteAsync 这类名字与其他工具组重名（如 WikiToolGroup.SearchAsync），
     // 按方法名匹配会连带放行或拒绝别的工具。LocalMemory 是自有工具组，可自由选名。
 

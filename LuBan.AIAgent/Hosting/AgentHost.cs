@@ -330,8 +330,8 @@ public sealed class AgentHost(
                         // 内部工具名（通常是 C# 方法名）继续用于免确认名单、授权记忆与拒绝回执；
                         // UI 展示改用 AIFunction.Name，否则弹窗会显示 RunShellAsync / WriteFileAsync 这类后端方法名。
                         var displayName = ToolInvocationRegistry.CurrentToolName ?? toolName;
-                        // 来源在「确认发起处」读取：AskUserAsync 与子代理工具调用同处一条异步链，
-                        // 编排节点的 AsyncLocal 来源在此可见；主代理发起的确认取到 null。
+                        // 来源在「确认发起处」读取：AskUserAsync 与子智能体工具调用同处一条异步链，
+                        // 编排节点的 AsyncLocal 来源在此可见；主智能体发起的确认取到 null。
                         // 安全审查告警同理由 AskUserAsync 在调用回调前写入 AsyncLocal。
                         channel.Writer.TryWrite(new ToolConfirmationRequestedEvent(
                             pending.ConfirmationId, displayName, arguments, confirmations.TimeoutSeconds,
@@ -341,7 +341,7 @@ public sealed class AgentHost(
                         var result = await confirmations.WaitAsync(pending, token).ConfigureAwait(false);
                         if (token.IsCancellationRequested)
                         {
-                            // 子代理超时/回合取消：主动通知宿主关闭已弹出的确认框，避免留下过期弹窗
+                            // 子智能体超时/回合取消：主动通知宿主关闭已弹出的确认框，避免留下过期弹窗
                             channel.Writer.TryWrite(new ToolConfirmationCancelledEvent(pending.ConfirmationId));
                         }
                         return result;

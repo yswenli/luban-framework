@@ -3,19 +3,19 @@
 *CLR版本：.net10.0
 *命名空间：LuBan.AIAgent.Tools.SubAgent
 *文件名：SubAgentUsageChatClient
-*描述：子代理用量采集装饰器：捕获每次模型调用的 UsageContent 并回传回合级 TurnMetrics
+*描述：子智能体用量采集装饰器：捕获每次模型调用的 UsageContent 并回传回合级 TurnMetrics
 *****************************************************************************/
 
 namespace LuBan.AIAgent.Tools.SubAgent;
 
 /// <summary>
-/// 子代理用量采集装饰器。
+/// 子智能体用量采集装饰器。
 /// </summary>
 /// <remarks>
-/// 子代理不经过 <see cref="Hosting.AgentHost"/>，其流式更新中的 <see cref="UsageContent"/>
-/// 不会被回合采集器看到。该类包在子代理客户端链的内层（FunctionInvokingChatClient 之内），
-/// 按与主代理相同的口径（每个返回用量明细的模型往返计一次请求）累计 token 用量，
-/// 并在每次调用结束时上报到回合级 <see cref="Hosting.TurnMetrics"/>：既并入本轮合计，也保留该子代理的明细。
+/// 子智能体不经过 <see cref="Hosting.AgentHost"/>，其流式更新中的 <see cref="UsageContent"/>
+/// 不会被回合采集器看到。该类包在子智能体客户端链的内层（FunctionInvokingChatClient 之内），
+/// 按与主智能体相同的口径（每个返回用量明细的模型往返计一次请求）累计 token 用量，
+/// 并在每次调用结束时上报到回合级 <see cref="Hosting.TurnMetrics"/>：既并入本轮合计，也保留该子智能体的明细。
 /// </remarks>
 internal sealed class SubAgentUsageChatClient : DelegatingChatClient
 {
@@ -36,8 +36,8 @@ internal sealed class SubAgentUsageChatClient : DelegatingChatClient
     /// <summary>创建装饰器。</summary>
     /// <param name="inner">被包装的聊天客户端。</param>
     /// <param name="metrics">回合级用量采集器；为 null 时不采集。</param>
-    /// <param name="callId">派发该子代理的 Task 调用标识（编排子代理为节点标识）。</param>
-    /// <param name="name">子代理任务名称（Task 的 description）。</param>
+    /// <param name="callId">派发该子智能体的 TaskSubAgent 调用标识（编排子智能体为节点标识）。</param>
+    /// <param name="name">子智能体任务名称（TaskSubAgent 的 description）。</param>
     public SubAgentUsageChatClient(
         IChatClient inner,
         Hosting.TurnMetrics? metrics,
@@ -100,7 +100,7 @@ internal sealed class SubAgentUsageChatClient : DelegatingChatClient
         }
         finally
         {
-            // 正常结束、取消、上游异常都要把已产生的用量上报，避免子代理部分消耗丢失
+            // 正常结束、取消、上游异常都要把已产生的用量上报，避免子智能体部分消耗丢失
             Report();
         }
     }
@@ -131,7 +131,7 @@ internal sealed class SubAgentUsageChatClient : DelegatingChatClient
         SubAgentUsageDetails snapshot;
         lock (_gate)
         {
-            // 尚未收到任何用量明细时不上报，避免给失败的子代理留下全 0 明细行
+            // 尚未收到任何用量明细时不上报，避免给失败的子智能体留下全 0 明细行
             if (_requestCount == 0) return;
             snapshot = new SubAgentUsageDetails(
                 _callId,

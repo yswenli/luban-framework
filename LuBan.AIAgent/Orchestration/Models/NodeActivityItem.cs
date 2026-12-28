@@ -25,7 +25,7 @@ namespace LuBan.AIAgent.Orchestration.Models;
 /// <summary>
 /// 子 Agent 节点内部活动条目。节点执行期（最长可达节点超时阈值）内的
 /// 思考、正文、工具调用与工具结果都会转为本类型，随
-/// <see cref="OrchestrationProgress"/> 实时上报，供上层 UI 展示子代理细节。
+/// <see cref="OrchestrationProgress"/> 实时上报，供上层 UI 展示子智能体细节。
 /// </summary>
 public class NodeActivityItem
 {
