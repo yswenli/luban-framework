@@ -620,6 +620,8 @@ await foreach (var e in host.RunStreamingAsync(new AgentRunRequest { Input = "�
     "WorkspaceRoot": ".",
     // 可省略；省略时取 Models 第一项
     "DefaultModel": "openai:gpt-4o",
+    // 配置人设：仅在 Profile 开启 PrependConfiguredSystemPrompt（普通工作区 NormalAgentProfile）时，
+    // 作为前缀拼在默认人设之前；本轮 SystemPrompt 覆盖仍整体优先；无 Profile 时作为兜底人设
     "SystemPrompt": "你是一个智能助手。",
     "MaxToolLoopIterations": 10,
     // 同一轮内模型发出的多个工具调用是否并发执行；默认 false（按序执行）。

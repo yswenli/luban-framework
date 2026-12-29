@@ -621,6 +621,9 @@ await foreach (var e in host.RunStreamingAsync(new AgentRunRequest { Input = "he
     "WorkspaceRoot": ".",
     // optional; defaults to the first entry of Models
     "DefaultModel": "openai:gpt-4o",
+    // Configured persona: prepended before the Profile's default persona only when the Profile opts in
+    // (PrependConfiguredSystemPrompt on NormalAgentProfile); a per-turn SystemPrompt override still wins
+    // as a whole; used as the fallback persona when no Profile is registered
     "SystemPrompt": "You are a helpful assistant.",
     "MaxToolLoopIterations": 10,
     // whether multiple tool calls emitted in one turn run concurrently; default false (sequential).

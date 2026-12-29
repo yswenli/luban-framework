@@ -551,6 +551,13 @@ public sealed class AgentHost(
 
         var profile = profileResolver.Resolve(workspace);
 
+        // 配置人设（LuBanAgent:SystemPrompt）只对显式开启配置前缀的 Profile 生效：
+        // 知识库等带硬约束的 Profile 保持默认关闭，避免通用配置顶掉其专属人设。
+        if (profile is AgentProfileBase profileBase)
+        {
+            profileBase.ConfiguredSystemPrompt = options.Value.SystemPrompt;
+        }
+
         var newAgent = await profile.CreateAgentAsync(
             agentFactory, modelName, workspace,
             ruleEngine, pluginRegistry, skillRegistry, mcpRegistry, ct, overrides).ConfigureAwait(false);

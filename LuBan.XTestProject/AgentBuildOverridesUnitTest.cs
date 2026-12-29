@@ -99,6 +99,45 @@ public class AgentBuildOverridesUnitTest
         StringAssert.Contains(prompt, "## 临时文件管理");
     }
 
+    [TestMethod]
+    public void Prompt_ConfiguredPrefix_OnOptInProfile_KeepsDefaultPersona()
+    {
+        var profile = new PrependProfile { ConfiguredSystemPrompt = "配置前缀" };
+        var ws = new WorkspaceDescriptor("w", "W", Path.GetTempPath(), "normal");
+
+        var prompt = profile.Build(ws, null);
+
+        StringAssert.StartsWith(prompt, "配置前缀");
+        StringAssert.Contains(prompt, "默认人设");
+        Assert.IsTrue(prompt.IndexOf("配置前缀", StringComparison.Ordinal)
+            < prompt.IndexOf("默认人设", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public void Prompt_ConfiguredPrefix_DefaultOffProfile_IgnoresConfig()
+    {
+        var profile = new TestProfile { ConfiguredSystemPrompt = "配置前缀" };
+        var ws = new WorkspaceDescriptor("w", "W", Path.GetTempPath(), "normal");
+
+        var prompt = profile.Build(ws, null);
+
+        StringAssert.StartsWith(prompt, "默认人设");
+        Assert.IsFalse(prompt.Contains("配置前缀"));
+    }
+
+    [TestMethod]
+    public void Prompt_ConfiguredPrefix_OverriddenByPerTurnSystemPrompt()
+    {
+        var profile = new PrependProfile { ConfiguredSystemPrompt = "配置前缀" };
+        var ws = new WorkspaceDescriptor("w", "W", Path.GetTempPath(), "normal");
+
+        var prompt = profile.Build(ws, new AgentBuildOverrides { SystemPrompt = "本轮人设" });
+
+        StringAssert.StartsWith(prompt, "本轮人设");
+        Assert.IsFalse(prompt.Contains("配置前缀"));
+        Assert.IsFalse(prompt.Contains("默认人设"));
+    }
+
     private sealed class TestProfile : AgentProfileBase
     {
         public override string SystemPrompt => "默认人设";
@@ -106,6 +145,17 @@ public class AgentBuildOverridesUnitTest
         public override string? RetrievalMode => null;
 
         public new ToolGroupOptions ResolveToolOptions(AgentBuildOverrides? o) => base.ResolveToolOptions(o);
+
+        public string Build(WorkspaceDescriptor ws, AgentBuildOverrides? o)
+            => BuildFullPrompt(ws, new RuleEngine(Array.Empty<IRule>()), o);
+    }
+
+    private sealed class PrependProfile : AgentProfileBase
+    {
+        public override string SystemPrompt => "默认人设";
+        public override string[]? ToolGroups => ["file"];
+        public override string? RetrievalMode => null;
+        protected override bool PrependConfiguredSystemPrompt => true;
 
         public string Build(WorkspaceDescriptor ws, AgentBuildOverrides? o)
             => BuildFullPrompt(ws, new RuleEngine(Array.Empty<IRule>()), o);

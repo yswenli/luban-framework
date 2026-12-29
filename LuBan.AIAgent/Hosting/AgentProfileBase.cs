@@ -67,6 +67,23 @@ public abstract class AgentProfileBase : IAgentProfile
     protected virtual bool LoadWorkspaceAgentsMd => false;
 
     /// <summary>
+    /// 是否把配置的人设（<c>LuBanAgent:SystemPrompt</c>）作为前缀放在默认人设之前。
+    /// 默认关闭：知识库等带硬约束的 Profile 不能被通用配置顶掉；普通工作区显式打开。
+    /// </summary>
+    /// <remarks>
+    /// 开启后 <see cref="BuildFullPrompt"/> 的基段为「配置前缀 + 默认人设」；本轮显式
+    /// <see cref="AgentBuildOverrides.SystemPrompt"/> 仍整体覆盖两者，保证按轮人设（桌宠 / 待办收尾 / Agent 角色）优先。
+    /// </remarks>
+    protected virtual bool PrependConfiguredSystemPrompt => false;
+
+    /// <summary>
+    /// 宿主注入的配置人设前缀（<c>LuBanAgent:SystemPrompt</c>）。
+    /// 由 <see cref="Hosting.AgentHost"/> 在构建前从 <c>IOptions&lt;LuBanAgentOptions&gt;</c> 写入；
+    /// null 或空白时视为未配置。
+    /// </summary>
+    public string? ConfiguredSystemPrompt { get; set; }
+
+    /// <summary>
     /// AGENTS.md 注入系统提示词时的字符上限（默认 20000，&lt;=0 表示不限）。
     /// </summary>
     /// <remarks>
@@ -141,11 +158,24 @@ public abstract class AgentProfileBase : IAgentProfile
     }
 
     /// <summary>
+    /// 解析本轮人设基段：本轮覆盖 &gt; 配置前缀 + 默认人设（Profile 开启时）&gt; 默认人设。
+    /// </summary>
+    /// <param name="overrides">本轮构建覆盖项；<c>SystemPrompt</c> 非空时整体替换。</param>
+    /// <returns>人设基段。</returns>
+    private string BuildBasePrompt(AgentBuildOverrides? overrides)
+    {
+        if (!string.IsNullOrWhiteSpace(overrides?.SystemPrompt)) return overrides.SystemPrompt!;
+        if (PrependConfiguredSystemPrompt && !string.IsNullOrWhiteSpace(ConfiguredSystemPrompt))
+            return $"{ConfiguredSystemPrompt}\n\n{SystemPrompt}";
+        return SystemPrompt;
+    }
+
+    /// <summary>
     /// 构建包含工作区上下文的完整系统提示词。
     /// </summary>
     /// <param name="workspace">工作区信息。</param>
     /// <param name="ruleEngine">规则引擎。</param>
-    /// <param name="overrides">本轮构建覆盖项；<c>SystemPrompt</c> 非空时替换默认人设。</param>
+    /// <param name="overrides">本轮构建覆盖项；<c>SystemPrompt</c> 非空时替换默认人设（同时压掉配置前缀）。</param>
     /// <returns>完整系统提示词。</returns>
     protected string BuildFullPrompt(
         WorkspaceDescriptor workspace,
@@ -153,7 +183,7 @@ public abstract class AgentProfileBase : IAgentProfile
         AgentBuildOverrides? overrides = null)
     {
         var enableTools = overrides?.EnableTools ?? true;
-        var sb = new System.Text.StringBuilder(overrides?.SystemPrompt ?? SystemPrompt);
+        var sb = new System.Text.StringBuilder(BuildBasePrompt(overrides));
         sb.AppendLine();
         sb.AppendLine();
         sb.AppendLine("## 当前工作区");
