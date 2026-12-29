@@ -270,7 +270,8 @@ public class TaskToolGroup
         builder.AppendLine("路径使用说明：");
         builder.AppendLine($"- 调用文件系统工具时，rootPath 参数请使用工作区根目录的绝对路径 \"{root}\"，或使用 \".\"（已指向工作区根目录）");
         builder.AppendLine("- 任何情况下都不要省略 rootPath/path 参数；不确定时传 \".\"");
-        builder.AppendLine("- 示例: Grep(rootPath=\".\", pattern=\"关键字\")");
+        builder.AppendLine("- 搜索内容用 Grep，必须缩小范围：显式给 rootPath（具体模块/目录，不要只给工作区根或 \".\"）或 filePattern（如 *.cs、src/**/*.ts）；两者都没有的全库检索会被拒绝，列文件用 LS/Glob");
+        builder.AppendLine("- 示例: Grep(rootPath=\"src\", filePattern=\"*.cs\", pattern=\"关键字\") 或 Grep(filePattern=\"*.cs\", pattern=\"关键字\")");
         builder.AppendLine("- 示例: LS(path=\".\")");
         return builder.ToString();
     }

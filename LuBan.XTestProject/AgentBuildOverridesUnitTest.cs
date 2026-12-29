@@ -97,6 +97,9 @@ public class AgentBuildOverridesUnitTest
         var prompt = profile.Build(ws, null);
 
         StringAssert.Contains(prompt, "## 临时文件管理");
+        // Grep 示例必须同时给出 rootPath 与 filePattern，避免与产品的全库检索守卫冲突
+        StringAssert.Contains(prompt, "filePattern");
+        StringAssert.Contains(prompt, "Grep(rootPath=\"src\", filePattern=\"*.cs\", pattern=\"关键字\")");
     }
 
     [TestMethod]

@@ -86,6 +86,8 @@ public class TaskToolUnitTest
         CollectionAssert.AreEqual(new[] { "filesystem" }, runner.LastRequest!.ToolGroups.ToArray());
         StringAssert.Contains(runner.LastRequest.SystemPrompt, @"D:\work");
         StringAssert.Contains(runner.LastRequest.SystemPrompt, "reviewer");
+        // Grep 示例必须同时给出 rootPath 与 filePattern，避免与产品的全库检索守卫冲突
+        StringAssert.Contains(runner.LastRequest.SystemPrompt, "filePattern");
     }
 
     [TestMethod]

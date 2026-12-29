@@ -195,8 +195,10 @@ public abstract class AgentProfileBase : IAgentProfile
         if (enableTools)
         {
             sb.AppendLine("## 路径使用说明");
-            sb.AppendLine("- 搜索文件/内容时，rootPath 参数请使用工作区根目录的绝对路径，或使用 \".\" （已设置为根目录）");
-            sb.AppendLine($"- 示例: Grep(rootPath=\"{workspace.RootPath}\", pattern=\"关键字\")");
+            sb.AppendLine("- 文件读写/列目录时，rootPath、path 参数请使用工作区根目录的绝对路径，或使用 \".\"（已设置为根目录）");
+            sb.AppendLine("- 搜索内容用 Grep，必须缩小范围：显式给 rootPath（具体模块/目录，不要只给工作区根或 \".\"）或 filePattern（如 *.cs、src/**/*.ts）；两者都没有的全库检索会被拒绝，列文件用 LS/Glob");
+            sb.AppendLine("- 示例: Grep(rootPath=\"src\", filePattern=\"*.cs\", pattern=\"关键字\")");
+            sb.AppendLine($"- 示例: Grep(rootPath=\"{workspace.RootPath}\", filePattern=\"*.cs\", pattern=\"关键字\")");
             sb.AppendLine("- 示例: LS(path=\".\") 或 LS(path=\"" + workspace.RootPath + "\")");
             sb.AppendLine("- 读取文本用 Read（大文件可传 offset/limit 分页）；表格文件（.xlsx/.csv/.tsv）用 ReadSpreadsheet；二进制文件不要用 Read");
             sb.AppendLine();
