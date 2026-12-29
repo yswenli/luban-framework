@@ -150,7 +150,7 @@ public class LuBanAgent : IDisposable
     public async IAsyncEnumerable<AgentResponseUpdate> RunStreamingAsync(
         string input,
         ChatClientAgentRunOptions? runOptions,
-        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         var session = await GetOrCreateSessionAsync(cancellationToken);
         input = await PreProcessInputAsync(input, cancellationToken);
@@ -184,7 +184,7 @@ public class LuBanAgent : IDisposable
         string input,
         IReadOnlyList<Attachments.ProcessedAttachment> attachments,
         ChatClientAgentRunOptions? runOptions,
-        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         var session = await GetOrCreateSessionAsync(cancellationToken);
         var rawInput = input;
@@ -213,7 +213,7 @@ public class LuBanAgent : IDisposable
     /// <returns>流式响应更新序列。</returns>
     public async IAsyncEnumerable<AgentResponseUpdate> RunStreamingAsync(
         IEnumerable<ChatMessage> messages,
-        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         var session = await GetOrCreateSessionAsync(cancellationToken);
         await foreach (var update in StampLlmRoundAsync(
