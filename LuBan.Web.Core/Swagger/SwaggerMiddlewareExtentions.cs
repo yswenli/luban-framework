@@ -21,10 +21,10 @@
 *
 *=====================================================================
 *修改标记
-*修改时间：2026/12/30 18:30:00
+*修改时间：2026/12/31 10:00:00
 *修改人： yswenli
 *版本号： v2026.12.29.2
-*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
+*描述：修复 Swagger UI 内联脚本中带点的对象键未加引号导致的语法错误，并安全序列化分组名与标题
 *
 *****************************************************************************/
 using System.IO.Compression;
@@ -66,7 +66,7 @@ public static class SwaggerMiddlewareExtentions
     /// <summary>
     /// Swagger中间件实现：输出 JSON、UI 页面与内嵌静态资源
     /// </summary>
-    private static class SwaggerMiddleware
+    internal static class SwaggerMiddleware
     {
         private const string UiAssemblyName = "Swashbuckle.AspNetCore.SwaggerUI";
         private const string UiResourcePrefix = "Swashbuckle.AspNetCore.SwaggerUI.node_modules.swagger_ui_dist.";
@@ -196,12 +196,13 @@ public static class SwaggerMiddlewareExtentions
         /// 生成 Swagger UI 页面
         /// </summary>
         /// <returns>HTML 文本</returns>
-        private static string BuildIndexHtml()
+        internal static string BuildIndexHtml()
         {
             var groups = SwaggerGroupInfo.Default.Values.ToList();
+            // 分组名与标题统一经 JSON 序列化为合法 JS 字符串字面量，避免引号、反斜杠或换行破坏内联脚本
             var urls = string.Join(", ", groups.Select(g =>
-                $"{{ url: \"/swagger/{g.GroupName}/swagger.json\", name: \"{EscapeJs(g.Title)}\" }}"));
-            var primaryName = groups.Count > 0 ? EscapeJs(groups[0].Title) : string.Empty;
+                $"{{ url: {JsonSerializer.Serialize("/swagger/" + g.GroupName + "/swagger.json")}, name: {JsonSerializer.Serialize(g.Title ?? string.Empty)} }}"));
+            var primaryName = JsonSerializer.Serialize(groups.Count > 0 ? groups[0].Title ?? string.Empty : string.Empty);
 
             return "<!DOCTYPE html>\n" +
                    "<html lang=\"zh-CN\">\n" +
@@ -222,7 +223,7 @@ public static class SwaggerMiddlewareExtentions
                    "        window.onload = function () {\n" +
                    "            const ui = SwaggerUIBundle({\n" +
                    $"                urls: [{urls}],\n" +
-                   $"                urls.primaryName: \"{primaryName}\",\n" +
+                   $"                \"urls.primaryName\": {primaryName},\n" +
                    "                dom_id: \"#swagger-ui\",\n" +
                    "                presets: [SwaggerUIBundle.presets.apis, SwaggerUIStandalonePreset],\n" +
                    "                layout: \"StandaloneLayout\",\n" +
@@ -239,14 +240,6 @@ public static class SwaggerMiddlewareExtentions
                    "    </script>\n" +
                    "</body>\n" +
                    "</html>";
-        }
-
-        /// <summary>
-        /// 转义 JS 字符串内容
-        /// </summary>
-        private static string EscapeJs(string value)
-        {
-            return (value ?? string.Empty).Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", string.Empty).Replace("\n", string.Empty);
         }
 
         /// <summary>

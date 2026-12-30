@@ -21,16 +21,18 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/12/30 18:30:00
+*修改时间：2026/12/31 10:00:00
 *修改人： yswenli
 *版本号： v2026.12.29.2
-*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
+*描述：恢复 https:// 地址的 TLS 监听：解析证书并在 Start 前启用 UseSsl（固定 TLS 1.2），拒绝 http/https 混配
 *
 *****************************************************************************/
 using LuBan.Web.Core.Utils;
 using LuBan.Web.SaeaAdapter;
 
 using Microsoft.Extensions.Options;
+
+using System.Security.Authentication;
 
 namespace LuBan.Web.Core;
 
@@ -200,7 +202,19 @@ internal static class ServiceHost
         if (args != null && args.Length > 0)
             app.UseCommandLineArgs(args);
 
-        SetWebAppUrls(app, args);
+        var useHttps = SetWebAppUrls(app, args);
+
+        if (useHttps)
+        {
+            var certificate = HttpsCertificateResolver.Resolve(app.Configuration, app.ContentRootPath);
+            app.UseSsl(options =>
+            {
+                options.ServerCertificate = certificate;
+                // SAEA TLS 1.3 对 RSA 证书仍用 PKCS#1 签名方案，现代客户端会以 illegal_parameter/wrong signature type 拒绝握手；
+                // 在 SAEA 修复前固定 TLS 1.2，保证浏览器与 curl 可正常完成握手。
+                options.Protocols = SslProtocols.Tls12;
+            });
+        }
 
         app.ConfigureServices(services =>
         {
@@ -219,7 +233,8 @@ internal static class ServiceHost
     /// </summary>
     /// <param name="app"></param>
     /// <param name="args"></param>
-    static void SetWebAppUrls(SAEAMvcApplication app, string[]? args)
+    /// <returns>监听地址包含 https:// 时返回 true</returns>
+    static bool SetWebAppUrls(SAEAMvcApplication app, string[]? args)
     {
         List<string> serviceUrls = [];
         if (args != null && args.Length > 0)
@@ -242,7 +257,9 @@ internal static class ServiceHost
         }
         if (enabledUrls.Count < 1) throw new Exception("请配置启动参数 --urls {urls} 或 appsettings.json 中的 HostingOptions.AppOptions.Urls");
 
+        HttpsCertificateResolver.EnsureConsistentSchemes(enabledUrls);
         app.UseUrls(enabledUrls.ToArray());
+        return HttpsCertificateResolver.ContainsHttps(enabledUrls);
     }
 
     /// <summary>

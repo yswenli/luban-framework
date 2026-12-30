@@ -262,6 +262,7 @@ Cron 表达式为 6 段秒级格式（`秒 分 时 日 月 周`），使用 [Cro
 
 - `WebApp.RunWebHost(args)` 通过 `ServiceHost` 创建 `SAEA.Mvc` 的 `SAEAMvcApplication`，不再使用 ASP.NET Core 最小宿主、Kestrel、`AddControllers`、`UseEndpoints`、`UseAuthentication` 或 SignalR。
 - 监听地址优先级：命令行 `--urls`（`;`/`,` 分隔，可多地址）> `HostingOptions.AppOptions.Urls`；`OpenUrl` 取最后一个地址。
+- **HTTPS 与证书**：`https://` 地址会在 `Start` 前通过 SAEA `UseSsl` 启用 TLS；`http://` 与 `https://` 不能混配（SAEA `UseSsl` 对所有监听端口生效，混配会在启动期抛出 `NotSupportedException`）。证书按顺序解析：1) `Kestrel:Certificates:Default:Path`（可选 `Password`，相对路径基于内容根；也支持环境变量 `Kestrel__Certificates__Default__Path` / `Kestrel__Certificates__Default__Password` 或命令行配置），配置了路径但文件缺失/无法加载时启动期抛出明确异常且不回退；2) 当前用户证书库中有效、带私钥、主题为 `CN=localhost` 的最新开发证书（可用 `dotnet dev-certs https --trust` 生成并信任，避免浏览器证书告警）；3) 都找不到时启动失败，不会静默按明文监听 `https://` 端口。当前固定 TLS 1.2：SAEA 的 TLS 1.3 对 RSA 证书的签名方案会被现代客户端拒绝，待 SAEA 修复后再开放 TLS 1.3。
 - 内容根为当前工作目录，静态目录仍为 `wwwroot` 与 `HostingOptions.AppOptions.StaticPaths`；请求体上限由 `HostingOptions.AppOptions.MaxRequestSize` 映射为 `SAEAMvcApplicationConfig.MaxRequestBodySize`（超过 `int.MaxValue` 的值会被截断到上限）。
 - DI：`StartupUtil.ConfigureServices` 与 `SAEAMvcApplication.Start()` 共用同一个 `IServiceProvider`；启动后以 `DiContainer.Instance` 暴露（请求内优先解析当前 SAEA 请求作用域服务）。移除了 `IHttpContextAccessor`，静态上下文请使用 `WebApp.HttpContext` 或 `LuBan.Web.SaeaAdapter.SaeaContext.Current`。
 - 托管服务：SAEA 不会自动运行 `IHostedService`，`ServiceHost` 在启动后手动启动、停止时逆序停止（包括 Nacos 配置初始化器）；`UseWindowsService`/`UseSystemd`/`ProcessExit` 优雅停止未自动挂接，仅保留 Ctrl+C 阻塞等待路径。
@@ -278,7 +279,7 @@ Cron 表达式为 6 段秒级格式（`秒 分 时 日 月 周`），使用 [Cro
 ### Swagger 实现与限制
 
 - 保留 `Swashbuckle.AspNetCore`（其包自身声明 `Microsoft.AspNetCore.App` 框架引用，项目 csproj 显式保留同一框架引用；实测仅依赖传递引入编译仍成功但不减少版本警告，故保留显式声明）用于生成 OpenAPI 文档；已移除 `Swashbuckle.AspNetCore.Newtonsoft`（`AddSwaggerGenNewtonsoftSupport` 不再调用，JSON 走 STJ）以及旧 `Microsoft.AspNetCore.Authentication.JwtBearer` / `Microsoft.AspNetCore.OpenApi` / `Microsoft.AspNetCore.Mvc.NewtonsoftJson` / `nacos-sdk-csharp.AspNetCore` 包。另外 `LuBan.Common` 依赖的 `UAParser.Core 4.0.7` 也声明了 `Microsoft.AspNetCore.App` 框架引用，因此引用 `LuBan.Common` 的项目仍会传递获得该框架引用（未使用 ASP.NET Core 宿主或 MVC 运行时）。`SaeaApiDescriptionProvider` 将 SAEA 的 `ApiMetadataProvider` 适配为 Swashbuckle 所需元数据，原有 `Swagger/*` 过滤器、XML 注释、分组、安全定义保持工作。
-- UI 不使用 ASP.NET Core 的 `UseSwaggerUI` 中间件，而是由 SAEA 中间件直接输出自定义 HTML 与 Swashbuckle UI 内嵌资源（自动解压 gzip）；`/swagger/zh_CN.js` 为 200 占位脚本。
+- UI 不使用 ASP.NET Core 的 `UseSwaggerUI` 中间件，而是由 SAEA 中间件直接输出自定义 HTML 与 Swashbuckle UI 内嵌资源（自动解压 gzip）；`/swagger/zh_CN.js` 为 200 占位脚本。内联初始化脚本中的 `"urls.primaryName"` 使用带引号的合法 JS 对象键，分组名与标题经 JSON 序列化转义；HTTP/HTTPS 下均可用（如 `https://localhost:7000/swagger`，开发证书未信任时需先在浏览器信任或放行）。
 - `/swagger/{group}/swagger.json` 支持 `default`/`admin`/`mobile`/`internal`/`open`，`v1` 映射到 `default`，未知分组返回 404；`/swagger-resources` 需要超级管理员登录；`/download`、`/jssdk` 由 `SwaggerController` 提供。
 
 ### 中间件、认证与日志限制

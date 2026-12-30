@@ -52,6 +52,10 @@
 	</ItemGroup>
 
 	<ItemGroup>
+		<InternalsVisibleTo Include="LuBan.Web.SaeaAdapter.Tests" />
+	</ItemGroup>
+
+	<ItemGroup>
 		<ProjectReference Include="..\LuBan.AIAgent\LuBan.AIAgent.csproj" />
 		<ProjectReference Include="..\LuBan.ApprovalFlow\LuBan.ApprovalFlow.csproj" />
 		<ProjectReference Include="..\LuBan.CloudStorage\LuBan.CloudStorage.csproj" />
