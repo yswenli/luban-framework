@@ -6,7 +6,7 @@
 
 > **One-stop .NET 10.0 Enterprise API Development Framework — From ORM to AI Agent, Ready Out of the Box.**
 
-LuBan.Framework is an enterprise-grade API framework built on ASP.NET Core, integrating the most commonly needed infrastructure for enterprise development, so you can spend your time on real business logic instead of reinventing the wheel.
+LuBan.Framework is a .NET 10 enterprise API framework hosted on SAEA.Mvc (keeping Microsoft.Extensions.* and Swashbuckle), integrating the most commonly needed infrastructure for enterprise development, so you can spend your time on real business logic instead of reinventing the wheel.
 
 ---
 
@@ -69,7 +69,7 @@ Arranged by dependency hierarchy, from底层 utilities to upper-layer applicatio
 
 | Component | Description |
 |------|------|
-| **LuBan.Web.Core** | Core web framework: JWT, Swagger grouping, unified responses, anti-replay, distributed locks, data permissions, online users, file upload/download, health checks, SSE streams, API stress testing |
+| **LuBan.Web.Core** | Core web framework: SAEA.Mvc host, JWT, Swagger grouping and self-hosted UI, unified responses, anti-replay, distributed locks, data permissions, online users, file upload/download, health checks, SSE streams, API stress testing |
 | **LuBan.ApprovalFlow** | Approval workflow engine: graph-theory model, condition gateways, countersign aggregation, task delegation, HTTP callbacks, event-driven |
 | **LuBan.Reporting** | Data export: generic list Excel/CSV export + dynamic reports + Lua script conversion |
 | **LuBan.AIFlow** | AI platform unified access: RagFlow / Dify / Coze |
@@ -123,12 +123,14 @@ public class Program
     {
         WebApp.OnStarted += () => Logger.Info($"{WebApp.ServiceName} started");
         WebApp.OnStopped += () => Logger.Info($"{WebApp.ServiceName} stopped");
-        WebApp.RunWebHost<Startup>(args);
+        WebApp.RunWebHost(args);
     }
 }
 ```
 
-### 3. Startup Configuration
+### 3. Extending Startup
+
+`WebApp.RunWebHost(args)` creates a SAEA.Mvc `SAEAMvcApplication` internally and wires configuration, DI, JWT, Swagger, filters, static files and middleware. To customise startup, derive from `BaseStartup`:
 
 ```csharp
 public class Startup : BaseStartup
@@ -141,10 +143,10 @@ public class Startup : BaseStartup
         // Add your custom services
     }
 
-    public override void Configure(IApplicationBuilder app, IWebHostEnvironment env)
+    public override void Configure(SAEAMvcApplication app, HostEnvironment env)
     {
         base.Configure(app, env);
-        // Add your custom middleware
+        // Add custom middleware/filters, e.g. app.Use(...) or app.Filters.Add<T>()
     }
 }
 ```
@@ -177,6 +179,17 @@ The framework automatically provides:
 - JWT authentication / anti-replay attacks / global exception handling / API logging
 - Swagger grouped documentation (default / admin / mobile / internal / open)
 - Data permission filtering / online user management
+
+### 5. SAEA.Mvc Host, Swagger and Known Limitations
+
+- **Host**: The HTTP host has moved from ASP.NET Core to `SAEA.Mvc`; the entry points remain `WebApp.RunWebHost(args)` / `WebApp.RunWebHostAsync(args)`. Kestrel, `WebApplication.CreateBuilder` and the ASP.NET Core middleware/endpoint pipeline are no longer used. `Microsoft.Extensions.*` (DI/configuration/logging/options) is retained.
+- **Listening addresses**: `--urls` on the command line takes precedence, then `HostingOptions.AppOptions.Urls`; multiple addresses separated by `;`/`,` are supported.
+- **SignalR removed**: Real-time push uses SSE (`SseStream` / `SseEventWriter` / `SseEventPump`).
+- **Swagger endpoints**: `/swagger` serves the self-hosted UI page (embedded Swashbuckle UI assets, group selector and a `/swagger/zh_CN.js` placeholder script); `/swagger/{group}/swagger.json` outputs OpenAPI documents (`default`/`admin`/`mobile`/`internal`/`open`, `v1` maps to `default`, unknown groups return 404); `/swagger-resources` requires an administrator login; `SwaggerController` keeps `/download?documents=` and `/jssdk?documents=`.
+- **Routing**: Method-level absolute route templates (starting with `/` or `~/`) override the class-level `Route` prefix; LuBan's default verb convention (including getlist/getall) is preserved.
+- **Middleware and logging limitations**: SAEA middleware runs before endpoint metadata is available, so online-user and data-scope checks are implemented as global Resource filters. `ApiLogMiddleware` does not wrap the response stream and cannot capture SSE or large-file response bodies; responses outside the filter chain (401/static files/404) may log the current response status. SSE, static files and responses written directly to `ResponseBody` bypass the unified JSON wrapper.
+- **Files and uploads**: Uploads use SAEA `IFormFile`/`IFormCollection`; the host-level limit maps `HostingOptions.AppOptions.MaxRequestSize` to `MaxRequestBodySize` (there are no `[RequestSizeLimit]`/`[DisableRequestSizeLimit]` attributes). Returning a raw `Stream`/`byte[]` is pre-serialised to JSON by SAEA; use `File(...)`/`FileStreamResult`/`FileContentResult` instead.
+- See [LuBan.Web.Core/README.en.md](LuBan.Web.Core/README.en.md) for implementation details and further limitations.
 
 ---
 

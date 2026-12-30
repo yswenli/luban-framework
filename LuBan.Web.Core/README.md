@@ -4,7 +4,7 @@
 
 > **作者**: yswenli | **联系邮箱**: yswenli@outlook.com | **代码仓库**: [https://github.com/yswenli/luban-framework](https://github.com/yswenli/luban-framework)
 
-> **一行代码启动企业级 API 服务——JWT、Swagger、多租户、审批流、实时通信全内置。**
+> **一行代码启动企业级 API 服务——SAEA.Mvc 宿主、JWT、Swagger、多租户、审批流全内置。**
 
 ---
 
@@ -29,7 +29,7 @@ WebApp.RunWebHost(args);
 await WebApp.RunWebHostAsync(args);
 ```
 
-就这么简单。框架会自动读取 `appsettings.json` 中的 `HostingOptions` 配置，完成 DI 注册、中间件管道搭建、数据库初始化、后台任务启动等全部工作。
+就这么简单。框架会自动读取 `appsettings.json` 中的 `HostingOptions` 配置，创建 `SAEA.Mvc` 的 `SAEAMvcApplication`，完成 DI 注册、中间件管道搭建、数据库初始化、后台任务启动等全部工作。SignalR 已移除，实时推送统一使用 SSE。
 
 ---
 
@@ -37,9 +37,9 @@ await WebApp.RunWebHostAsync(args);
 
 | 类别 | 组件 | 说明 |
 |------|------|------|
-| 运行时 | .NET 10.0 | ASP.NET Core 最小宿主 |
+| 运行时 | .NET 10.0 | SAEA.Mvc 自托管 HTTP 宿主（不再使用 ASP.NET Core 宿主/Kestrel） |
 | 缓存 | LuBan.Redis | Redis 分布式缓存 & 锁 |
-| 系统服务 | Microsoft.Extensions.Hosting.Systemd / Microsoft.Extensions.Hosting.WindowsServices | 支持注册为系统服务 |
+| 系统服务 | Microsoft.Extensions.Hosting.Systemd / Microsoft.Extensions.Hosting.WindowsServices | 保留依赖包；SAEA 宿主不会自动调用 `UseWindowsService`/`UseSystemd` |
 | 审批流 | LuBan.ApprovalFlow | 内置审批流引擎 |
 | 报表导出 | LuBan.Reporting | Excel/CSV 导出 |
 | 云存储 | LuBan.CloudStorage | 对象存储集成 |
@@ -136,10 +136,11 @@ dotnet add package LuBan.Web.Core
 
 | API | 说明 |
 |-----|------|
-| `WebApp.RunWebHost(args)` | 同步启动 Web 服务 |
+| `WebApp.RunWebHost(args)` | 同步启动 Web 服务（内部创建 `SAEAMvcApplication`） |
 | `WebApp.RunWebHostAsync(args)` | 异步启动 Web 服务 |
 | `WebApp.HostingOptions` | 获取全局配置 |
-| `WebApp.HttpContext` | 静态获取当前请求上下文 |
+| `WebApp.HttpContext` | 静态获取当前 SAEA 请求上下文（`SAEA.MVC.Hosting.HttpContext`） |
+| `WebApp.WebHostEnvironment` | 获取 SAEA 宿主环境（`HostEnvironment`） |
 | `WebApp.User` | 静态获取当前 JWT 用户 |
 | `WebApp.ServiceCache` | 获取缓存服务实例 |
 | `WebApp.RootPath` | 站点根目录路径 |
@@ -218,16 +219,21 @@ var userRepo = repo.Change<SysRole>();
 
 自动生成 5 组 API 文档：`default`、`admin`、`mobile`、`internal`、`open`，支持 Markdown 导出和 JS SDK 生成。
 
+- `/swagger`：自托管 UI 页面（输出 HTML，并从 Swashbuckle UI 程序集内嵌资源提供 CSS/JS/图片，含分组下拉；`/swagger/zh_CN.js` 为占位脚本，仓库未提供原中文化脚本）。
+- `/swagger/{group}/swagger.json`：OpenAPI 文档；`v1` 映射到 `default`，未知分组返回 404。
+- `/swagger-resources`：`CommonController.SwaggerGroups`，需超级管理员登录。
+- `/download?documents=<group>`、`/jssdk?documents=<group>`：由 `SwaggerController` 生成 Markdown 文档与 JS SDK。
+
 ### 其他能力
 
 - **后台任务**：`JobsController` + `JobServiceLoader` 管理定时任务，支持运行时动态更新 Cron 表达式
 - **健康检查**：`HealthCheckService` 支持企业微信机器人告警
-- **SSE 流式输出**：`SseStream` 服务端推送；`SseEventWriter` / `SseEventPump` 写命名事件帧（`event: <name>` + 单行 JSON `data:`）并在空闲时发注释心跳，不依赖 `WebApp.HttpContext`，便于单测
+- **SSE 流式输出**：`SseStream` 服务端推送；`SseEventWriter` / `SseEventPump` 写命名事件帧（`event: <name>` + 单行 JSON `data:`）并在空闲时发注释心跳，序列化复用 LuBan 配置的 `MvcJson.Options`
 - **Agent 会话归属**：`WebAgentSessionRegistry`（`LuBan.Web.Core.AIAgent`）按登录用户维护「最后一次会话」并校验会话归属，避免单例 `ISessionManager` 的进程级指针被多用户互相覆盖
 - **文件上传下载**：`UploadFileUtil` / `DownloadFileUtil` / `ExtraFileController`
 - **图形验证码**：内置验证码生成
 - **API 压测**：`CommonController.StressTest`
-- **系统服务部署**：支持 Windows Service 和 systemd
+- **系统服务部署**：保留 `Microsoft.Extensions.Hosting.WindowsServices`/`Systemd` 依赖包，SAEA 宿主未自动挂接，需要自行扩展
 
 ### 后台任务 Cron 管理
 
@@ -243,6 +249,46 @@ var userRepo = repo.Change<SysRole>();
 参数均为查询串/表单绑定（`UpdateJobConfig(name, cron, isEnabled, remark)`，后三个可空）。
 
 Cron 表达式为 6 段秒级格式（`秒 分 时 日 月 周`），使用 [Cronos](https://www.nuget.org/packages/Cronos/) 解析。
+
+---
+
+## SAEA.Mvc 宿主、Swagger 与已知限制
+
+### 宿主与启动
+
+- `WebApp.RunWebHost(args)` 通过 `ServiceHost` 创建 `SAEA.Mvc` 的 `SAEAMvcApplication`，不再使用 ASP.NET Core 最小宿主、Kestrel、`AddControllers`、`UseEndpoints`、`UseAuthentication` 或 SignalR。
+- 监听地址优先级：命令行 `--urls`（`;`/`,` 分隔，可多地址）> `HostingOptions.AppOptions.Urls`；`OpenUrl` 取最后一个地址。
+- 内容根为当前工作目录，静态目录仍为 `wwwroot` 与 `HostingOptions.AppOptions.StaticPaths`；请求体上限由 `HostingOptions.AppOptions.MaxRequestSize` 映射为 `SAEAMvcApplicationConfig.MaxRequestBodySize`（超过 `int.MaxValue` 的值会被截断到上限）。
+- DI：`StartupUtil.ConfigureServices` 与 `SAEAMvcApplication.Start()` 共用同一个 `IServiceProvider`；启动后以 `DiContainer.Instance` 暴露（请求内优先解析当前 SAEA 请求作用域服务）。移除了 `IHttpContextAccessor`，静态上下文请使用 `WebApp.HttpContext` 或 `LuBan.Web.SaeaAdapter.SaeaContext.Current`。
+- 托管服务：SAEA 不会自动运行 `IHostedService`，`ServiceHost` 在启动后手动启动、停止时逆序停止（包括 Nacos 配置初始化器）；`UseWindowsService`/`UseSystemd`/`ProcessExit` 优雅停止未自动挂接，仅保留 Ctrl+C 阻塞等待路径。
+- 中间件顺序映射：partial request -> Swagger -> `ErrorHandlingMiddleware` -> `ApiLogMiddleware` -> CORS -> 静态文件 -> SAEA 管线（JWT/路由/过滤器/动作）-> ServerInfo。
+- 路由：支持方法级绝对模板（以 `/` 或 `~/` 开头覆盖类级 `Route` 前缀）；启用 `UseDefaultMethodConvention()` 保持 LuBan 的动词推断（GET/POST/PUT/DELETE/PATCH，含 getlist/getall 等双词动词）。`[ApiController]` 已移除，参数校验失败由全局 `InputArgsValidateActionFilterAttribute` 返回统一 `Fail` JSON。
+
+### JSON 与结果
+
+- `WebApp.EnsureMvcJsonConfigured()` 在首次序列化前配置 `MvcJson.Options`：camelCase、DictionaryKeyPolicy=null、字符串/数字互转、忽略 null、允许尾逗号、忽略循环引用、不转义中文、不缩进、日期格式 `yyyy-MM-dd HH:mm:ss`。
+- 统一包装由 `ApiResultConvertionAttribute` 处理：`ObjectResult`（`Ok`/`StatusCode`/`BadRequest` 等）保留状态码并按旧规则包装为 `Success`；`JsonResult`/`ContentResult` 保留已有状态码；`File`/`Redirect`/`Empty` 透传。同一结果会经过类级与全局两层转换，二次转换不会重置状态码。
+- 异常由全局 `ApiLogAttribute` 异常过滤器处理：会先解包 SAEA 的 `AggregateException`/`TargetInvocationException`；`FriendlyException` 返回对应 HTTP 状态与 `Fail` JSON，`JsonException`/`BadHttpRequestException` 返回 400，其余返回 500 固定文案；响应已开始时不再写出。`ErrorHandlingMiddleware` 对管线上层异常提供同样的分类兜底。
+- 已知限制：SAEA 会把非 `IActionResult` 的普通/`Stream`/`byte[]` 返回值提前序列化为 `JsonResult`，因此控制器应返回 `Result` 或显式结果类型；需要返回二进制请使用 `File(...)`/`FileStreamResult`/`FileContentResult`。
+
+### Swagger 实现与限制
+
+- 保留 `Swashbuckle.AspNetCore`（及 `Microsoft.AspNetCore.App` 框架引用）用于生成 OpenAPI 文档；`SaeaApiDescriptionProvider` 将 SAEA 的 `ApiMetadataProvider` 适配为 Swashbuckle 所需元数据，原有 `Swagger/*` 过滤器、XML 注释、分组、安全定义保持工作。
+- UI 不使用 ASP.NET Core 的 `UseSwaggerUI` 中间件，而是由 SAEA 中间件直接输出自定义 HTML 与 Swashbuckle UI 内嵌资源（自动解压 gzip）；`/swagger/zh_CN.js` 为 200 占位脚本。
+- `/swagger/{group}/swagger.json` 支持 `default`/`admin`/`mobile`/`internal`/`open`，`v1` 映射到 `default`，未知分组返回 404；`/swagger-resources` 需要超级管理员登录；`/download`、`/jssdk` 由 `SwaggerController` 提供。
+
+### 中间件、认证与日志限制
+
+- SAEA 中间件执行时尚未路由，`HttpContext` 无端点元数据：`OnlineUserMiddleware` 与 `LuBanOrmMiddleware` 改为全局 Resource 过滤器，保留 `AllowAnonymous`/`IgnoreDataScopePermission` 语义。
+- `ApiLogMiddleware` 不包装响应流，无法读取 SAEA 内部 `PipelineResult` 或捕获 SSE/大文件正文：请求体日志按文本读取（multipart/二进制仅记元信息）；响应状态/日志文本由 `ApiResultConvertionAttribute` 写入 `HttpContext.Items`；未经过过滤链的响应（401、静态文件、404）日志状态回退为当前响应状态；SSE/直接写 `ResponseBody` 记录 `[stream]` 或无正文。
+- JWT：`ConfigureJwtBearer` 通过 SAEA `UseJwtBearer` 配置；`base64:` 前缀的密钥会剥离前缀后作为 UTF-8 明文交给 SAEA，与 `JwtEncryption` 互认；时钟偏差 30 秒；未认证 401 JSON、已认证但用户不存在/禁用 403 JSON 由 `AuthorizationResultHandler` 返回。
+- Cookie 登录 `WebLoginAuth` 通过适配层 `GetCookie/AppendCookie/DeleteCookie` 实现；`SignatureAuthentication*` 仅保留选项/上下文骨架，仓库内没有原 `SignatureAuthenticationHandler` 实现。
+
+### 文件/上传/SSE
+
+- 上传使用 SAEA `IFormFile`/`IFormCollection`/`IFormFileCollection`；`UploadFileUtil` 与文件导出/下载功能保持。`FileStreamResult` 构造时读取并关闭传入流，支持 Range 与 `Content-Disposition`；下载大文件时注意内存占用。
+- 复杂 `[FromForm]` 模型绑定只填充标量字段，不自动写入模型中的 `IFormFile`/`List<IFormFile>` 属性；这类模型需从 `HttpContext.Form.Files` 懒读取（可参考示例项目 `WebApplication1` 的 `EMailInput.Files`）。
+- 没有 `[RequestSizeLimit]`/`[DisableRequestSizeLimit]` 对应特性，使用宿主级 `MaxRequestBodySize`；`SseStream`/`SseEventWriter` 直接写入 SAEA `ResponseBody`/`Response.Headers`，支持取消与心跳。
 
 ---
 

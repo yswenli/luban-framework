@@ -21,10 +21,10 @@
 *
 *=====================================================================
 *修改标记
-*修改时间：2026/12/30 18:30:00
+*修改时间：2026/12/30 18:50:00
 *修改人： yswenli
 *版本号： v2026.12.29.2
-*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
+*描述：验证码注册显式传入配置，兼容 SAEA 宿主以实例方式注册 IConfiguration
 *
 *****************************************************************************/
 
@@ -99,9 +99,10 @@ public static class StartupUtil
             //配置请求大小限制
             services.ConfigServerHost(_hostingConfig);
 
-            //图形验证码
+            //图形验证码：显式传入配置，Lazy.Captcha.Core 无参重载会按实现工厂解析 IConfiguration，
+            //SAEA 宿主以实例方式注册 IConfiguration 时该工厂为空会抛空引用
             ConsoleUtil.WriteLineWithCount("正在初始化图形验证码", color: ConsoleColor.Green);
-            services.AddCaptcha();
+            services.AddCaptcha(configuration);
 
             //配置db
             services.InitDataBaseOrm();

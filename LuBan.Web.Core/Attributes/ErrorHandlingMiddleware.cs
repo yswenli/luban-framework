@@ -21,10 +21,10 @@
 *
 *=====================================================================
 *修改标记
-*修改时间：2026/12/30 18:30:00
+*修改时间：2026/12/30 18:50:00
 *修改人： yswenli
 *版本号： v2026.12.29.2
-*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
+*描述：异常处理前解包 SAEA 调用包装异常，保留业务异常与错误请求状态码
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.Attributes;
@@ -91,15 +91,18 @@ public class ErrorHandlingMiddleware(RequestDelegate next)
     {
         if (context == null || ex == null) return;
 
-        if (ApiLogAttribute.IsBadRequestException(ex))
+        // SAEA 会把调用异常包进 AggregateException / TargetInvocationException，先解包再按类型处理
+        var innerException = ApiLogAttribute.UnwrapException(ex);
+
+        if (ApiLogAttribute.IsBadRequestException(innerException))
         {
             await LuBan.Web.SaeaAdapter.SaeaContext.WriteResponseAsync(context, string.Empty, statusCode: 400, contentType: "application/json");
             stopwatch.Stop();
-            Logger.Warn($"BadHttpRequestException: {ex.Message}");
+            Logger.Warn($"BadHttpRequestException: {innerException?.Message}");
             return;
         }
 
-        if (ex is FriendlyException friendlyException)
+        if (innerException is FriendlyException friendlyException)
         {
             var message = new Fail(friendlyException).ToJson();
             if (message.IsNotNullOrEmpty())

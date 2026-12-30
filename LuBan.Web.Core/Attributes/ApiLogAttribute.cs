@@ -21,10 +21,10 @@
 *
 *=====================================================================
 *修改标记
-*修改时间：2026/12/30 18:30:00
+*修改时间：2026/12/30 18:50:00
 *修改人： yswenli
 *版本号： v2026.12.29.2
-*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
+*描述：异常过滤前解包 AggregateException/TargetInvocationException，恢复 FriendlyException 与错误请求分类
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.Attributes;
@@ -161,7 +161,11 @@ public class ApiLogAttribute : BaseFilterAttribute, IAsyncActionFilter, IAsyncEx
             return Task.CompletedTask;
         }
 
-        if (context.Exception is FriendlyException friendlyException)
+        // SAEA 调用 action 会把同步/异步异常包进 AggregateException（可能还有反射的 TargetInvocationException），
+        // 先解包再按业务异常/错误请求分类，避免统一落成 500
+        var exception = UnwrapException(context.Exception);
+
+        if (exception is FriendlyException friendlyException)
         {
             var message = new Fail(friendlyException).ToJson();
             context.Result = new ContentResult(message, (HttpStatusCode)friendlyException.HttpStatusCode)
@@ -169,7 +173,7 @@ public class ApiLogAttribute : BaseFilterAttribute, IAsyncActionFilter, IAsyncEx
                 ContentType = "application/json; charset=utf-8"
             };
         }
-        else if (IsBadRequestException(context.Exception))
+        else if (IsBadRequestException(exception))
         {
             context.Result = new ContentResult(string.Empty, HttpStatusCode.BadRequest)
             {
@@ -195,10 +199,35 @@ public class ApiLogAttribute : BaseFilterAttribute, IAsyncActionFilter, IAsyncEx
     /// <returns>属于错误请求异常时返回 true</returns>
     internal static bool IsBadRequestException(Exception? exception)
     {
+        exception = UnwrapException(exception);
         if (exception == null) return false;
         if (exception is JsonException) return true;
         var typeName = exception.GetType().Name;
         return string.Equals(typeName, "BadHttpRequestException", StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// 解包聚合异常与反射包装异常，返回真正的业务异常
+    /// </summary>
+    /// <param name="exception">待解包异常</param>
+    /// <returns>最内层异常；入参为 null 时返回 null</returns>
+    internal static Exception? UnwrapException(Exception? exception)
+    {
+        while (exception != null)
+        {
+            if (exception is AggregateException aggregate && aggregate.InnerException != null)
+            {
+                exception = aggregate.InnerException;
+                continue;
+            }
+            if (exception is System.Reflection.TargetInvocationException target && target.InnerException != null)
+            {
+                exception = target.InnerException;
+                continue;
+            }
+            break;
+        }
+        return exception;
     }
 
     /// <summary>

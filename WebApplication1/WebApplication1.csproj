@@ -29,6 +29,14 @@
 	</ItemGroup>
 
 	<ItemGroup>
+		<!-- Web SDK 默认隐式引入 ASP.NET Core HTTP/Routing 命名空间；宿主已迁移到 SAEA.Mvc，显式移除避免源码回退依赖 -->
+		<Using Remove="Microsoft.AspNetCore.Builder" />
+		<Using Remove="Microsoft.AspNetCore.Hosting" />
+		<Using Remove="Microsoft.AspNetCore.Http" />
+		<Using Remove="Microsoft.AspNetCore.Routing" />
+	</ItemGroup>
+
+	<ItemGroup>
 		<ProjectReference Include="..\LuBan.AIAgent\LuBan.AIAgent.csproj" />
 		<ProjectReference Include="..\LuBan.EMailKit\LuBan.EMailKit.csproj" />
 		<ProjectReference Include="..\LuBan.Web.Core\LuBan.Web.Core.csproj" />

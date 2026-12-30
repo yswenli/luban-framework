@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/12/30 18:30:00
+*修改时间：2026/12/30 18:50:00
 *修改人： yswenli
 *版本号： v2026.12.29.2
-*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
+*描述：统一结果转换保留 ContentResult/JsonResult 已有状态码，避免二次包装重置为 200
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.AspNetCore;
@@ -98,7 +98,7 @@ public static class ApiResultConvertion
             {
                 contentResult.ContentType = "text/plain; charset=utf-8";
             }
-            contentResult.Status = HttpStatusCode.OK;
+            // 保留显式状态码（如授权/异常结果），默认值本身即 200
             result = contentResult;
         }
         // SAEA JsonResult：ActionInvoker 会把普通对象/字符串之外的返回值提前序列化为 JsonResult，
@@ -106,7 +106,7 @@ public static class ApiResultConvertion
         else if (context.Result is JsonResult jsonResult)
         {
             jsonResult.ContentType = "application/json; charset=utf-8";
-            jsonResult.Status = HttpStatusCode.OK;
+            // 保留已有状态码：StatusCode/BadRequest 等转换后的 JsonResult 不能被二次包装重置为 200
 
             if (declaredReturnType == typeof(JsonResult) || IsActionResultReturnType(declaredReturnType))
             {

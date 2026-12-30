@@ -21,22 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/10/28
+*修改时间：2026/12/30 18:50:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：取消匿名访问；会话按登录用户隔离并复用
-*
-*修改时间：2026/10/29
-*修改人： yswenli
-*版本号： V1.0.0.1
-*描述：新增 chat / chatstream（SSE）/ confirm 三动作，支持人设与附件
-*
-*修改时间：2026/10/29
-*修改人： yswenli
-*版本号： V1.0.0.2
-*描述：修复 attachments 传 null 时的空引用；chat 异常统一转错误响应；
-*      归属校验与会话解析统一走注册表，避免两处口径分叉；
-*      用户标识改读当前请求声明，去掉对框架静态上下文的依赖
+*版本号： net10.0
+*描述：迁移到 SAEA.Mvc：状态码改用数值常量，SSE 序列化改用 LuBan 配置的 MvcJson
 *
 *****************************************************************************/
 
@@ -51,6 +39,8 @@ using LuBan.Web.Core.AIAgent;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
+
+using SAEA.MVC.Serialization;
 
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
@@ -135,20 +125,20 @@ public class AgentController : BaseApiController
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             // 客户端已断开，写回没有意义
-            return StatusCode(StatusCodes.Status499ClientClosedRequest, ErrorResult("请求已取消", 499));
+            return StatusCode(499, ErrorResult("请求已取消", 499));
         }
         catch (Exception ex)
         {
             // 与 SSE 口径一致：异常转成错误信息，不把 500 堆栈抛给前端
             if (content.Length == 0)
-                return StatusCode(StatusCodes.Status502BadGateway, ErrorResult(ex.Message, 502));
+                return StatusCode(502, ErrorResult(ex.Message, 502));
 
             failure = ex.Message;
         }
 
         // 无正文的模型异常按 502 返回；有正文则 200 + error 字段（已产出部分内容，不该丢）
         if (failure is not null && content.Length == 0)
-            return StatusCode(StatusCodes.Status502BadGateway, ErrorResult(failure, 502));
+            return StatusCode(502, ErrorResult(failure, 502));
 
         var output = new AgentChatOutput(
             prepared.SessionId!, content.ToString(), thinking.ToString(),
@@ -173,9 +163,7 @@ public class AgentController : BaseApiController
             return error;
 
         var heartbeat = ResolveHeartbeat();
-        var json = HttpContext.RequestServices
-            .GetRequiredService<IOptions<Microsoft.AspNetCore.Mvc.JsonOptions>>()
-            .Value.JsonSerializerOptions;
+        var json = MvcJson.Options;
 
         var writer = new SseEventWriter(Response, json);
         await writer.StartAsync(cancellationToken).ConfigureAwait(false);
@@ -198,19 +186,19 @@ public class AgentController : BaseApiController
         [FromBody] AgentConfirmInput? input, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(input?.SessionId) || string.IsNullOrWhiteSpace(input.ConfirmationId))
-            return StatusCode(StatusCodes.Status400BadRequest,
+            return StatusCode(400,
                 ErrorResult("sessionId 与 confirmationId 不能为空", 400));
 
         var userId = CurrentUserId;
         if (userId <= 0)
-            return StatusCode(StatusCodes.Status401Unauthorized, ErrorResult("未登录", 401));
+            return StatusCode(401, ErrorResult("未登录", 401));
 
         var broker = HttpContext.RequestServices.AsDiContainer().GetService<IToolConfirmationBroker>();
         if (broker is null)
-            return StatusCode(StatusCodes.Status503ServiceUnavailable, ErrorResult(AgentDisabled, 503));
+            return StatusCode(503, ErrorResult(AgentDisabled, 503));
 
         if (!TryParseConfirmResult(input.Result, out var result))
-            return StatusCode(StatusCodes.Status400BadRequest,
+            return StatusCode(400,
                 ErrorResult("result 只能是 allow / deny / allowAll / allowSession", 400));
 
         // 归属校验：拿别人的 confirmationId 不能放行别人的工具调用
@@ -220,7 +208,7 @@ public class AgentController : BaseApiController
             return ownershipError;
 
         if (!broker.TryResolve(input.SessionId, input.ConfirmationId, result))
-            return StatusCode(StatusCodes.Status404NotFound,
+            return StatusCode(404,
                 ErrorResult("确认请求不存在或已过期", 404));
 
         return Ok(SuccessResult(new { resolved = true }));
@@ -232,7 +220,7 @@ public class AgentController : BaseApiController
     {
         // 全局模型校验过滤器被关闭，必须自己判空
         if (string.IsNullOrWhiteSpace(input?.Prompt))
-            return PreparedRequest.Fail(StatusCode(StatusCodes.Status400BadRequest,
+            return PreparedRequest.Fail(StatusCode(400,
                 ErrorResult("prompt 不能为空", 400)));
 
         // 前端可能显式传 "attachments": null，先归一成空集合，后面不必逐处判空
@@ -241,13 +229,13 @@ public class AgentController : BaseApiController
         // [Authorize] 已拦截匿名请求，这里只做防御性校验
         var userId = CurrentUserId;
         if (userId <= 0)
-            return PreparedRequest.Fail(StatusCode(StatusCodes.Status401Unauthorized,
+            return PreparedRequest.Fail(StatusCode(401,
                 ErrorResult("未登录", 401)));
 
         // 用 GetService 而不是构造注入：未启用时控制器仍能构造，返回 503 而非 500
         var host = HttpContext.RequestServices.AsDiContainer().GetService<IAgentHost>();
         if (host is null)
-            return PreparedRequest.Fail(StatusCode(StatusCodes.Status503ServiceUnavailable,
+            return PreparedRequest.Fail(StatusCode(503,
                 ErrorResult(AgentDisabled, 503)));
 
         if (ValidateAttachments(input) is { } attachmentError)
@@ -260,11 +248,11 @@ public class AgentController : BaseApiController
             .ConfigureAwait(false);
 
         if (resolution.Status == WebSessionStatus.NotFound)
-            return PreparedRequest.Fail(StatusCode(StatusCodes.Status404NotFound,
+            return PreparedRequest.Fail(StatusCode(404,
                 ErrorResult(SessionNotFound, 404)));
 
         if (resolution.Status == WebSessionStatus.Forbidden)
-            return PreparedRequest.Fail(StatusCode(StatusCodes.Status403Forbidden,
+            return PreparedRequest.Fail(StatusCode(403,
                 ErrorResult(SessionForbidden, 403)));
 
         return new PreparedRequest(host, resolution.SessionId, resolution.Created, null);
@@ -281,10 +269,10 @@ public class AgentController : BaseApiController
             .GetRequiredService<IOptions<LuBanAgentOptions>>().Value.Attachments;
 
         if (!options.Enabled)
-            return StatusCode(StatusCodes.Status400BadRequest, ErrorResult("附件功能未启用", 400));
+            return StatusCode(400, ErrorResult("附件功能未启用", 400));
 
         if (options.MaxCount > 0 && attachments.Count > options.MaxCount)
-            return StatusCode(StatusCodes.Status400BadRequest,
+            return StatusCode(400,
                 ErrorResult($"附件数量超过上限（{options.MaxCount}）", 400));
 
         return null;
@@ -303,9 +291,9 @@ public class AgentController : BaseApiController
         return status switch
         {
             WebSessionStatus.Ok => null,
-            WebSessionStatus.NotFound => StatusCode(StatusCodes.Status404NotFound,
+            WebSessionStatus.NotFound => StatusCode(404,
                 ErrorResult(SessionNotFound, 404)),
-            _ => StatusCode(StatusCodes.Status403Forbidden, ErrorResult(SessionForbidden, 403))
+            _ => StatusCode(403, ErrorResult(SessionForbidden, 403))
         };
     }
 

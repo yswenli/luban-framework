@@ -6,7 +6,7 @@
 
 > **一站式 .NET 10.0 企业级 API 开发框架 —— 从 ORM 到 AI Agent，开箱即用。**
 
-LuBan.Framework 是基于 ASP.NET Core 封装的企业级 API 框架，集成了企业开发中最常用的基础设施，让你把时间花在真正的业务上，而不是重复造轮子。
+LuBan.Framework 是基于 SAEA.Mvc 托管的 .NET 10 企业级 API 框架（保留 Microsoft.Extensions.* 与 Swashbuckle），集成了企业开发中最常用的基础设施，让你把时间花在真正的业务上，而不是重复造轮子。
 
 ---
 
@@ -69,7 +69,7 @@ LuBan.Framework 是基于 ASP.NET Core 封装的企业级 API 框架，集成了
 
 | 组件 | 说明 |
 |------|------|
-| **LuBan.Web.Core** | 核心 Web 框架：JWT、Swagger 分组、统一返回值、防重放、分布式锁、数据权限、在线用户、文件上传下载、健康检查、SSE 流、API 压测 |
+| **LuBan.Web.Core** | 核心 Web 框架：SAEA.Mvc 宿主、JWT、Swagger 分组与自托管 UI、统一返回值、防重放、分布式锁、数据权限、在线用户、文件上传下载、健康检查、SSE 流、API 压测 |
 | **LuBan.ApprovalFlow** | 审批流引擎：图论模型、条件网关、会签聚合、任务委派、HTTP 回调、事件驱动 |
 | **LuBan.Reporting** | 数据导出：泛型列表导出 Excel/CSV + 动态报表 + Lua 脚本转换 |
 | **LuBan.AIFlow** | AI 平台统一接入：RagFlow / Dify / Coze |
@@ -123,12 +123,14 @@ public class Program
     {
         WebApp.OnStarted += () => Logger.Info($"{WebApp.ServiceName} 已启动");
         WebApp.OnStopped += () => Logger.Info($"{WebApp.ServiceName} 已停止");
-        WebApp.RunWebHost<Startup>(args);
+        WebApp.RunWebHost(args);
     }
 }
 ```
 
-### 3. Startup 配置
+### 3. 扩展配置
+
+`WebApp.RunWebHost(args)` 会在内部创建 `SAEA.Mvc` 的 `SAEAMvcApplication`，完成配置、DI、JWT、Swagger、过滤器、静态文件与中间件装配。需要自定义启动类时可继承 `BaseStartup`：
 
 ```csharp
 public class Startup : BaseStartup
@@ -141,10 +143,10 @@ public class Startup : BaseStartup
         // 添加你的自定义服务
     }
 
-    public override void Configure(IApplicationBuilder app, IWebHostEnvironment env)
+    public override void Configure(SAEAMvcApplication app, HostEnvironment env)
     {
         base.Configure(app, env);
-        // 添加你的自定义中间件
+        // 添加自定义中间件/过滤器，例如 app.Use(...) 或 app.Filters.Add<T>()
     }
 }
 ```
@@ -177,6 +179,17 @@ public class UserController : BaseApiController
 - JWT 认证 / 防重放攻击 / 全局异常处理 / API 日志
 - Swagger 分组文档（default / admin / mobile / internal / open）
 - 数据权限过滤 / 在线用户管理
+
+### 5. SAEA.Mvc 宿主、Swagger 与已知限制
+
+- **宿主**：HTTP 宿主已从 ASP.NET Core 迁到 `SAEA.Mvc`，启动入口仍为 `WebApp.RunWebHost(args)` / `WebApp.RunWebHostAsync(args)`；不再使用 Kestrel、`WebApplication.CreateBuilder`、ASP.NET Core 中间件/端点路由。`Microsoft.Extensions.*`（DI/配置/日志/Options）保留。
+- **监听地址**：命令行 `--urls` 优先，其次 `HostingOptions.AppOptions.Urls`；支持 `;`/`,` 分隔的多个地址。
+- **SignalR 已移除**：实时推送使用 SSE（`SseStream` / `SseEventWriter` / `SseEventPump`）。
+- **Swagger 端点**：`/swagger` 为自托管 UI 页面（内嵌 Swashbuckle UI 静态资源，含分组下拉与 `/swagger/zh_CN.js` 占位脚本），`/swagger/{group}/swagger.json` 输出 OpenAPI 文档（`default`/`admin`/`mobile`/`internal`/`open`，`v1` 映射到 `default`，未知分组 404）；`/swagger-resources` 需管理员登录；`SwaggerController` 保留 `/download?documents=` 与 `/jssdk?documents=`。
+- **路由**：支持方法级绝对路由模板（以 `/` 或 `~/` 开头时覆盖类级 `Route` 前缀），并保持 LuBan 的默认谓词约定（getlist/getall 等）。
+- **中间件与日志限制**：SAEA 中间件阶段无端点元数据，在线用户/数据范围校验改为全局 Resource 过滤器；`ApiLogMiddleware` 不包装响应流，无法捕获 SSE/大文件响应正文，未经过滤器链的响应（401/静态文件/404）日志状态可能回退为当前响应状态；SSE、静态文件与直接写 `ResponseBody` 的响应不进入统一 JSON 包装。
+- **文件与上传**：文件上传使用 SAEA `IFormFile`/`IFormCollection`；宿主级请求体上限由 `HostingOptions.AppOptions.MaxRequestSize` 映射到 `MaxRequestBodySize`（无 `[RequestSizeLimit]`/`[DisableRequestSizeLimit]` 特性）；直接返回裸 `Stream`/`byte[]` 会被提前 JSON 序列化，请使用 `File(...)`/`FileStreamResult`/`FileContentResult`。
+- 更多实现细节与限制见 [LuBan.Web.Core/README.md](LuBan.Web.Core/README.md)。
 
 ---
 

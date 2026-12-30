@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/12/30 18:30:00
+*修改时间：2026/12/30 18:50:00
 *修改人： yswenli
 *版本号： net10.0
-*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
+*描述：GetStream/GetBytes 改为返回文件结果，避免 SAEA 对裸流/字节数组提前 JSON 序列化
 *
 *****************************************************************************/
 
@@ -156,10 +156,10 @@ public class FileAdminController : BaseMobileController
     /// </summary>
     /// <returns></returns>
     [HttpGet]
-    public async Task<Stream> GetStream()
+    public async Task<IActionResult> GetStream()
     {
         var ms = new MemoryStream(RandomUtil.GetBytes(1024));
-        return await Task.FromResult(ms);
+        return await Task.FromResult<IActionResult>(File(ms, "application/octet-stream", "test.bin"));
     }
 
     /// <summary>
@@ -167,9 +167,9 @@ public class FileAdminController : BaseMobileController
     /// </summary>
     /// <returns></returns>
     [HttpGet]
-    public async Task<byte[]> GetBytes()
+    public async Task<IActionResult> GetBytes()
     {
-        return await Task.FromResult(RandomUtil.GetBytes(1024));
+        return await Task.FromResult<IActionResult>(File(RandomUtil.GetBytes(1024), "application/octet-stream", "test.bin"));
     }
 
     /// <summary>
