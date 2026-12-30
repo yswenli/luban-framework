@@ -264,15 +264,18 @@ Cron 表达式为 6 段秒级格式（`秒 分 时 日 月 周`），使用 [Cro
 - 监听地址优先级：命令行 `--urls`（`;`/`,` 分隔，可多地址）> `HostingOptions.AppOptions.Urls`；`OpenUrl` 取最后一个地址。
 - **HTTPS 与证书**：`https://` 地址会在 `Start` 前通过 SAEA `UseSsl` 启用 TLS；`http://` 与 `https://` 不能混配（SAEA `UseSsl` 对所有监听端口生效，混配会在启动期抛出 `NotSupportedException`）。证书按顺序解析：1) `Kestrel:Certificates:Default:Path`（可选 `Password`，相对路径基于内容根；也支持环境变量 `Kestrel__Certificates__Default__Path` / `Kestrel__Certificates__Default__Password` 或命令行配置），配置了路径但文件缺失/无法加载时启动期抛出明确异常且不回退；2) 当前用户证书库中有效、带私钥、主题为 `CN=localhost` 的最新开发证书（可用 `dotnet dev-certs https --trust` 生成并信任，避免浏览器证书告警）；3) 都找不到时启动失败，不会静默按明文监听 `https://` 端口。当前固定 TLS 1.2：SAEA 的 TLS 1.3 对 RSA 证书的签名方案会被现代客户端拒绝，待 SAEA 修复后再开放 TLS 1.3。
 - 内容根为当前工作目录，静态目录仍为 `wwwroot` 与 `HostingOptions.AppOptions.StaticPaths`；请求体上限由 `HostingOptions.AppOptions.MaxRequestSize` 映射为 `SAEAMvcApplicationConfig.MaxRequestBodySize`（超过 `int.MaxValue` 的值会被截断到上限）。
-- DI：`StartupUtil.ConfigureServices` 与 `SAEAMvcApplication.Start()` 共用同一个 `IServiceProvider`；启动后以 `DiContainer.Instance` 暴露（请求内优先解析当前 SAEA 请求作用域服务）。移除了 `IHttpContextAccessor`，静态上下文请使用 `WebApp.HttpContext` 或 `LuBan.Web.SaeaAdapter.SaeaContext.Current`。
-- 托管服务：SAEA 不会自动运行 `IHostedService`，`ServiceHost` 在启动后手动启动、停止时逆序停止（包括 Nacos 配置初始化器）；`UseWindowsService`/`UseSystemd`/`ProcessExit` 优雅停止未自动挂接，仅保留 Ctrl+C 阻塞等待路径。
-- 中间件顺序映射：partial request -> Swagger -> `ErrorHandlingMiddleware` -> `ApiLogMiddleware` -> CORS -> 静态文件 -> SAEA 管线（JWT/路由/过滤器/动作）-> ServerInfo。
+- 宿主环境：`SAEAMvcApplicationConfig.EnvironmentName` 只由命令行 `--environment <值>`（优先级最高）与 `SAEA_ENVIRONMENT`/`DOTNET_ENVIRONMENT`/`ASPNETCORE_ENVIRONMENT` 决定，都未设置时为 `Production`；不会用 `HostingOptions:Environment`（业务环境标识）反向选择 `appsettings.{env}.json`，默认启动只加载 `appsettings.json`，显式 `--environment dev` 仍加载 `appsettings.dev.json`。`EnvironmentUtil.GetEnvironment()` 保持原优先级（含配置回退）供上传目录等业务环境使用。
+- 静态文件后台目录校验：`/admin` 登录跳转基于 SAEA 解析后的 `StaticFileResponseContext.PhysicalPath` 与规范化的 `wwwroot/admin` 目录比较（目录分隔符边界、Windows 忽略大小写），不再用原始未解码 URL 前缀判断，`/admin%2Findex.html`、`/./admin/index.html` 等编码/点路径不能绕过。
+- DI：`StartupUtil.ConfigureServices` 与 `SAEAMvcApplication.Start()` 共用同一个 `IServiceProvider`；启动后以 `DiContainer.Instance` 暴露（请求内优先解析当前 SAEA 请求作用域服务）。移除了 `IHttpContextAccessor`，静态上下文请使用 `WebApp.HttpContext` 或 `LuBan.Web.SaeaAdapter.SaeaContext.Current`。启动任一阶段失败会回滚已启动的托管服务与后台组件、停止宿主，并把全局 `DiContainer` 复位为新的未构建容器，不保留已释放的 provider。
+- 托管服务与停止：SAEA 不会自动运行 `IHostedService`，`ServiceHost` 在启动后手动启动、停止时逆序停止（包括 Nacos 配置初始化器）。`Console.CancelKeyPress`、`AppDomain.ProcessExit` 与非 Windows 平台的 POSIX `SIGTERM`/`SIGINT` 共用幂等停止流程，保证 `Stopping -> StopHostedServices -> app.Stop -> Stoped` 只执行一次并注销处理器，正常停止后同样复位全局 `DiContainer`；`UseWindowsService`/`UseSystemd` 仍未自动挂接。
+- 中间件顺序映射：partial request -> Swagger -> `ErrorHandlingMiddleware` -> `ApiLogMiddleware` -> CORS -> 静态文件 -> SAEA 管线（路由/授权/过滤器/动作）-> ServerInfo。JWT 认证在 SAEA `HttpContext.HttpHandleAsync` 中先于全部中间件与路由执行，不是位于静态文件之后。
 - 路由：支持方法级绝对模板（以 `/` 或 `~/` 开头覆盖类级 `Route` 前缀）；启用 `UseDefaultMethodConvention()` 保持 LuBan 的动词推断（GET/POST/PUT/DELETE/PATCH，含 getlist/getall 等双词动词）。`[ApiController]` 已移除，参数校验失败由全局 `InputArgsValidateActionFilterAttribute` 返回统一 `Fail` JSON。
 
 ### JSON 与结果
 
 - `WebApp.EnsureMvcJsonConfigured()` 在首次序列化前配置 `MvcJson.Options`：camelCase、DictionaryKeyPolicy=null、字符串/数字互转、忽略 null、允许尾逗号、忽略循环引用、不转义中文、不缩进、日期格式 `yyyy-MM-dd HH:mm:ss`。
 - 统一包装由 `ApiResultConvertionAttribute` 处理：`ObjectResult`（`Ok`/`StatusCode`/`BadRequest` 等）保留状态码并按旧规则包装为 `Success`；`JsonResult`/`ContentResult` 保留已有状态码；`File`/`Redirect`/`Empty` 透传。同一结果会经过类级与全局两层转换，二次转换不会重置状态码。
+- 对 SAEA `ActionInvoker` 提前序列化出的 `JsonResult`（原始对象保存在 `JsonResult.Value`），当动作声明返回类型不是显式 `JsonResult`/`IActionResult` 时会先执行 `UrlUpdateHelper.UpdateUrlsAsync(Value)` 再按 `MvcJson` 重新序列化正文，恢复 `[NewUrl]` 云存储临时 URL 刷新，并保留 `Status`/`ContentType`；显式返回 `JsonResult`/`IActionResult` 时不改写调用方结果。
 - 异常由全局 `ApiLogAttribute` 异常过滤器处理：会先解包 SAEA 的 `AggregateException`/`TargetInvocationException`；`FriendlyException` 返回对应 HTTP 状态与 `Fail` JSON，`JsonException`/`BadHttpRequestException` 返回 400，其余返回 500 固定文案；响应已开始时不再写出。`ErrorHandlingMiddleware` 对管线上层异常提供同样的分类兜底。
 - 已知限制：SAEA 会把非 `IActionResult` 的普通/`Stream`/`byte[]` 返回值提前序列化为 `JsonResult`，因此控制器应返回 `Result` 或显式结果类型；需要返回二进制请使用 `File(...)`/`FileStreamResult`/`FileContentResult`。
 
@@ -280,20 +283,23 @@ Cron 表达式为 6 段秒级格式（`秒 分 时 日 月 周`），使用 [Cro
 
 - 保留 `Swashbuckle.AspNetCore`（其包自身声明 `Microsoft.AspNetCore.App` 框架引用，项目 csproj 显式保留同一框架引用；实测仅依赖传递引入编译仍成功但不减少版本警告，故保留显式声明）用于生成 OpenAPI 文档；已移除 `Swashbuckle.AspNetCore.Newtonsoft`（`AddSwaggerGenNewtonsoftSupport` 不再调用，JSON 走 STJ）以及旧 `Microsoft.AspNetCore.Authentication.JwtBearer` / `Microsoft.AspNetCore.OpenApi` / `Microsoft.AspNetCore.Mvc.NewtonsoftJson` / `nacos-sdk-csharp.AspNetCore` 包。另外 `LuBan.Common` 依赖的 `UAParser.Core 4.0.7` 也声明了 `Microsoft.AspNetCore.App` 框架引用，因此引用 `LuBan.Common` 的项目仍会传递获得该框架引用（未使用 ASP.NET Core 宿主或 MVC 运行时）。`SaeaApiDescriptionProvider` 将 SAEA 的 `ApiMetadataProvider` 适配为 Swashbuckle 所需元数据，原有 `Swagger/*` 过滤器、XML 注释、分组、安全定义保持工作。
 - UI 不使用 ASP.NET Core 的 `UseSwaggerUI` 中间件，而是由 SAEA 中间件直接输出自定义 HTML 与 Swashbuckle UI 内嵌资源（自动解压 gzip）；`/swagger/zh_CN.js` 为 200 占位脚本。内联初始化脚本中的 `"urls.primaryName"` 使用带引号的合法 JS 对象键，分组名与标题经 JSON 序列化转义；HTTP/HTTPS 下均可用（如 `https://localhost:7000/swagger`，开发证书未信任时需先在浏览器信任或放行）。
-- `/swagger/{group}/swagger.json` 支持 `default`/`admin`/`mobile`/`internal`/`open`，`v1` 映射到 `default`，未知分组返回 404；`/swagger-resources` 需要超级管理员登录；`/download`、`/jssdk` 由 `SwaggerController` 提供。
+- `/swagger/{group}/swagger.json` 支持 `default`/`admin`/`mobile`/`internal`/`open`，`v1` 映射到 `default`，未知分组返回 404；`/swagger-resources` 需要超级管理员登录；`/download`、`/jssdk` 由 `SwaggerController` 提供。文档生成异常只记录完整异常日志，对外返回通用 500 文本，不回显异常消息。
 
 ### 中间件、认证与日志限制
 
 - SAEA 中间件执行时尚未路由，`HttpContext` 无端点元数据：`OnlineUserMiddleware` 与 `LuBanOrmMiddleware` 改为全局 Resource 过滤器，保留 `AllowAnonymous`/`IgnoreDataScopePermission` 语义。
-- `ApiLogMiddleware` 不包装响应流，无法读取 SAEA 内部 `PipelineResult` 或捕获 SSE/大文件正文：请求体日志按文本读取（multipart/二进制仅记元信息）；响应状态/日志文本由 `ApiResultConvertionAttribute` 写入 `HttpContext.Items`；未经过过滤链的响应（401、静态文件、404）日志状态回退为当前响应状态；SSE/直接写 `ResponseBody` 记录 `[stream]` 或无正文。
+- `ApiLogMiddleware` 在 `await next` 后优先读取 SAEA `HttpContext.FinalResult` 记录最终状态码与响应摘要，覆盖正常动作结果、401/403/404/405/400、异常过滤器产出的 4xx/5xx 及静态文件重定向等场景；`FinalResult` 为空（中间件自行短路或外层未捕获异常）时回退 `HttpContext.Items` 标记与 `Response.Status`，最外层未捕获异常在中间件 `finally` 阶段仍可能回退为当前状态 200，由外层 `ErrorHandlingMiddleware` 错误日志兜底。响应暂不包装响应流：SSE/直接写 `ResponseBody` 记 `[stream]`，`FileStreamResult`/`FileContentResult`/`FileResult`/`BigDataResult`/`DataResult` 记文件名/长度或 `[file]`，不读取大正文到日志。
+- `ApiLogMiddleware` 将请求体读取延后到 `await next` 之后且仅在非 `[NoApiLog]` 分支执行，`[NoApiLog]` 动作不会读取/缓冲请求体；普通请求按文本读取后复位流位置（multipart/二进制仅记元信息）。若 `[NoApiLog]` 请求在动作前被授权/资源过滤器短路，标记尚未写入时仍可能记录该次拒绝日志。
+- 日志记录包含完整请求头与请求正文（含登录口令、Bearer Token），属于既有安全债务，尚未做脱敏。
 - JWT：`ConfigureJwtBearer` 通过 SAEA `UseJwtBearer` 配置；`base64:` 前缀的密钥会剥离前缀后作为 UTF-8 明文交给 SAEA，与 `JwtEncryption` 互认；时钟偏差 30 秒；未认证 401 JSON、已认证但用户不存在/禁用 403 JSON 由 `AuthorizationResultHandler` 返回。
 - Cookie 登录 `WebLoginAuth` 通过适配层 `GetCookie/AppendCookie/DeleteCookie` 实现；`SignatureAuthentication*` 仅保留选项/上下文骨架，仓库内没有原 `SignatureAuthenticationHandler` 实现。
 
 ### 文件/上传/SSE
 
-- 上传使用 SAEA `IFormFile`/`IFormCollection`/`IFormFileCollection`；`UploadFileUtil` 与文件导出/下载功能保持。`FileStreamResult` 构造时读取并关闭传入流，支持 Range 与 `Content-Disposition`；下载大文件时注意内存占用。
+- 上传使用 SAEA `IFormFile`/`IFormCollection`/`IFormFileCollection`；`UploadFileUtil` 与文件导出/下载功能保持。`FileStreamResult` 构造时读取并关闭传入流，支持 Range 与 `Content-Disposition`；下载大文件时注意内存占用，`PhysicalFile` 还受 `IsStaticsCached` 影响可能进入静态资源缓存。
 - 复杂 `[FromForm]` 模型绑定只填充标量字段，不自动写入模型中的 `IFormFile`/`List<IFormFile>` 属性；这类模型需从 `HttpContext.Form.Files` 懒读取（可参考示例项目 `WebApplication1` 的 `EMailInput.Files`）。
-- 没有 `[RequestSizeLimit]`/`[DisableRequestSizeLimit]` 对应特性，使用宿主级 `MaxRequestBodySize`；`SseStream`/`SseEventWriter` 直接写入 SAEA `ResponseBody`/`Response.Headers`，支持取消与心跳。
+- 没有 `[RequestSizeLimit]`/`[DisableRequestSizeLimit]` 对应特性，使用宿主级 `MaxRequestBodySize`；`SseStream`/`SseEventWriter` 直接写入 SAEA `ResponseBody`/`Response.Headers`，支持取消与心跳。SAEA 当前不实现 chunked/无长度长连接语义，因此 SSE 不再声明 `Connection: keep-alive`（由底座按连接策略填写 `close` 或省略），保留 `Cache-Control: no-cache` 与 `X-Accel-Buffering: no`。
+- 尚未处理的已知审计遗留项：大文件 `FileStreamResult`/`PhysicalFile` 整文件入内存与静态缓存；请求上下文复用与 `AsyncLocal` 静态上下文在后台任务中的串味风险；模型绑定/路由兼容性缺口（`Guid`/`DateTimeOffset`/`TimeSpan` 等简单类型、`ValueTask` 返回值、jQuery `a[]` 数组查询、`[FromBody]` 简单类型原始 JSON）；NuGet 打包（`LuBan.Web.SaeaAdapter` 无版本且 `IsPackable=false`、跨仓库 `SAEA.Mvc` 引用）及 `LuBan.Common` 传递的 `UAParser.Core` 框架引用；以及既有非迁移问题（`ExtraFileController.Download` 可读内容根任意文件、`IPWhiteListFilterAttribute` 空名单短路、`OnlineUser`/`AraData` 等）。
 
 ---
 

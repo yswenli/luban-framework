@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/12/30 18:50:00
+*修改时间：2026/12/31 12:00:00
 *修改人： yswenli
 *版本号： v2026.12.29.2
-*描述：统一结果转换保留 ContentResult/JsonResult 已有状态码，避免二次包装重置为 200
+*描述：JsonResult 分支对对象结果执行 UrlUpdateHelper 刷新并重新序列化，保留状态码与内容类型
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.AspNetCore;
@@ -107,8 +107,18 @@ public static class ApiResultConvertion
         {
             jsonResult.ContentType = "application/json; charset=utf-8";
             // 保留已有状态码：StatusCode/BadRequest 等转换后的 JsonResult 不能被二次包装重置为 200
+            var isExplicitResultType = declaredReturnType == typeof(JsonResult) || IsActionResultReturnType(declaredReturnType);
 
-            if (declaredReturnType == typeof(JsonResult) || IsActionResultReturnType(declaredReturnType))
+            // ActionInvoker 会把普通对象/Result 返回值提前序列化为 JsonResult 并保留原始 Value；
+            // 显式返回 JsonResult/IActionResult 时保持调用方结果语义，不刷新其值
+            if (!isExplicitResultType && jsonResult.Value != null)
+            {
+                await UrlUpdateHelper.UpdateUrlsAsync(jsonResult.Value);
+                var encoding = jsonResult.ContentEncoding ?? Encoding.UTF8;
+                jsonResult.Content = encoding.GetBytes(MvcJson.Serialize(jsonResult.Value));
+            }
+
+            if (isExplicitResultType)
             {
                 result = jsonResult;
             }
@@ -131,7 +141,11 @@ public static class ApiResultConvertion
                 else
                 {
                     var raw = ParseJsonValue(json);
-                    result = new JsonResult(new Success(raw));
+                    result = new JsonResult(new Success(raw))
+                    {
+                        Status = jsonResult.Status,
+                        ContentType = jsonResult.ContentType
+                    };
                 }
             }
         }

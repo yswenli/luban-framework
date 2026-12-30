@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/12/30 18:30:00
+*修改时间：2026/12/31 12:00:00
 *修改人： yswenli
 *版本号： v2026.12.29.2
-*描述：迁移到 SAEA.Mvc 响应体流与请求上下文中止
+*描述：不再声明 Connection: keep-alive，避免无长度/非分块响应与实际连接关闭不一致
 *
 *****************************************************************************/
 
@@ -60,7 +60,6 @@ public sealed class SseEventWriter
     {
         _response.ContentType = "text/event-stream; charset=utf-8";
         _response.Headers["Cache-Control"] = "no-cache";
-        _response.Headers["Connection"] = "keep-alive";
         _response.Headers["X-Accel-Buffering"] = "no";
         await Body.FlushAsync(ct).ConfigureAwait(false);
     }

@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/12/31 10:00:00
+*修改时间：2026/12/31 12:00:00
 *修改人： yswenli
 *版本号： v2026.12.29.2
-*描述：恢复 https:// 地址的 TLS 监听：解析证书并在 Start 前启用 UseSsl（固定 TLS 1.2），拒绝 http/https 混配
+*描述：宿主环境选择只认显式参数与环境变量，启动失败回滚并清理全局容器，增加 ProcessExit/POSIX 优雅停止
 *
 *****************************************************************************/
 using LuBan.Web.Core.Utils;
@@ -32,6 +32,7 @@ using LuBan.Web.SaeaAdapter;
 
 using Microsoft.Extensions.Options;
 
+using System.Runtime.InteropServices;
 using System.Security.Authentication;
 
 namespace LuBan.Web.Core;
@@ -108,7 +109,17 @@ internal static class ServiceHost
         }
     }
 
-    static void Started(string[] args)
+    /// <summary>
+    /// Started 阶段已启动的后台组件状态，供启动失败回滚时按实际启动情况清理
+    /// </summary>
+    sealed class StartedState
+    {
+        public bool LoggerCollectorStarted;
+        public bool BackgroundJobStarted;
+        public bool FlowEngineStarted;
+    }
+
+    static void Started(string[] args, StartedState state)
     {
         ConsoleUtil.WriteNewLine();
         if (HostingOptions.EnableVideoThumbnail == true && VideoUtil.FFmpegPath.IsNullOrEmpty())
@@ -116,6 +127,7 @@ internal static class ServiceHost
             var videoConfigErrorMsg = "视频缩略图功能未能启用，请配置启动参数 --ffmpeg {ffmpeg完整地址}";
             Logger.Error(videoConfigErrorMsg);
         }
+        state.LoggerCollectorStarted = true;
         LoggerCollector.Instance.Start();
         ArgumentException.ThrowIfNullOrWhiteSpace(OpenUrl, "OpenUrl");
         ProcessUtil.Navigate($"{OpenUrl.TrimEnd('/')}{HostingOptions.AppOptions.StartPath}");
@@ -123,12 +135,14 @@ internal static class ServiceHost
         OnStarted?.Invoke();
         if (HostingOptions.EnableBackgroundJob)
         {
+            state.BackgroundJobStarted = true;
             JobServiceLoader.Init(HostingOptions.BackgroundJobNames);
             JobServiceLoader.Start();
             Logger.Info($"{_serviceName} Jobs 服务已启动", ConsoleColor.Green);
         }
         if (ApprovalFlowOptions.Default.AutoApproval == true)
         {
+            state.FlowEngineStarted = true;
             FlowEngine.Instance.Start();
             Logger.Info("ApprovalFlowEngine 已启动", ConsoleColor.Green);
         }
@@ -181,9 +195,8 @@ internal static class ServiceHost
         var hostingOptions = HostingOptions.Default;
         var appOptions = hostingOptions.AppOptions ?? throw new InvalidOperationException("配置文件中缺少HostingOptions:AppOptions配置");
         var contentRoot = Directory.GetCurrentDirectory();
-        var environmentName = EnvironmentUtil.GetEnvironment();
-        if (string.IsNullOrWhiteSpace(environmentName))
-            environmentName = hostingOptions.Environment ?? string.Empty;
+        // 宿主环境只认 --environment 与环境变量；HostingOptions.Environment 仅作业务环境标识，不能用来选择 appsettings 覆盖文件
+        var environmentName = EnvironmentUtil.GetHostEnvironment(args);
 
         var maxRequestBodySize = appOptions.MaxRequestSize <= 0
             ? 20 * 1024 * 1024
@@ -270,36 +283,74 @@ internal static class ServiceHost
     /// <returns>已启动的托管服务清单</returns>
     static List<IHostedService> StartHost(SAEAMvcApplication app, string[] args)
     {
-        app.Start();
-
-        var provider = app.ServiceProvider;
-        new DiContainer(new RequestAwareServiceProvider(provider)).UseAsGlobal();
-
-        var loggerFactory = provider.GetRequiredService<ILoggerFactory>();
-        Logger.SetLogger(loggerFactory);
-        Logger.SetSerializer(LuBan.Logging.LuBanLoggingServiceExtensions.CreateLuBanSerializer());
-        var loggingOptions = provider.GetService<IOptions<LuBan.Logging.Configuration.LuBanLoggingOptions>>()?.Value;
-        if (loggingOptions != null)
-            Logger.EnableConsoleOutput = loggingOptions.EnableConsole;
-
         var hostedServices = new List<IHostedService>();
+        var startedState = new StartedState();
         try
         {
+            app.Start();
+
+            var provider = app.ServiceProvider;
+            new DiContainer(new RequestAwareServiceProvider(provider)).UseAsGlobal();
+
+            var loggerFactory = provider.GetRequiredService<ILoggerFactory>();
+            Logger.SetLogger(loggerFactory);
+            Logger.SetSerializer(LuBan.Logging.LuBanLoggingServiceExtensions.CreateLuBanSerializer());
+            var loggingOptions = provider.GetService<IOptions<LuBan.Logging.Configuration.LuBanLoggingOptions>>()?.Value;
+            if (loggingOptions != null)
+                Logger.EnableConsoleOutput = loggingOptions.EnableConsole;
+
             foreach (var hostedService in provider.GetServices<IHostedService>())
             {
                 hostedService.StartAsync(CancellationToken.None).GetAwaiter().GetResult();
                 hostedServices.Add(hostedService);
             }
+
+            Started(args, startedState);
+            return hostedServices;
         }
         catch
         {
+            // 任何启动阶段失败都按已启动范围逆序回滚，避免遗留监听端口、后台线程与已释放的全局容器
+            RollbackStartedComponents(startedState);
             StopHostedServices(hostedServices);
-            try { app.Stop(); } catch { }
+            try { app.Stop(); } catch (Exception ex) { Logger.Warn("停止SAEA.Mvc宿主失败", ex); }
+            ResetGlobalDiContainer();
             throw;
         }
+    }
 
-        Started(args);
-        return hostedServices;
+    /// <summary>
+    /// 回滚 Started 中已启动的后台组件
+    /// </summary>
+    /// <param name="state">已启动组件状态</param>
+    static void RollbackStartedComponents(StartedState state)
+    {
+        if (state.FlowEngineStarted)
+        {
+            try { FlowEngine.Instance.Stop(); } catch (Exception ex) { Logger.Warn("回滚停止 ApprovalFlowEngine 失败", ex); }
+        }
+        if (state.BackgroundJobStarted)
+        {
+            try { JobServiceLoader.Stop(); } catch (Exception ex) { Logger.Warn("回滚停止后台任务失败", ex); }
+        }
+        if (state.LoggerCollectorStarted)
+        {
+            try { LoggerCollector.Instance.Stop(); } catch (Exception ex) { Logger.Warn("回滚停止日志收集器失败", ex); }
+        }
+    }
+
+    /// <summary>
+    /// 把全局 DiContainer 复位为新的未构建容器，避免宿主停止后仍指向已释放的 provider
+    /// </summary>
+    static void ResetGlobalDiContainer()
+    {
+        try
+        {
+            new DiContainer().UseAsGlobal();
+        }
+        catch
+        {
+        }
     }
 
     /// <summary>
@@ -323,6 +374,92 @@ internal static class ServiceHost
     }
 
     /// <summary>
+    /// 运行中的宿主停止状态，保证 Stopping -> StopHostedServices -> app.Stop -> Stoped 只执行一次
+    /// </summary>
+    sealed class RunningHost
+    {
+        readonly SAEAMvcApplication _app;
+        readonly List<IHostedService> _hostedServices;
+        int _stopped;
+
+        public RunningHost(SAEAMvcApplication app, List<IHostedService> hostedServices)
+        {
+            _app = app;
+            _hostedServices = hostedServices;
+        }
+
+        public void StopOnce()
+        {
+            if (Interlocked.Exchange(ref _stopped, 1) != 0)
+                return;
+
+            try
+            {
+                try { Stopping(); } catch (Exception ex) { Logger.Warn("执行停止事件失败", ex); }
+                try { StopHostedServices(_hostedServices); } catch (Exception ex) { Logger.Warn("停止托管服务失败", ex); }
+                try { _app.Stop(); } catch (Exception ex) { Logger.Warn("停止SAEA.Mvc宿主失败", ex); }
+                try { Stoped(); } catch (Exception ex) { Logger.Warn("执行停止后事件失败", ex); }
+            }
+            finally
+            {
+                ResetGlobalDiContainer();
+            }
+        }
+    }
+
+    /// <summary>
+    /// 优雅停止信号统一注册：Console.CancelKeyPress、AppDomain.ProcessExit 与非 Windows POSIX SIGTERM/SIGINT
+    /// </summary>
+    sealed class ShutdownCoordinator : IDisposable
+    {
+        readonly TaskCompletionSource<bool> _stopSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        readonly ConsoleCancelEventHandler _cancelHandler;
+        readonly EventHandler _processExitHandler;
+        PosixSignalRegistration? _sigTermRegistration;
+        PosixSignalRegistration? _sigIntRegistration;
+        int _disposed;
+
+        public ShutdownCoordinator()
+        {
+            _cancelHandler = (s, e) =>
+            {
+                e.Cancel = true;
+                _stopSignal.TrySetResult(true);
+            };
+            _processExitHandler = (s, e) => _stopSignal.TrySetResult(true);
+
+            Console.CancelKeyPress += _cancelHandler;
+            AppDomain.CurrentDomain.ProcessExit += _processExitHandler;
+
+            if (!OperatingSystem.IsWindows())
+            {
+                _sigTermRegistration = PosixSignalRegistration.Create(PosixSignal.SIGTERM, OnPosixSignal);
+                _sigIntRegistration = PosixSignalRegistration.Create(PosixSignal.SIGINT, OnPosixSignal);
+            }
+        }
+
+        void OnPosixSignal(PosixSignalContext context)
+        {
+            context.Cancel = true;
+            _stopSignal.TrySetResult(true);
+        }
+
+        public Task WaitAsync() => _stopSignal.Task;
+
+        public void Wait() => _stopSignal.Task.GetAwaiter().GetResult();
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+                return;
+            Console.CancelKeyPress -= _cancelHandler;
+            AppDomain.CurrentDomain.ProcessExit -= _processExitHandler;
+            _sigTermRegistration?.Dispose();
+            _sigIntRegistration?.Dispose();
+        }
+    }
+
+    /// <summary>
     /// 创建 SAEA.Mvc 服务宿主并阻塞运行
     /// </summary>
     /// <param name="args"></param>
@@ -332,24 +469,16 @@ internal static class ServiceHost
         _ = onStartuped;
         var app = CreateWebApplication(args);
         var hostedServices = StartHost(app, args);
-        using var wait = new ManualResetEventSlim(false);
-        ConsoleCancelEventHandler cancelHandler = (s, e) =>
-        {
-            e.Cancel = true;
-            wait.Set();
-        };
-        Console.CancelKeyPress += cancelHandler;
+        var runningHost = new RunningHost(app, hostedServices);
+        var shutdown = new ShutdownCoordinator();
         try
         {
-            wait.Wait();
+            shutdown.Wait();
         }
         finally
         {
-            Console.CancelKeyPress -= cancelHandler;
-            Stopping();
-            StopHostedServices(hostedServices);
-            try { app.Stop(); } catch (Exception ex) { Logger.Warn("停止SAEA.Mvc宿主失败", ex); }
-            Stoped();
+            shutdown.Dispose();
+            runningHost.StopOnce();
         }
     }
 
@@ -364,24 +493,16 @@ internal static class ServiceHost
         _ = onStartuped;
         var app = CreateWebApplication(args);
         var hostedServices = StartHost(app, args);
-        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        ConsoleCancelEventHandler cancelHandler = (s, e) =>
-        {
-            e.Cancel = true;
-            tcs.TrySetResult(true);
-        };
-        Console.CancelKeyPress += cancelHandler;
+        var runningHost = new RunningHost(app, hostedServices);
+        var shutdown = new ShutdownCoordinator();
         try
         {
-            await tcs.Task.ConfigureAwait(false);
+            await shutdown.WaitAsync().ConfigureAwait(false);
         }
         finally
         {
-            Console.CancelKeyPress -= cancelHandler;
-            Stopping();
-            StopHostedServices(hostedServices);
-            try { app.Stop(); } catch (Exception ex) { Logger.Warn("停止SAEA.Mvc宿主失败", ex); }
-            Stoped();
+            shutdown.Dispose();
+            runningHost.StopOnce();
         }
     }
 

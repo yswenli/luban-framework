@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/12/30 18:30:00
+*修改时间：2026/12/31 12:00:00
 *修改人： yswenli
 *版本号： v2026.12.29.2
-*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
+*描述：不再声明 Connection: keep-alive，避免无长度/非分块响应与实际连接关闭不一致
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.AspNetCore;
@@ -90,7 +90,6 @@ public class SseStream : IDisposable
             // 设置SSE所需的响应头
             _response.ContentType = "text/event-stream";
             _response.Headers["Cache-Control"] = "no-cache";
-            _response.Headers["Connection"] = "keep-alive";
             _response.Headers["X-Accel-Buffering"] = "no";
 
             // 如果流支持 Seek，重置到起始位置

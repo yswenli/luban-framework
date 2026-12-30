@@ -21,10 +21,10 @@
 *
 *=====================================================================
 *修改标记
-*修改时间：2026/12/31 10:00:00
+*修改时间：2026/12/31 12:00:00
 *修改人： yswenli
 *版本号： v2026.12.29.2
-*描述：修复 Swagger UI 内联脚本中带点的对象键未加引号导致的语法错误，并安全序列化分组名与标题
+*描述：Swagger 文档生成异常对外只返回通用 500，详细异常只写入日志
 *
 *****************************************************************************/
 using System.IO.Compression;
@@ -187,8 +187,8 @@ public static class SwaggerMiddlewareExtentions
             }
             catch (Exception ex)
             {
-                Logger.Warn("Swagger 文档生成失败", ex);
-                await WriteTextAsync(context, "Swagger 文档生成失败: " + ex.Message, "text/plain; charset=utf-8", 500);
+                Logger.Error($"Swagger 文档生成失败, group:{group}", ex);
+                await WriteTextAsync(context, "Swagger 文档生成失败", "text/plain; charset=utf-8", 500);
             }
         }
 

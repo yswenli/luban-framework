@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/12/30 18:30:00
+*修改时间：2026/12/31 12:00:00
 *修改人： yswenli
 *版本号： v2026.12.29.2
-*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
+*描述：后台静态资源登录校验改为按解析后的物理路径判断，修复编码与点路径绕过
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.AspNetCore.Extentions;
@@ -47,20 +47,35 @@ public static class StaticFileMiddlewareExtention
         {
             // 根目录指向默认wwwroot目录，并校验需要登录后的文件访问
             var webRoot = string.IsNullOrEmpty(env.WebRootPath) ? Path.Combine(env.ContentRootPath, "wwwroot") : env.WebRootPath;
+            var adminRoot = Path.GetFullPath(Path.Combine(webRoot, "admin"));
+            var pathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            var adminRootWithSeparator = adminRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
             app.UseStaticFiles(options =>
             {
                 options.PhysicalPath = webRoot;
                 options.RequestPath = "/";
                 options.OnPrepareResponse = c =>
                 {
-                    var path = LuBan.Web.SaeaAdapter.SaeaContext.GetRequestPath(c.HttpContext);
-                    if (string.IsNullOrEmpty(path)) return;
-                    if (path.StartsWith("/admin/", StringComparison.OrdinalIgnoreCase) && !path.StartsWith("/admin/#/login", StringComparison.OrdinalIgnoreCase))
+                    // 请求路径未解码、未归一化，可能与 StaticFileMiddleware 解析出的文件不一致；
+                    // 以实际解析出的物理路径判断是否位于 wwwroot/admin 下，避免 %2F、/./ 等路径绕过。
+                    var physicalPath = c.PhysicalPath;
+                    if (string.IsNullOrEmpty(physicalPath)) return;
+
+                    string fullPath;
+                    try
                     {
-                        if (SessionUser.UserId < 1 || SessionUser.CurrentUser == null || SessionUser.CurrentUser.Status != EnumEnableStatus.Enable)
-                        {
-                            c.Result = new RedirectResult("/admin/#/login");
-                        }
+                        fullPath = Path.GetFullPath(physicalPath);
+                    }
+                    catch
+                    {
+                        return;
+                    }
+
+                    var isAdminPath = fullPath.Equals(adminRoot, pathComparison)
+                        || fullPath.StartsWith(adminRootWithSeparator, pathComparison);
+                    if (isAdminPath && (SessionUser.UserId < 1 || SessionUser.CurrentUser == null || SessionUser.CurrentUser.Status != EnumEnableStatus.Enable))
+                    {
+                        c.Result = new RedirectResult("/admin/#/login");
                     }
                 };
             });
