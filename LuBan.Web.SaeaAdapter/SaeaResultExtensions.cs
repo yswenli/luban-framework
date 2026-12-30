@@ -1,0 +1,172 @@
+/****************************************************************************
+  _           ____                ______                     __          __        _
+ | |         |  _ \              |  ____|                    \ \        / /       | |
+ | |    _   _| |_) | __ _ _ __   | |__ _ __ __ _ _ __ ___   __\ \  /\  / /__  _ __| | __
+ | |   | | | |  _ < / _` | '_ \  |  __| '__/ _` | '_ ` _ \ / _ \ \/  \/ / _ \| '__| |/ /
+ | |___| |_| | |_) | (_| | | | |_| |  | | | (_| | | | | | |  __/\  /\  / (_) | |  |   <
+ |______\__,_|____/ \__,_|_| |_(_)_|  |_|  \__,_|_| |_| |_|\___| \/  \/ \___/|_|  |_|\_\
+*Copyright @ yswenli All Rights Reserved.
+*CLR版本： .net10.0
+*机器名称：WALLE
+*公司名称：yswenli
+*命名空间：LuBan.Web.SaeaAdapter
+*文件名： SaeaResultExtensions
+*版本号： V1.0.0.0
+*唯一标识：e2426644-2c7c-441f-82e5-ef5270c52d1e
+*当前的用户域：WALLE
+*创建人： yswenli
+*电子邮箱：yswenli@outlook.com
+*创建时间：2026/12/30 12:00:00
+*描述：SAEA.Mvc 下载与导出结果扩展方法。
+*
+*=================================================
+*修改标记
+*修改时间：2026/12/30 12:00:00
+*修改人： yswenli
+*版本号： V1.0.0.0
+*描述：新增，迁移文件流下载、文本导出、DataTable/模型导出与 MapPath。
+*
+*****************************************************************************/
+namespace LuBan.Web.SaeaAdapter;
+
+/// <summary>
+/// SAEA.Mvc 下载与导出结果扩展方法。
+/// </summary>
+public static class SaeaResultExtensions
+{
+    /// <summary>
+    /// 以流内容创建下载结果，流为 null 时返回空结果
+    /// </summary>
+    /// <param name="stream">文件内容流；由结果读取后关闭</param>
+    /// <param name="fileName">下载文件名</param>
+    /// <returns>文件流结果；流为 null 时为空结果</returns>
+    public static ActionResult Download(this Stream? stream, string fileName)
+    {
+        if (stream == null) return EmptyResult.Default;
+
+        return new FileStreamResult(stream, FileTypeUtil.GetHttpContentType(fileName), fileName);
+    }
+
+    /// <summary>
+    /// 以物理文件创建文件结果，不写下载文件名
+    /// </summary>
+    /// <param name="filePath">文件全路径</param>
+    /// <returns>文件流结果；文件不存在时为空结果</returns>
+    public static ActionResult Download(this string filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) return EmptyResult.Default;
+
+        try
+        {
+            var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+
+            return new FileStreamResult(stream, FileTypeUtil.GetHttpContentType(filePath));
+        }
+        catch (IOException)
+        {
+            return EmptyResult.Default;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return EmptyResult.Default;
+        }
+    }
+
+    /// <summary>
+    /// 以文本内容创建下载结果
+    /// </summary>
+    /// <param name="txt">文本内容</param>
+    /// <param name="fileName">下载文件名</param>
+    /// <returns>文件流结果；文本为 null 时为空结果</returns>
+    public static ActionResult Download(this string? txt, string fileName)
+    {
+        if (txt == null) return EmptyResult.Default;
+
+        try
+        {
+            var ms = new MemoryStream(Encoding.UTF8.GetBytes(txt));
+
+            return ms.Download(fileName);
+        }
+        catch
+        {
+            return EmptyResult.Default;
+        }
+    }
+
+    /// <summary>
+    /// 以 CSV 文本创建下载结果，内容为空时返回空结果
+    /// </summary>
+    /// <param name="csvStr">CSV 文本内容</param>
+    /// <param name="fileName">下载文件名</param>
+    /// <returns>文件流结果；内容为空时为空结果</returns>
+    public static ActionResult ExportCsvTextFile(this string csvStr, string fileName)
+    {
+        if (string.IsNullOrEmpty(csvStr)) return EmptyResult.Default;
+
+        var ms = new MemoryStream(Encoding.UTF8.GetBytes(csvStr));
+
+        return ms.Download(fileName);
+    }
+
+    /// <summary>
+    /// 导出 DataTable 为 CSV 或 Excel 下载结果
+    /// </summary>
+    /// <param name="env">宿主环境</param>
+    /// <param name="data">待导出数据</param>
+    /// <param name="fileName">下载文件名，扩展名为 .xls 时导出 Excel，否则导出 CSV</param>
+    /// <param name="columnNameList">自定义列名集合</param>
+    /// <param name="splitStr">CSV 分隔符</param>
+    /// <returns>文件流结果；数据为空时为空结果</returns>
+    public static ActionResult ExportFile(this HostEnvironment env, DataTable data, string fileName, IEnumerable<string>? columnNameList = null, string splitStr = ",")
+    {
+        if (env == null) throw new ArgumentNullException(nameof(env));
+
+        if (data == null || data.Rows == null || data.Rows.Count == 0) return EmptyResult.Default;
+
+        if (!fileName.ContainsExtensionName(".xls"))
+            return CsvUtil.ExportFromDataTable(data, splitStr, columnNameList).Download(fileName);
+
+        return ExcelUtil.ExportStreamFromDataTable(data, fileName, columnNameList: columnNameList).Download(fileName);
+    }
+
+    /// <summary>
+    /// 导出模型集合为 CSV 或 Excel 下载结果
+    /// </summary>
+    /// <typeparam name="T">模型类型</typeparam>
+    /// <param name="env">宿主环境</param>
+    /// <param name="data">待导出模型集合</param>
+    /// <param name="fileName">下载文件名，扩展名为 .xls 时导出 Excel，否则导出 CSV</param>
+    /// <param name="columnNameList">自定义列名集合</param>
+    /// <param name="splitStr">CSV 分隔符</param>
+    /// <param name="namePairs">自定义部分列名映射</param>
+    /// <returns>文件流结果；数据为空时为空结果</returns>
+    public static ActionResult ExportFile<T>(this HostEnvironment env, IEnumerable<T> data, string fileName, IEnumerable<string>? columnNameList = null, string splitStr = ",", IEnumerable<NamePair>? namePairs = null) where T : class, new()
+    {
+        if (env == null) throw new ArgumentNullException(nameof(env));
+
+        if (data == null || !data.Any()) return EmptyResult.Default;
+
+        if (!fileName.ContainsExtensionName(".xls"))
+            return CsvUtil.ExportStreamFromModels(data, splitStr, columnNameList, namePairs).Download(fileName);
+
+        return ExcelUtil.ExportStreamFromModels(data, fileName, columnNameList: columnNameList, namePairs: namePairs).Download(fileName);
+    }
+
+    /// <summary>
+    /// 把资源相对路径映射为物理路径，优先 Web 根目录，缺失时回退内容根目录
+    /// </summary>
+    /// <param name="env">宿主环境</param>
+    /// <param name="resource">资源相对路径</param>
+    /// <returns>物理路径</returns>
+    public static string MapPath(this HostEnvironment env, string resource)
+    {
+        if (env == null) throw new ArgumentNullException(nameof(env));
+
+        var path = env.WebRootPath;
+
+        if (string.IsNullOrEmpty(path)) path = env.ContentRootPath;
+
+        return Path.Combine(path ?? string.Empty, resource);
+    }
+}
