@@ -21,10 +21,10 @@
 *
 *=====================================================================
 *修改标记
-*修改时间：2026/12/31 12:00:00
+*修改时间：2026/12/31 14:00:00
 *修改人： yswenli
 *版本号： v2026.12.29.2
-*描述：Swagger 文档生成异常对外只返回通用 500，详细异常只写入日志
+*描述：适配 SaeaContext 迁移到 LuBan.Web.Core.Utils 并移除独立适配层项目引用
 *
 *****************************************************************************/
 using System.IO.Compression;
@@ -102,7 +102,7 @@ public static class SwaggerMiddlewareExtentions
         /// <returns>已接管返回 true</returns>
         public static async Task<bool> TryHandleAsync(SAEA.MVC.Hosting.HttpContext context)
         {
-            var path = LuBan.Web.SaeaAdapter.SaeaContext.GetRequestPath(context);
+            var path = SaeaContext.GetRequestPath(context);
             if (path != "/swagger" && !path.StartsWith("/swagger/", StringComparison.OrdinalIgnoreCase))
                 return false;
 
@@ -171,7 +171,7 @@ public static class SwaggerMiddlewareExtentions
                 }
 
                 // 保持旧 UseSwagger PreSerializeFilters 的前缀服务器行为
-                var prefix = LuBan.Web.SaeaAdapter.SaeaContext.GetHeader(context, "X-Forwarded-Prefix") ?? string.Empty;
+                var prefix = SaeaContext.GetHeader(context, "X-Forwarded-Prefix") ?? string.Empty;
                 document.Servers ??= new List<OpenApiServer>();
                 document.Servers.Clear();
                 document.Servers.Add(new OpenApiServer { Url = "/" + prefix.Trim('/') });
@@ -283,7 +283,7 @@ public static class SwaggerMiddlewareExtentions
         /// </summary>
         private static Task WriteTextAsync(SAEA.MVC.Hosting.HttpContext context, string text, string contentType, int statusCode = 200)
         {
-            return LuBan.Web.SaeaAdapter.SaeaContext.WriteResponseAsync(context, text, encoding: Encoding.UTF8, statusCode: statusCode, contentType: contentType);
+            return SaeaContext.WriteResponseAsync(context, text, encoding: Encoding.UTF8, statusCode: statusCode, contentType: contentType);
         }
 
         /// <summary>

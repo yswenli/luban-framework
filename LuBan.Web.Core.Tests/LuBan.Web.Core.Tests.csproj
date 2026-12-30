@@ -15,7 +15,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\LuBan.Web.SaeaAdapter\LuBan.Web.SaeaAdapter.csproj" />
     <ProjectReference Include="..\LuBan.Web.Core\LuBan.Web.Core.csproj" />
     <ProjectReference Include="..\..\..\SAEA\Src\SAEA.MVC\SAEA.MVC.csproj" />
   </ItemGroup>

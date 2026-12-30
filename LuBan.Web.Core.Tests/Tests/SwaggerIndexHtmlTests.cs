@@ -9,7 +9,7 @@
 *CLR版本： .net10.0
 *机器名称：WALLE
 *公司名称：Walle
-*命名空间：LuBan.Web.SaeaAdapter.Tests
+*命名空间：LuBan.Web.Core.Tests
 *文件名： SwaggerIndexHtmlTests
 *版本号： V1.0.0.0
 *唯一标识：cf8f4e0c-4f56-4f0f-9b38-0e8a0f4a9d2b
@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/12/31 10:00:00
+*修改时间：2026/12/31 14:00:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：新增，覆盖带点对象键引号修复、证书配置解析与 http/https 混配校验
+*版本号： net10.0
+*描述：迁移到 LuBan.Web.Core.Tests，覆盖 Swagger 脚本与 HTTPS 配置回归用例
 *
 *****************************************************************************/
 using System.Security.Cryptography;
@@ -34,7 +34,7 @@ using LuBan.Web.Core;
 using LuBan.Web.Core.Swagger;
 using Microsoft.Extensions.Configuration;
 
-namespace LuBan.Web.SaeaAdapter.Tests;
+namespace LuBan.Web.Core.Tests;
 
 /// <summary>
 /// Swagger UI 页面脚本与 HTTPS 监听配置解析的回归用例。

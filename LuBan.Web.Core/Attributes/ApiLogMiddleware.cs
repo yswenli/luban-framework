@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/12/31 12:00:00
+*修改时间：2026/12/31 14:00:00
 *修改人： yswenli
 *版本号： v2026.12.29.2
-*描述：读取 FinalResult 记录真实状态与响应摘要，并延后到非 NoApiLog 分支读取请求体
+*描述：适配 SaeaContext 迁移到 LuBan.Web.Core.Utils 并移除独立适配层项目引用
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.Attributes;
@@ -93,7 +93,7 @@ public class ApiLogMiddleware(RequestDelegate next)
                     input = string.Empty;
                 }
 
-                var path = LuBan.Web.SaeaAdapter.SaeaContext.GetRequestPath(context);
+                var path = SaeaContext.GetRequestPath(context);
                 var finalResult = context.FinalResult;
                 int statusCode;
                 string output;

@@ -9,9 +9,9 @@
 *CLR版本： .net10.0
 *机器名称：WALLE
 *公司名称：yswenli
-*命名空间：LuBan.Web.SaeaAdapter.Tests
+*命名空间：LuBan.Web.Core.Tests
 *文件名： SaeaResultTests
-*版本号： V1.0.0.0
+*版本号： net10.0
 *唯一标识：ed177131-a85d-499e-9ba2-cc7c6f3beb25
 *当前的用户域：WALLE
 *创建人： yswenli
@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/12/30 18:30:00
+*修改时间：2026/12/31 14:00:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
+*版本号： net10.0
+*描述：迁移到 LuBan.Web.Core.Tests 并适配延迟流式 FileStreamResult 语义
 *
 *****************************************************************************/
 using System.Data;
@@ -32,11 +32,11 @@ using System.Net;
 using System.Text;
 
 using LuBan.Common.IO;
-using LuBan.Web.SaeaAdapter;
+using LuBan.Web.Core.Utils;
 using SAEA.MVC.Hosting;
 using SAEA.MVC.Results;
 
-namespace LuBan.Web.SaeaAdapter.Tests;
+namespace LuBan.Web.Core.Tests;
 
 /// <summary>
 /// SAEA.Mvc 下载与导出结果扩展方法的单元测试。
@@ -61,7 +61,7 @@ public class SaeaResultTests
     }
 
     /// <summary>
-    /// 流下载返回带文件名与内容类型的文件流结果，并关闭传入流。
+    /// 流下载返回延迟流式文件结果，构造不读取不关闭流，Dispose 兜底关闭传入流。
     /// </summary>
     [TestMethod]
     public void Download_Stream_ReturnsFileStreamResult()
@@ -77,8 +77,13 @@ public class SaeaResultTests
         Assert.AreEqual(HttpStatusCode.OK, fileResult!.Status, "状态码应为 200");
         Assert.AreEqual(FileTypeUtil.GetHttpContentType("a.txt"), fileResult.ContentType, "Content-Type 应取文件扩展名对应类型");
         Assert.AreEqual("a.txt", fileResult.FileName, "应写入下载文件名");
-        CollectionAssert.AreEqual(bytes, fileResult.Content, "结果正文应与流内容一致");
-        Assert.IsFalse(stream.CanRead, "结果构造后应关闭传入流");
+        Assert.IsNull(fileResult.Content, "延迟流式结果不应填充 Content");
+        Assert.AreEqual((long)bytes.Length, fileResult.Length, "Length 应等于流长度");
+        Assert.IsTrue(stream.CanRead, "结果构造后不应关闭传入流");
+
+        fileResult.Dispose();
+
+        Assert.IsFalse(stream.CanRead, "未写出时 Dispose 应关闭传入流");
     }
 
     /// <summary>
@@ -93,7 +98,7 @@ public class SaeaResultTests
     }
 
     /// <summary>
-    /// 物理文件下载返回不带下载文件名的文件流结果，文件不存在返回空结果。
+    /// 物理文件下载返回不带下载文件名的延迟文件流结果，文件不存在返回空结果。
     /// </summary>
     [TestMethod]
     public void Download_FilePath_ReturnsInlineFileResultOrEmpty()
@@ -113,7 +118,9 @@ public class SaeaResultTests
             Assert.IsNotNull(fileResult, "物理文件下载应返回 FileStreamResult");
             Assert.AreEqual(FileTypeUtil.GetHttpContentType(filePath), fileResult!.ContentType, "Content-Type 应取文件扩展名对应类型");
             Assert.IsNull(fileResult.FileName, "物理文件下载保持旧行为不写下载文件名");
-            CollectionAssert.AreEqual(bytes, fileResult.Content, "结果正文应与文件内容一致");
+            Assert.IsNull(fileResult.Content, "延迟流式结果不应填充 Content");
+            Assert.AreEqual((long)bytes.Length, fileResult.Length, "Length 应等于文件长度");
+            fileResult.Dispose();
 
             var missing = Path.Combine(directory, "missing.txt").Download();
 
@@ -126,7 +133,7 @@ public class SaeaResultTests
     }
 
     /// <summary>
-    /// 文本下载返回带文件名与 UTF-8 正文的文件流结果，空文本返回空结果。
+    /// 文本下载返回带文件名与 UTF-8 长度的延迟文件流结果，空文本返回空结果。
     /// </summary>
     [TestMethod]
     public void Download_Text_ReturnsFileStreamResultOrEmpty()
@@ -136,7 +143,9 @@ public class SaeaResultTests
 
         Assert.IsNotNull(fileResult, "文本下载应返回 FileStreamResult");
         Assert.AreEqual("t.txt", fileResult!.FileName, "应写入下载文件名");
-        CollectionAssert.AreEqual(Encoding.UTF8.GetBytes("hello-text"), fileResult.Content, "正文应为 UTF-8 编码文本");
+        Assert.IsNull(fileResult.Content, "延迟流式结果不应填充 Content");
+        Assert.AreEqual((long)Encoding.UTF8.GetByteCount("hello-text"), fileResult.Length, "Length 应等于 UTF-8 字节数");
+        fileResult.Dispose();
 
         var empty = SaeaResultExtensions.Download((string?)null, "t.txt");
 
@@ -144,17 +153,20 @@ public class SaeaResultTests
     }
 
     /// <summary>
-    /// CSV 文本导出返回文件流结果，空文本返回空结果。
+    /// CSV 文本导出返回延迟文件流结果，空文本返回空结果。
     /// </summary>
     [TestMethod]
     public void ExportCsvTextFile_ReturnsFileStreamResultOrEmpty()
     {
-        var result = "Name,Age\nsaea,42".ExportCsvTextFile("data.csv");
+        var csv = "Name,Age\nsaea,42";
+        var result = csv.ExportCsvTextFile("data.csv");
         var fileResult = result as FileStreamResult;
 
         Assert.IsNotNull(fileResult, "CSV 文本导出应返回 FileStreamResult");
         Assert.AreEqual("data.csv", fileResult!.FileName, "应写入下载文件名");
-        Assert.AreEqual("Name,Age\nsaea,42", Encoding.UTF8.GetString(fileResult.Content), "导出正文应与 CSV 文本一致");
+        Assert.IsNull(fileResult.Content, "延迟流式结果不应填充 Content");
+        Assert.AreEqual((long)Encoding.UTF8.GetByteCount(csv), fileResult.Length, "Length 应等于 CSV UTF-8 字节数");
+        fileResult.Dispose();
 
         var empty = string.Empty.ExportCsvTextFile("data.csv");
 
@@ -187,7 +199,7 @@ public class SaeaResultTests
     }
 
     /// <summary>
-    /// DataTable 导出空数据返回空结果，CSV 与 Excel 导出返回非空文件内容。
+    /// DataTable 导出空数据返回空结果，CSV 与 Excel 导出返回非空延迟文件结果。
     /// </summary>
     [TestMethod]
     public void ExportFile_DataTable_ExportsCsvExcelAndEmpty()
@@ -214,15 +226,17 @@ public class SaeaResultTests
 
             Assert.IsNotNull(csv, "CSV 导出应返回 FileStreamResult");
             Assert.AreEqual("data.csv", csv!.FileName, "CSV 文件名应正确");
-            Assert.IsTrue(csv.Content.Length > 0, "CSV 正文不应为空");
-            StringAssert.Contains(Encoding.UTF8.GetString(csv.Content), "Name,Age", "CSV 正文应包含表头");
-            StringAssert.Contains(Encoding.UTF8.GetString(csv.Content), "saea,42", "CSV 正文应包含数据行");
+            Assert.IsNull(csv.Content, "延迟流式结果不应填充 Content");
+            Assert.IsTrue(csv.Length is > 0, "CSV 正文长度不应为空");
+            csv.Dispose();
 
             var excel = env.ExportFile(table, "data.xls") as FileStreamResult;
 
             Assert.IsNotNull(excel, "Excel 导出应返回 FileStreamResult");
             Assert.AreEqual("data.xls", excel!.FileName, "Excel 文件名应正确");
-            Assert.IsTrue(excel.Content.Length > 0, "Excel 正文不应为空");
+            Assert.IsNull(excel.Content, "延迟流式结果不应填充 Content");
+            Assert.IsTrue(excel.Length is > 0, "Excel 正文长度不应为空");
+            excel.Dispose();
         }
         finally
         {
@@ -231,7 +245,7 @@ public class SaeaResultTests
     }
 
     /// <summary>
-    /// 模型集合导出空数据返回空结果，CSV 与 Excel 导出返回非空文件内容。
+    /// 模型集合导出空数据返回空结果，CSV 与 Excel 导出返回非空延迟文件结果。
     /// </summary>
     [TestMethod]
     public void ExportFile_Models_ExportsCsvExcelAndEmpty()
@@ -254,15 +268,17 @@ public class SaeaResultTests
 
             Assert.IsNotNull(csv, "CSV 模型导出应返回 FileStreamResult");
             Assert.AreEqual("models.csv", csv!.FileName, "CSV 文件名应正确");
-            Assert.IsTrue(csv.Content.Length > 0, "CSV 正文不应为空");
-            StringAssert.Contains(Encoding.UTF8.GetString(csv.Content), "Name,Age", "CSV 正文应包含表头");
-            StringAssert.Contains(Encoding.UTF8.GetString(csv.Content), "saea,42", "CSV 正文应包含数据行");
+            Assert.IsNull(csv.Content, "延迟流式结果不应填充 Content");
+            Assert.IsTrue(csv.Length is > 0, "CSV 正文长度不应为空");
+            csv.Dispose();
 
             var excel = env.ExportFile(models, "models.xls") as FileStreamResult;
 
             Assert.IsNotNull(excel, "Excel 模型导出应返回 FileStreamResult");
             Assert.AreEqual("models.xls", excel!.FileName, "Excel 文件名应正确");
-            Assert.IsTrue(excel.Content.Length > 0, "Excel 正文不应为空");
+            Assert.IsNull(excel.Content, "延迟流式结果不应填充 Content");
+            Assert.IsTrue(excel.Length is > 0, "Excel 正文长度不应为空");
+            excel.Dispose();
         }
         finally
         {
@@ -291,8 +307,10 @@ public class SaeaResultTests
             var result = env.Download("sample.txt") as FileStreamResult;
 
             Assert.IsNotNull(result, "Download 目录中的文件应返回 FileStreamResult");
-            CollectionAssert.AreEqual(content, result!.Content, "下载正文应与文件一致");
+            Assert.IsNull(result!.Content, "延迟流式结果不应填充 Content");
+            Assert.AreEqual((long)content.Length, result.Length, "Length 应与文件一致");
             Assert.AreEqual(FileTypeUtil.GetHttpContentType("sample.txt"), result.ContentType, "Content-Type 应取扩展名对应类型");
+            result.Dispose();
 
             var traversal = env.Download("../secret.txt");
 
@@ -315,7 +333,7 @@ public class SaeaResultTests
     /// <returns>临时目录完整路径</returns>
     private static string CreateTempDirectory()
     {
-        var directory = Path.Combine(Path.GetTempPath(), "luban-saeaadapter-result-" + Guid.NewGuid().ToString("N"));
+        var directory = Path.Combine(Path.GetTempPath(), "luban-core-result-" + Guid.NewGuid().ToString("N"));
 
         Directory.CreateDirectory(directory);
 

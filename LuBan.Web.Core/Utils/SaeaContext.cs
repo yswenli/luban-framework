@@ -9,9 +9,9 @@
 *CLR版本： .net10.0
 *机器名称：WALLE
 *公司名称：yswenli
-*命名空间：LuBan.Web.SaeaAdapter
+*命名空间：LuBan.Web.Core.Utils
 *文件名： SaeaContext
-*版本号： V1.0.0.0
+*版本号： v2026.12.29.2
 *唯一标识：15c196f4-c279-4171-9ad0-5fb371dc6146
 *当前的用户域：WALLE
 *创建人： yswenli
@@ -21,15 +21,15 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/12/30 18:30:00
+*修改时间：2026/12/31 14:00:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
+*版本号： v2026.12.29.2
+*描述：从独立适配层迁移到 LuBan.Web.Core.Utils
 *
 *****************************************************************************/
 using System.Globalization;
 
-namespace LuBan.Web.SaeaAdapter;
+namespace LuBan.Web.Core.Utils;
 
 /// <summary>
 /// SAEA.Mvc 请求上下文适配助手，提供当前上下文、报头、Cookie、请求体与响应体访问。
@@ -86,7 +86,7 @@ public static class SaeaContext
     /// </summary>
     /// <param name="context">当前请求上下文</param>
     /// <returns>客户端 IP 文本；无法获取时为空字符串</returns>
-    public static string GetClientIp(this HttpContext context)
+    public static string GetClientIp(HttpContext context)
     {
         if (context == null) throw new ArgumentNullException(nameof(context));
 
@@ -204,7 +204,7 @@ public static class SaeaContext
     /// <remarks>
     /// 请求体流可定位时读取前后复位到开头；不可定位时从当前位置读取且无法复位。
     /// </remarks>
-    public static async Task<MemoryStream> GetRequestBodyAsync(this HttpContext context)
+    public static async Task<MemoryStream> GetRequestBodyAsync(HttpContext context)
     {
         if (context == null) throw new ArgumentNullException(nameof(context));
 
@@ -240,9 +240,9 @@ public static class SaeaContext
     /// </summary>
     /// <param name="context">当前请求上下文</param>
     /// <returns>请求体字节数组</returns>
-    public static async Task<byte[]> GetRequestBodyBytesAsync(this HttpContext context)
+    public static async Task<byte[]> GetRequestBodyBytesAsync(HttpContext context)
     {
-        using var ms = await context.GetRequestBodyAsync().ConfigureAwait(false);
+        using var ms = await GetRequestBodyAsync(context).ConfigureAwait(false);
 
         return ms.ToArray();
     }
@@ -254,7 +254,7 @@ public static class SaeaContext
     /// <param name="maxLength">最大读取字符数，小于等于 0 表示不限长度</param>
     /// <param name="encoding">文本编码，默认 UTF-8</param>
     /// <returns>请求体文本；无请求体时为空字符串</returns>
-    public static async Task<string> GetRequestBodyTextAsync(this HttpContext context, int maxLength = 64 * 1024, Encoding? encoding = null)
+    public static async Task<string> GetRequestBodyTextAsync(HttpContext context, int maxLength = 64 * 1024, Encoding? encoding = null)
     {
         if (context == null) throw new ArgumentNullException(nameof(context));
 

@@ -21,28 +21,27 @@
 *
 *=====================================================================
 *修改标记
-*修改时间：2026/12/30 18:30:00
+*修改时间：2026/12/31 14:00:00
 *修改人： yswenli
 *版本号： v2026.12.29.2
-*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
+*描述：下载扩展统一由同命名空间 SaeaResultExtensions 提供，本类保留静态转发入口并改用延迟流式结果
 *
 *****************************************************************************/
-using LuBan.Web.SaeaAdapter;
 
 namespace LuBan.Web.Core.Utils
 {
     /// <summary>
-    /// 文件下载工具类
+    /// 文件下载工具类，转发到同命名空间的 <see cref="SaeaResultExtensions"/> 延迟流式下载结果
     /// </summary>
     public static class DownloadFileUtil
     {
         /// <summary>
-        /// SAEA.Mvc 下载文件
+        /// SAEA.Mvc 延迟流式下载文件
         /// </summary>
-        /// <param name="stream"></param>
+        /// <param name="stream">文件内容流；由结果在响应写出后或未写出释放时关闭</param>
         /// <param name="fileName">文件名</param>
         /// <returns></returns>
-        public static ActionResult Download(this Stream stream, string fileName)
+        public static ActionResult Download(Stream stream, string fileName)
         {
             return SaeaResultExtensions.Download(stream, fileName);
         }
@@ -74,7 +73,7 @@ namespace LuBan.Web.Core.Utils
         /// <param name="env">宿主环境变量</param>
         /// <param name="fileName">指定配置目录中的静态文件名称</param>
         /// <returns></returns>
-        public static ActionResult Download(this HostEnvironment env, string fileName)
+        public static ActionResult Download(HostEnvironment env, string fileName)
         {
             return SaeaResultExtensions.Download(env, fileName);
         }
@@ -85,7 +84,7 @@ namespace LuBan.Web.Core.Utils
         /// <param name="csvStr">csv内容</param>
         /// <param name="fileName">文件名称</param>
         /// <returns></returns>
-        public static ActionResult ExportCsvTextFile(this string csvStr, string fileName)
+        public static ActionResult ExportCsvTextFile(string csvStr, string fileName)
         {
             return SaeaResultExtensions.ExportCsvTextFile(csvStr, fileName);
         }
@@ -99,7 +98,7 @@ namespace LuBan.Web.Core.Utils
         /// <param name="columnNameList">自定义全列名</param>
         /// <param name="splitStr">自定义csv分隔符</param>
         /// <returns></returns>
-        public static ActionResult ExportFile(this HostEnvironment env,
+        public static ActionResult ExportFile(HostEnvironment env,
             DataTable data,
             string fileName,
             IEnumerable<string>? columnNameList = null,
@@ -119,7 +118,7 @@ namespace LuBan.Web.Core.Utils
         /// <param name="splitStr">自定义csv分隔符</param>
         /// <param name="namePairs">自定义部分列名</param>
         /// <returns></returns>
-        public static ActionResult ExportFile<T>(this HostEnvironment env,
+        public static ActionResult ExportFile<T>(HostEnvironment env,
             IEnumerable<T> data,
             string fileName,
             IEnumerable<string>? columnNameList = null,

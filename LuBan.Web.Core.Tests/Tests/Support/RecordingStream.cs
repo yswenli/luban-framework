@@ -9,7 +9,7 @@
 *CLR版本： .net10.0
 *机器名称：WALLE
 *公司名称：yswenli
-*命名空间：LuBan.Web.SaeaAdapter.Tests.Tests.Support
+*命名空间：LuBan.Web.Core.Tests.Support
 *文件名： RecordingStream
 *版本号： V1.0.0.0
 *唯一标识：36246b76-38d6-4527-bb7f-109db8f97426
@@ -21,15 +21,15 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/12/30 12:00:00
+*修改时间：2026/12/31 14:00:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：新增，转发写入到内层流并累积 UTF-8 文本，释放时不关闭内层流。
+*版本号： net10.0
+*描述：迁移到 LuBan.Web.Core.Tests，保留自定义响应体包装记录流
 *
 *****************************************************************************/
 using System.Text;
 
-namespace LuBan.Web.SaeaAdapter.Tests.Tests.Support;
+namespace LuBan.Web.Core.Tests.Support;
 
 /// <summary>
 /// 响应流包装：写入与刷新转发给内层流，同时把写入的 UTF-8 文本累积到 Captured，

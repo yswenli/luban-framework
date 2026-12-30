@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/12/31 12:00:00
+*修改时间：2026/12/31 14:00:00
 *修改人： yswenli
 *版本号： v2026.12.29.2
-*描述：日志文本支持 SAEA 文件/大数据/数据流结果，并可供 HttpContext.FinalResult 使用
+*描述：日志文本支持延迟流式 FileStreamResult 的 Length 与文件名，不读取正文
 *
 *****************************************************************************/
 using SAEA.Http.Model;
@@ -48,7 +48,7 @@ public static class ResultExecutingContextExtention
     /// <returns></returns>
     public static string? GetResultLogText(this ResultExecutingContext resultContext)
     {
-        return resultContext.Result.GetResultLogText(LuBan.Web.SaeaAdapter.SaeaContext.GetRequestPath(resultContext.HttpContext));
+        return resultContext.Result.GetResultLogText(SaeaContext.GetRequestPath(resultContext.HttpContext));
     }
 
     /// <summary>
@@ -91,7 +91,14 @@ public static class ResultExecutingContextExtention
                 {
                     return $"请求发生异常,statuscode:{br.StatusCode},value:{SerializeUtil.Serialize(br.Value ?? "")}";
                 }
-                if (httpResult is IFileResult fileResult)
+                if (httpResult is SAEA.MVC.Results.FileStreamResult streamFileResult)
+                {
+                    var fileName = GetLogFileName(streamFileResult.FileName, path);
+                    result = streamFileResult.Length.HasValue
+                        ? $"下载文件：{fileName}，大小：{streamFileResult.Length.Value.ToString(CultureInfo.InvariantCulture)} bytes"
+                        : $"下载文件：{fileName}（流式，大小未知）";
+                }
+                else if (httpResult is IFileResult fileResult)
                 {
                     var fileName = GetLogFileName(httpResult is IAttachmentResult attachment ? attachment.FileName : null, path);
                     var length = fileResult.Content?.Length ?? 0;

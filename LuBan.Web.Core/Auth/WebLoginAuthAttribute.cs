@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/12/30 18:30:00
+*修改时间：2026/12/31 14:00:00
 *修改人： yswenli
 *版本号： v2026.12.29.2
-*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
+*描述：适配 SaeaContext 迁移到 LuBan.Web.Core.Utils 并移除独立适配层项目引用
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.Auth;
@@ -64,11 +64,11 @@ public class WebLoginAuthAttribute : BaseFilterAttribute
         }
 
         var userIdKey = "UserID".GetMD5Str();
-        var cuid = LuBan.Web.SaeaAdapter.SaeaContext.GetCookie(context.HttpContext, userIdKey);
+        var cuid = SaeaContext.GetCookie(context.HttpContext, userIdKey);
         if (cuid.IsNullOrEmpty())
         {
-            var relativePath = LuBan.Web.SaeaAdapter.SaeaContext.GetRequestPath(context.HttpContext);
-            var query = relativePath + LuBan.Web.SaeaAdapter.SaeaContext.GetRequestQueryString(context.HttpContext);
+            var relativePath = SaeaContext.GetRequestPath(context.HttpContext);
+            var query = relativePath + SaeaContext.GetRequestQueryString(context.HttpContext);
             var redirectUrl = _redirect + "?redirect=" + query.UrlEncode();
             if (!redirectUrl.StartsWith("/") || redirectUrl.Contains("://"))
             {
@@ -80,9 +80,9 @@ public class WebLoginAuthAttribute : BaseFilterAttribute
 
         if (!long.TryParse(AESUtil.Decrypt(cuid.UrlDecode(), KeyIvExtensions.DEFAULTKEY), out _))
         {
-            LuBan.Web.SaeaAdapter.SaeaContext.DeleteCookie(context.HttpContext, userIdKey);
-            var relativePath = LuBan.Web.SaeaAdapter.SaeaContext.GetRequestPath(context.HttpContext);
-            var query = relativePath + LuBan.Web.SaeaAdapter.SaeaContext.GetRequestQueryString(context.HttpContext);
+            SaeaContext.DeleteCookie(context.HttpContext, userIdKey);
+            var relativePath = SaeaContext.GetRequestPath(context.HttpContext);
+            var query = relativePath + SaeaContext.GetRequestQueryString(context.HttpContext);
             context.Result = new RedirectResult(_redirect + "?redirect=" + query.UrlEncode());
             return;
         }

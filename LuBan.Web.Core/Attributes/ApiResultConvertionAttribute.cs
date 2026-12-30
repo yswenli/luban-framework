@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/12/30 18:30:00
+*修改时间：2026/12/31 14:00:00
 *修改人： yswenli
 *版本号： v2026.12.29.2
-*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
+*描述：适配 SaeaContext 迁移到 LuBan.Web.Core.Utils 并移除独立适配层项目引用
 *
 *****************************************************************************/
 
@@ -63,7 +63,7 @@ public class ApiResultConvertionAttribute : BaseFilterAttribute, IAsyncActionFil
             {
                 actionContext.HttpContext.Items[ApiLogMiddleware.ResultStatusItemKey] = (int)actionContext.Result.Status;
                 actionContext.HttpContext.Items[ApiLogMiddleware.ResultLogItemKey] = actionContext.Result.GetResultLogText(
-                    LuBan.Web.SaeaAdapter.SaeaContext.GetRequestPath(actionContext.HttpContext));
+                    SaeaContext.GetRequestPath(actionContext.HttpContext));
             }
         }
     }

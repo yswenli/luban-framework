@@ -38,7 +38,7 @@ await WebApp.RunWebHostAsync(args);
 | 类别 | 组件 | 说明 |
 |------|------|------|
 | 运行时 | .NET 10.0 | SAEA.Mvc 自托管 HTTP 宿主（不再使用 ASP.NET Core 宿主/Kestrel） |
-| 宿主适配 | LuBan.Web.SaeaAdapter + SAEA.Mvc | 适配层经跨仓库项目引用 `SAEA.Mvc`，不单独打包 |
+| 宿主适配 | SAEA.Mvc + LuBan.Web.Core.Utils | 直接经跨仓库项目引用 `SAEA.Mvc`；`SaeaContext`/`SaeaResultExtensions` 位于 `LuBan.Web.Core/Utils` |
 | API 文档 | Swashbuckle.AspNetCore 10.3.1 | 仅用于 OpenAPI 元数据生成与内嵌 Swagger UI 静态资源；`Swashbuckle.AspNetCore.Newtonsoft` 已移除（JSON 走 STJ） |
 | 缓存 | LuBan.Redis | Redis 分布式缓存 & 锁 |
 | 系统服务 | Microsoft.Extensions.Hosting.Systemd / Microsoft.Extensions.Hosting.WindowsServices | 保留依赖包；SAEA 宿主不会自动调用 `UseWindowsService`/`UseSystemd` |
@@ -60,7 +60,9 @@ await WebApp.RunWebHostAsync(args);
 dotnet add package LuBan.Web.Core
 ```
 
-> **源码构建与打包说明**：`LuBan.Web.SaeaAdapter` 通过跨仓库项目引用 `..\..\..\SAEA\Src\SAEA.MVC\SAEA.MVC.csproj` 引用同级 `SAEA` 仓库的 `SAEA.Mvc`（`netstandard2.0`），从源码构建 `LuBan.Web.Core` 需同时检出 `SAEA` 仓库。`LuBan.Web.SaeaAdapter` 当前为 `IsPackable=false`，不单独生成 NuGet 包；`LuBan.Web.Core` 打包产物会生成对 `LuBan.Web.SaeaAdapter 1.0.0` 的包依赖，`LuBan.Orm` 则以 `PrivateAssets="all"` 引用 `SAEA.Mvc`。发布或消费 NuGet 包前需先确定适配层与 `SAEA.Mvc` 的打包/发布方式。
+> **源码构建与打包说明**：`LuBan.Web.Core` 通过跨仓库项目引用 `..\..\..\SAEA\Src\SAEA.MVC\SAEA.MVC.csproj` 直接引用同级 `SAEA` 仓库的 `SAEA.Mvc`（`netstandard2.0`），从源码构建 `LuBan.Web.Core` 需同时检出 `SAEA` 仓库。原独立适配层项目已移除，`SaeaContext`/`SaeaResultExtensions` 已合并到 `LuBan.Web.Core/Utils`（命名空间 `LuBan.Web.Core.Utils`）；`LuBan.Orm` 仍以 `PrivateAssets="all"` 引用 `SAEA.Mvc`。`LuBan.Web.Core` 打包产物会生成对 `SAEA.Mvc` 的包依赖，发布或消费 NuGet 包前需先确定 `SAEA.Mvc` 的打包/发布方式。
+>
+> **测试工程**：共享的 MSTest 回归用例位于 `LuBan.Web.Core.Tests`（原独立适配层测试已迁移并补充延迟流式、Range/HEAD、日志与合并类型用例），运行 `dotnet test LuBan.Web.Core.Tests/LuBan.Web.Core.Tests.csproj -c Release`。
 
 ---
 
@@ -234,7 +236,7 @@ var userRepo = repo.Change<SysRole>();
 - **健康检查**：`HealthCheckService` 支持企业微信机器人告警
 - **SSE 流式输出**：`SseStream` 服务端推送；`SseEventWriter` / `SseEventPump` 写命名事件帧（`event: <name>` + 单行 JSON `data:`）并在空闲时发注释心跳，序列化复用 LuBan 配置的 `MvcJson.Options`
 - **Agent 会话归属**：`WebAgentSessionRegistry`（`LuBan.Web.Core.AIAgent`）按登录用户维护「最后一次会话」并校验会话归属，避免单例 `ISessionManager` 的进程级指针被多用户互相覆盖
-- **文件上传下载**：`UploadFileUtil` / `DownloadFileUtil` / `ExtraFileController`
+- **文件上传下载**：`UploadFileUtil` / `DownloadFileUtil` / `SaeaResultExtensions`（均在 `LuBan.Web.Core/Utils`）/ `ExtraFileController`
 - **图形验证码**：内置验证码生成
 - **API 压测**：`CommonController.StressTest`
 - **系统服务部署**：保留 `Microsoft.Extensions.Hosting.WindowsServices`/`Systemd` 依赖包，SAEA 宿主未自动挂接，需要自行扩展
@@ -266,7 +268,7 @@ Cron 表达式为 6 段秒级格式（`秒 分 时 日 月 周`），使用 [Cro
 - 内容根为当前工作目录，静态目录仍为 `wwwroot` 与 `HostingOptions.AppOptions.StaticPaths`；请求体上限由 `HostingOptions.AppOptions.MaxRequestSize` 映射为 `SAEAMvcApplicationConfig.MaxRequestBodySize`（超过 `int.MaxValue` 的值会被截断到上限）。
 - 宿主环境：`SAEAMvcApplicationConfig.EnvironmentName` 只由命令行 `--environment <值>`（优先级最高）与 `SAEA_ENVIRONMENT`/`DOTNET_ENVIRONMENT`/`ASPNETCORE_ENVIRONMENT` 决定，都未设置时为 `Production`；不会用 `HostingOptions:Environment`（业务环境标识）反向选择 `appsettings.{env}.json`，默认启动只加载 `appsettings.json`，显式 `--environment dev` 仍加载 `appsettings.dev.json`。`EnvironmentUtil.GetEnvironment()` 保持原优先级（含配置回退）供上传目录等业务环境使用。
 - 静态文件后台目录校验：`/admin` 登录跳转基于 SAEA 解析后的 `StaticFileResponseContext.PhysicalPath` 与规范化的 `wwwroot/admin` 目录比较（目录分隔符边界、Windows 忽略大小写），不再用原始未解码 URL 前缀判断，`/admin%2Findex.html`、`/./admin/index.html` 等编码/点路径不能绕过。
-- DI：`StartupUtil.ConfigureServices` 与 `SAEAMvcApplication.Start()` 共用同一个 `IServiceProvider`；启动后以 `DiContainer.Instance` 暴露（请求内优先解析当前 SAEA 请求作用域服务）。移除了 `IHttpContextAccessor`，静态上下文请使用 `WebApp.HttpContext` 或 `LuBan.Web.SaeaAdapter.SaeaContext.Current`。启动任一阶段失败会回滚已启动的托管服务与后台组件、停止宿主，并把全局 `DiContainer` 复位为新的未构建容器，不保留已释放的 provider。
+- DI：`StartupUtil.ConfigureServices` 与 `SAEAMvcApplication.Start()` 共用同一个 `IServiceProvider`；启动后以 `DiContainer.Instance` 暴露（请求内优先解析当前 SAEA 请求作用域服务）。移除了 `IHttpContextAccessor`，静态上下文请使用 `WebApp.HttpContext` 或 `LuBan.Web.Core.Utils.SaeaContext.Current`。启动任一阶段失败会回滚已启动的托管服务与后台组件、停止宿主，并把全局 `DiContainer` 复位为新的未构建容器，不保留已释放的 provider。
 - 托管服务与停止：SAEA 不会自动运行 `IHostedService`，`ServiceHost` 在启动后手动启动、停止时逆序停止（包括 Nacos 配置初始化器）。`Console.CancelKeyPress`、`AppDomain.ProcessExit` 与非 Windows 平台的 POSIX `SIGTERM`/`SIGINT` 共用幂等停止流程，保证 `Stopping -> StopHostedServices -> app.Stop -> Stoped` 只执行一次并注销处理器，正常停止后同样复位全局 `DiContainer`；`UseWindowsService`/`UseSystemd` 仍未自动挂接。
 - 中间件顺序映射：partial request -> Swagger -> `ErrorHandlingMiddleware` -> `ApiLogMiddleware` -> CORS -> 静态文件 -> SAEA 管线（路由/授权/过滤器/动作）-> ServerInfo。JWT 认证在 SAEA `HttpContext.HttpHandleAsync` 中先于全部中间件与路由执行，不是位于静态文件之后。
 - 路由：支持方法级绝对模板（以 `/` 或 `~/` 开头覆盖类级 `Route` 前缀）；启用 `UseDefaultMethodConvention()` 保持 LuBan 的动词推断（GET/POST/PUT/DELETE/PATCH，含 getlist/getall 等双词动词）。`[ApiController]` 已移除，参数校验失败由全局 `InputArgsValidateActionFilterAttribute` 返回统一 `Fail` JSON。
@@ -288,7 +290,7 @@ Cron 表达式为 6 段秒级格式（`秒 分 时 日 月 周`），使用 [Cro
 ### 中间件、认证与日志限制
 
 - SAEA 中间件执行时尚未路由，`HttpContext` 无端点元数据：`OnlineUserMiddleware` 与 `LuBanOrmMiddleware` 改为全局 Resource 过滤器，保留 `AllowAnonymous`/`IgnoreDataScopePermission` 语义。
-- `ApiLogMiddleware` 在 `await next` 后优先读取 SAEA `HttpContext.FinalResult` 记录最终状态码与响应摘要，覆盖正常动作结果、401/403/404/405/400、异常过滤器产出的 4xx/5xx 及静态文件重定向等场景；`FinalResult` 为空（中间件自行短路或外层未捕获异常）时回退 `HttpContext.Items` 标记与 `Response.Status`，最外层未捕获异常在中间件 `finally` 阶段仍可能回退为当前状态 200，由外层 `ErrorHandlingMiddleware` 错误日志兜底。响应暂不包装响应流：SSE/直接写 `ResponseBody` 记 `[stream]`，`FileStreamResult`/`FileContentResult`/`FileResult`/`BigDataResult`/`DataResult` 记文件名/长度或 `[file]`，不读取大正文到日志。
+- `ApiLogMiddleware` 在 `await next` 后优先读取 SAEA `HttpContext.FinalResult` 记录最终状态码与响应摘要，覆盖正常动作结果、401/403/404/405/400、异常过滤器产出的 4xx/5xx 及静态文件重定向等场景；`FinalResult` 为空（中间件自行短路或外层未捕获异常）时回退 `HttpContext.Items` 标记与 `Response.Status`，最外层未捕获异常在中间件 `finally` 阶段仍可能回退为当前状态 200，由外层 `ErrorHandlingMiddleware` 错误日志兜底。响应暂不包装响应流：SSE/直接写 `ResponseBody` 记 `[stream]`；延迟流式 `FileStreamResult` 记文件名与构造时 `Length`（可定位流为 `下载文件：name，大小：N bytes`，不可定位流记为 `下载文件：name（流式，大小未知）`），`FileContentResult`/`FileResult`/`BigDataResult`/`DataResult` 记文件名/长度或 `[file]`，不读取大正文到日志。
 - `ApiLogMiddleware` 将请求体读取延后到 `await next` 之后且仅在非 `[NoApiLog]` 分支执行，`[NoApiLog]` 动作不会读取/缓冲请求体；普通请求按文本读取后复位流位置（multipart/二进制仅记元信息）。若 `[NoApiLog]` 请求在动作前被授权/资源过滤器短路，标记尚未写入时仍可能记录该次拒绝日志。
 - 日志记录包含完整请求头与请求正文（含登录口令、Bearer Token），属于既有安全债务，尚未做脱敏。
 - JWT：`ConfigureJwtBearer` 通过 SAEA `UseJwtBearer` 配置；`base64:` 前缀的密钥会剥离前缀后作为 UTF-8 明文交给 SAEA，与 `JwtEncryption` 互认；时钟偏差 30 秒；未认证 401 JSON、已认证但用户不存在/禁用 403 JSON 由 `AuthorizationResultHandler` 返回。
@@ -296,10 +298,11 @@ Cron 表达式为 6 段秒级格式（`秒 分 时 日 月 周`），使用 [Cro
 
 ### 文件/上传/SSE
 
-- 上传使用 SAEA `IFormFile`/`IFormCollection`/`IFormFileCollection`；`UploadFileUtil` 与文件导出/下载功能保持。`FileStreamResult` 构造时读取并关闭传入流，支持 Range 与 `Content-Disposition`；下载大文件时注意内存占用，`PhysicalFile` 还受 `IsStaticsCached` 影响可能进入静态资源缓存。
+- 上传使用 SAEA `IFormFile`/`IFormCollection`/`IFormFileCollection`；`UploadFileUtil` 与文件导出/下载功能保持。物理文件/流/文本导出统一切换到延迟流式 `FileStreamResult`（由 SAEA.Mvc 延迟写出）：构造时不读取也不关闭数据流、不整文件入内存、不进入静态资源缓存，响应写出后自动释放流（未写出时由 `IDisposable` 兜底释放）；支持 Range 206/416、HEAD 无正文、`Content-Length` 与 `Content-Disposition`。`BaseController.DownloadAsync`/`PhysicalFile`、`SaeaResultExtensions`/`DownloadFileUtil`、`ExtraFileController`/`FileController`/`FileAdminController` 走同一语义，物理文件不存在返回 404，流/导出为空返回空结果。
+- 请求上下文：SAEA 在每个请求结束时使 `AsyncLocal` 租约失效并清理当前异步流，后台任务中旧上下文读取返回 null，不再读取到被复用的上下文或下一请求；WebSocket 升级与 `EventStream` 在连接期间保持上下文可用。请求体/查询解析补齐 `Guid`/`DateTimeOffset`/`TimeSpan` 简单类型、`ValueTask`/`ValueTask<T>` action、jQuery `a[]`/重复键数组查询绑定以及 `?flag` 无等号查询串空值解析。
 - 复杂 `[FromForm]` 模型绑定只填充标量字段，不自动写入模型中的 `IFormFile`/`List<IFormFile>` 属性；这类模型需从 `HttpContext.Form.Files` 懒读取（可参考示例项目 `WebApplication1` 的 `EMailInput.Files`）。
 - 没有 `[RequestSizeLimit]`/`[DisableRequestSizeLimit]` 对应特性，使用宿主级 `MaxRequestBodySize`；`SseStream`/`SseEventWriter` 直接写入 SAEA `ResponseBody`/`Response.Headers`，支持取消与心跳。SAEA 当前不实现 chunked/无长度长连接语义，因此 SSE 不再声明 `Connection: keep-alive`（由底座按连接策略填写 `close` 或省略），保留 `Cache-Control: no-cache` 与 `X-Accel-Buffering: no`。
-- 尚未处理的已知审计遗留项：大文件 `FileStreamResult`/`PhysicalFile` 整文件入内存与静态缓存；请求上下文复用与 `AsyncLocal` 静态上下文在后台任务中的串味风险；模型绑定/路由兼容性缺口（`Guid`/`DateTimeOffset`/`TimeSpan` 等简单类型、`ValueTask` 返回值、jQuery `a[]` 数组查询、`[FromBody]` 简单类型原始 JSON）；NuGet 打包（`LuBan.Web.SaeaAdapter` 无版本且 `IsPackable=false`、跨仓库 `SAEA.Mvc` 引用）及 `LuBan.Common` 传递的 `UAParser.Core` 框架引用；以及既有非迁移问题（`ExtraFileController.Download` 可读内容根任意文件、`IPWhiteListFilterAttribute` 空名单短路、`OnlineUser`/`AraData` 等）。
+- 尚未处理的已知审计遗留项：`[FromBody]` 简单类型（String/Number 等）原始 JSON 根值绑定；NuGet 打包（`LuBan.Web.Core` 直接跨仓库引用 `SAEA.Mvc` 项目）及 `LuBan.Common` 传递的 `UAParser.Core` 框架引用；以及既有非迁移问题（`ExtraFileController.Download` 可读内容根任意文件、`IPWhiteListFilterAttribute` 空名单短路、`OnlineUser`/`AraData`、接口日志未脱敏等）。
 
 ---
 

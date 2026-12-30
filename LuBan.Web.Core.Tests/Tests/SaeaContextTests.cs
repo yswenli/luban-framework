@@ -9,7 +9,7 @@
 *CLR版本： .net10.0
 *机器名称：WALLE
 *公司名称：yswenli
-*命名空间：LuBan.Web.SaeaAdapter.Tests
+*命名空间：LuBan.Web.Core.Tests
 *文件名： SaeaContextTests
 *版本号： V1.0.0.0
 *唯一标识：892fb985-d411-4b79-883a-76ef4a83e3f0
@@ -21,20 +21,21 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/12/30 12:00:00
+*修改时间：2026/12/31 14:00:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：新增，覆盖报头回退、客户端 IP、请求体、响应体、Cookie 与 HasStarted。
+*版本号： net10.0
+*描述：迁移到 LuBan.Web.Core.Tests，覆盖上下文助手回归用例
 *
 *****************************************************************************/
 using System.Net;
 using System.Net.Http;
 using System.Text;
 
-using LuBan.Web.SaeaAdapter.Tests.Controllers;
-using LuBan.Web.SaeaAdapter.Tests.Tests.Support;
+using LuBan.Web.Core.Tests.Controllers;
+using LuBan.Web.Core.Tests.Support;
+using LuBan.Web.Core.Utils;
 
-namespace LuBan.Web.SaeaAdapter.Tests;
+namespace LuBan.Web.Core.Tests;
 
 /// <summary>
 /// SAEA.Mvc 上下文适配助手的端到端用例。
@@ -67,7 +68,7 @@ public class SaeaContextTests
     {
         await WithAppAsync(async (port, client) =>
         {
-            var url = TestAppFactory.BaseUrl(port, "/saeaadapter/context");
+            var url = TestAppFactory.BaseUrl(port, "/coreprobe/context");
 
             using var response = await TestAppFactory.SendWithReadyRetryAsync(client, () =>
             {
@@ -106,7 +107,7 @@ public class SaeaContextTests
     {
         await WithAppAsync(async (port, client) =>
         {
-            var url = TestAppFactory.BaseUrl(port, "/saeaadapter/context");
+            var url = TestAppFactory.BaseUrl(port, "/coreprobe/context");
 
             using var response = await TestAppFactory.GetAsync(client, url).ConfigureAwait(false);
 
@@ -128,7 +129,7 @@ public class SaeaContextTests
     {
         await WithAppAsync(async (port, client) =>
         {
-            var url = TestAppFactory.BaseUrl(port, "/saeaadapter/body");
+            var url = TestAppFactory.BaseUrl(port, "/coreprobe/body");
 
             using var response = await TestAppFactory.SendWithReadyRetryAsync(client, () =>
                 new HttpRequestMessage(HttpMethod.Post, url)
@@ -153,7 +154,7 @@ public class SaeaContextTests
     {
         await WithAppAsync(async (port, client) =>
         {
-            var url = TestAppFactory.BaseUrl(port, "/saeaadapter/bodytruncated");
+            var url = TestAppFactory.BaseUrl(port, "/coreprobe/bodytruncated");
 
             using var response = await TestAppFactory.SendWithReadyRetryAsync(client, () =>
                 new HttpRequestMessage(HttpMethod.Post, url)
@@ -178,7 +179,7 @@ public class SaeaContextTests
     {
         await WithAppAsync(async (port, client) =>
         {
-            var url = TestAppFactory.BaseUrl(port, "/saeaadapter/response/write");
+            var url = TestAppFactory.BaseUrl(port, "/coreprobe/response/write");
 
             using var response = await TestAppFactory.GetAsync(client, url).ConfigureAwait(false);
 
@@ -200,7 +201,7 @@ public class SaeaContextTests
     {
         await WithAppAsync(async (port, client) =>
         {
-            var url = TestAppFactory.BaseUrl(port, "/saeaadapter/response/started");
+            var url = TestAppFactory.BaseUrl(port, "/coreprobe/response/started");
 
             using var response = await TestAppFactory.GetAsync(client, url).ConfigureAwait(false);
 
@@ -221,9 +222,9 @@ public class SaeaContextTests
     {
         await WithAppAsync(async (port, client) =>
         {
-            SaeaAdapterProbeController.LastRecording = null;
+            CoreProbeController.LastRecording = null;
 
-            var url = TestAppFactory.BaseUrl(port, "/saeaadapter/response/setbody");
+            var url = TestAppFactory.BaseUrl(port, "/coreprobe/response/setbody");
 
             using var response = await TestAppFactory.GetAsync(client, url).ConfigureAwait(false);
 
@@ -232,8 +233,8 @@ public class SaeaContextTests
             var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
 
             Assert.AreEqual("wrapped-response", body, "客户端应收到普通结果正文");
-            Assert.IsNotNull(SaeaAdapterProbeController.LastRecording, "动作应设置自定义包装流");
-            Assert.AreEqual("wrapped-response", SaeaAdapterProbeController.LastRecording!.Captured, "包装流应记录结果正文");
+            Assert.IsNotNull(CoreProbeController.LastRecording, "动作应设置自定义包装流");
+            Assert.AreEqual("wrapped-response", CoreProbeController.LastRecording!.Captured, "包装流应记录结果正文");
         }).ConfigureAwait(false);
     }
 
@@ -246,7 +247,7 @@ public class SaeaContextTests
     {
         await WithAppAsync(async (port, client) =>
         {
-            var url = TestAppFactory.BaseUrl(port, "/saeaadapter/response/setbodynull");
+            var url = TestAppFactory.BaseUrl(port, "/coreprobe/response/setbodynull");
 
             using var response = await TestAppFactory.GetAsync(client, url).ConfigureAwait(false);
 
@@ -267,7 +268,7 @@ public class SaeaContextTests
     {
         await WithAppAsync(async (port, client) =>
         {
-            using (var response = await TestAppFactory.GetAsync(client, TestAppFactory.BaseUrl(port, "/saeaadapter/cookie/set")).ConfigureAwait(false))
+            using (var response = await TestAppFactory.GetAsync(client, TestAppFactory.BaseUrl(port, "/coreprobe/cookie/set")).ConfigureAwait(false))
             {
                 Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, "写入 Cookie 应返回 200");
 
@@ -282,7 +283,7 @@ public class SaeaContextTests
 
             using (var response = await TestAppFactory.SendWithReadyRetryAsync(client, () =>
             {
-                var request = new HttpRequestMessage(HttpMethod.Get, TestAppFactory.BaseUrl(port, "/saeaadapter/cookie/get"));
+                var request = new HttpRequestMessage(HttpMethod.Get, TestAppFactory.BaseUrl(port, "/coreprobe/cookie/get"));
 
                 request.Headers.TryAddWithoutValidation("Cookie", "luban_cookie=cookie-value");
 
@@ -296,14 +297,14 @@ public class SaeaContextTests
                 Assert.AreEqual("cookie-value", body, "GetCookie 应读取请求携带的 Cookie 值");
             }
 
-            using (var response = await TestAppFactory.GetAsync(client, TestAppFactory.BaseUrl(port, "/saeaadapter/cookie/get")).ConfigureAwait(false))
+            using (var response = await TestAppFactory.GetAsync(client, TestAppFactory.BaseUrl(port, "/coreprobe/cookie/get")).ConfigureAwait(false))
             {
                 var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
 
                 Assert.AreEqual("<null>", body, "未携带 Cookie 时 GetCookie 应返回 null");
             }
 
-            using (var response = await TestAppFactory.GetAsync(client, TestAppFactory.BaseUrl(port, "/saeaadapter/cookie/delete")).ConfigureAwait(false))
+            using (var response = await TestAppFactory.GetAsync(client, TestAppFactory.BaseUrl(port, "/coreprobe/cookie/delete")).ConfigureAwait(false))
             {
                 Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, "删除 Cookie 应返回 200");
 
@@ -326,7 +327,7 @@ public class SaeaContextTests
     {
         await WithAppAsync(async (port, client) =>
         {
-            using var response = await TestAppFactory.GetAsync(client, TestAppFactory.BaseUrl(port, "/saeaadapter/cookie/setmulti")).ConfigureAwait(false);
+            using var response = await TestAppFactory.GetAsync(client, TestAppFactory.BaseUrl(port, "/coreprobe/cookie/setmulti")).ConfigureAwait(false);
 
             Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, "多 Cookie 探针应返回 200");
 
@@ -337,7 +338,7 @@ public class SaeaContextTests
             Assert.IsNotNull(second, "响应应包含 luban_b 的 Set-Cookie");
             StringAssert.Contains(first, "luban_a=1", "第一个 Cookie 值应正确");
             StringAssert.Contains(second, "luban_b=2", "第二个 Cookie 值应正确");
-            StringAssert.Contains(second, "Path=/saeaadapter", "第二个 Cookie 路径应正确");
+            StringAssert.Contains(second, "Path=/coreprobe", "第二个 Cookie 路径应正确");
         }).ConfigureAwait(false);
     }
 

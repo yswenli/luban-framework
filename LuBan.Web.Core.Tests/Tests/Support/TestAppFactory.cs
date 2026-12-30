@@ -9,7 +9,7 @@
 *CLR版本： .net10.0
 *机器名称：WALLE
 *公司名称：yswenli
-*命名空间：LuBan.Web.SaeaAdapter.Tests.Tests.Support
+*命名空间：LuBan.Web.Core.Tests.Support
 *文件名： TestAppFactory
 *版本号： V1.0.0.0
 *唯一标识：0eb2c60d-6e8a-4660-896f-512ca19f6b23
@@ -21,19 +21,25 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/12/30 12:00:00
+*修改时间：2026/12/31 14:00:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：新增，提供随机端口、临时站点根目录与带重试的 HTTP 请求发送。
+*版本号： net10.0
+*描述：迁移到 LuBan.Web.Core.Tests，补充 BaseController 探针宿主所需的最小配置与全局容器桥接。
 *
 *****************************************************************************/
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
 
+using LuBan.Common;
+using LuBan.DI;
+using LuBan.Web.Core;
+
+using Microsoft.Extensions.Configuration;
+
 using SAEA.MVC.Hosting;
 
-namespace LuBan.Web.SaeaAdapter.Tests.Tests.Support;
+namespace LuBan.Web.Core.Tests.Support;
 
 /// <summary>
 /// 适配层端到端用例的宿主工厂：随机回环端口、临时站点根目录与带就绪重试的请求发送。
@@ -48,6 +54,10 @@ public static class TestAppFactory
     private const int ReadyIntervalMilliseconds = 100;
 
     private static readonly TimeSpan ReadyTimeout = TimeSpan.FromSeconds(10);
+
+    private static readonly object HostingSync = new();
+
+    private static bool _hostingConfigInitialized;
 
     /// <summary>
     /// 取一个当前空闲的回环端口，先占后放，避免用例之间撞端口。
@@ -75,7 +85,7 @@ public static class TestAppFactory
     /// <returns>根目录名，相对当前运行根目录</returns>
     public static string CreateRootName()
     {
-        return "saeaadapter-tests-" + Guid.NewGuid().ToString("N");
+        return "luban-web-core-tests-" + Guid.NewGuid().ToString("N");
     }
 
     /// <summary>
@@ -121,6 +131,41 @@ public static class TestAppFactory
     public static SAEAMvcApplication CreateApp(string rootName, int port)
     {
         return new SAEAMvcApplication(rootName, port);
+    }
+
+    /// <summary>
+    /// 为 LuBan BaseController 探针准备最小 HostingOptions 配置并把全局容器桥接到当前应用，
+    /// 确保控制器基类构造时能解析宿主环境。
+    /// </summary>
+    /// <param name="app">已启动的应用实例</param>
+    public static void PrepareCoreHosting(SAEAMvcApplication app)
+    {
+        if (app == null) throw new ArgumentNullException(nameof(app));
+        if (app.ServiceProvider == null) throw new InvalidOperationException("应用尚未启动");
+
+        lock (HostingSync)
+        {
+            if (!_hostingConfigInitialized)
+            {
+                var configuration = new ConfigurationBuilder()
+                    .AddInMemoryCollection(new Dictionary<string, string?>
+                    {
+                        ["HostingOptions:ServiceName"] = "LuBan.Web.Core.Tests",
+                        ["HostingOptions:Domain"] = "http://" + LoopbackHost,
+                        ["HostingOptions:Environment"] = "Test",
+                        ["HostingOptions:AppOptions:Urls:0"] = "http://" + LoopbackHost + ":0",
+                        ["HostingOptions:AppOptions:StartPath"] = "/swagger",
+                        ["HostingOptions:AppOptions:MaxRequestSize"] = "1048576",
+                        ["HostingOptions:AppOptions:StaticPaths:0"] = "wwwroot"
+                    })
+                    .Build();
+
+                configuration.InitConfigUtil();
+                _hostingConfigInitialized = true;
+            }
+
+            new DiContainer(app.ServiceProvider).UseAsGlobal();
+        }
     }
 
     /// <summary>

@@ -9,8 +9,8 @@
 *CLR版本： .net10.0
 *机器名称：WALLE
 *公司名称：yswenli
-*命名空间：LuBan.Web.SaeaAdapter.Tests.Controllers
-*文件名： SaeaAdapterProbeController
+*命名空间：LuBan.Web.Core.Tests.Controllers
+*文件名： CoreProbeController
 *版本号： V1.0.0.0
 *唯一标识：8516d335-3ada-4bf3-8973-686378e19cf2
 *当前的用户域：WALLE
@@ -21,27 +21,28 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/12/30 12:00:00
+*修改时间：2026/12/31 14:00:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：新增，提供上下文读取、请求体、响应体、Cookie 与自定义响应体包装入口。
+*版本号： net10.0
+*描述：迁移到 LuBan.Web.Core.Tests，提供上下文读取、请求体、响应体、Cookie 与自定义响应体包装入口。
 *
 *****************************************************************************/
 using System.Net;
 using System.Text;
 
-using LuBan.Web.SaeaAdapter.Tests.Tests.Support;
+using LuBan.Web.Core.Tests.Support;
+using LuBan.Web.Core.Utils;
 
 using SAEA.MVC.Attributes;
 using SAEA.MVC.Controllers;
 using SAEA.MVC.Results;
 
-namespace LuBan.Web.SaeaAdapter.Tests.Controllers;
+namespace LuBan.Web.Core.Tests.Controllers;
 
 /// <summary>
 /// 适配层端到端用例的探针控制器，覆盖上下文、Cookie 与响应体助手。
 /// </summary>
-public class SaeaAdapterProbeController : Controller
+public class CoreProbeController : Controller
 {
     /// <summary>
     /// 最近一次自定义响应体请求创建的记录流，供用例校验包装写入。
@@ -52,7 +53,7 @@ public class SaeaAdapterProbeController : Controller
     /// 读取当前上下文、自定义报头与客户端 IP，返回以竖线分隔的结果。
     /// </summary>
     /// <returns>上下文探测结果文本</returns>
-    [HttpGet("saeaadapter/context")]
+    [HttpGet("coreprobe/context")]
     public string Context()
     {
         var context = SaeaContext.Current;
@@ -77,7 +78,7 @@ public class SaeaAdapterProbeController : Controller
     /// 连续读取请求体文本两次并验证流位置复位，再读取字节数组与内存流。
     /// </summary>
     /// <returns>以竖线分隔的读取结果与位置</returns>
-    [HttpPost("saeaadapter/body")]
+    [HttpPost("coreprobe/body")]
     public async Task<string> Body()
     {
         var context = SaeaContext.Current!;
@@ -110,7 +111,7 @@ public class SaeaAdapterProbeController : Controller
     /// 以最大 4 个字符读取请求体文本。
     /// </summary>
     /// <returns>截断后的文本与流位置</returns>
-    [HttpPost("saeaadapter/bodytruncated")]
+    [HttpPost("coreprobe/bodytruncated")]
     public async Task<string> BodyTruncated()
     {
         var context = SaeaContext.Current!;
@@ -125,7 +126,7 @@ public class SaeaAdapterProbeController : Controller
     /// 直接向可写响应体写入文本并返回空结果。
     /// </summary>
     /// <returns>空结果</returns>
-    [HttpGet("saeaadapter/response/write")]
+    [HttpGet("coreprobe/response/write")]
     public async Task<ActionResult> ResponseWrite()
     {
         var context = SaeaContext.Current!;
@@ -142,7 +143,7 @@ public class SaeaAdapterProbeController : Controller
     /// 在动作开始阶段读取 HasStarted。
     /// </summary>
     /// <returns>false 或 true 文本</returns>
-    [HttpGet("saeaadapter/response/started")]
+    [HttpGet("coreprobe/response/started")]
     public string ResponseStarted()
     {
         return SaeaContext.Current!.HasStarted() ? "true" : "false";
@@ -152,7 +153,7 @@ public class SaeaAdapterProbeController : Controller
     /// 以自定义包装流设置响应体并返回普通内容结果。
     /// </summary>
     /// <returns>普通内容结果</returns>
-    [HttpGet("saeaadapter/response/setbody")]
+    [HttpGet("coreprobe/response/setbody")]
     public ActionResult ResponseSetBody()
     {
         var context = SaeaContext.Current!;
@@ -170,7 +171,7 @@ public class SaeaAdapterProbeController : Controller
     /// 验证 SetResponseBody 传入 null 时抛出 ArgumentNullException。
     /// </summary>
     /// <returns>异常类型标记文本</returns>
-    [HttpGet("saeaadapter/response/setbodynull")]
+    [HttpGet("coreprobe/response/setbodynull")]
     public string ResponseSetBodyNull()
     {
         var context = SaeaContext.Current!;
@@ -191,7 +192,7 @@ public class SaeaAdapterProbeController : Controller
     /// 写入单个测试 Cookie。
     /// </summary>
     /// <returns>固定文本</returns>
-    [HttpGet("saeaadapter/cookie/set")]
+    [HttpGet("coreprobe/cookie/set")]
     public string CookieSet()
     {
         SaeaContext.Current!.AppendCookie("luban_cookie", "cookie-value", httpOnly: true, sameSite: "Lax");
@@ -203,13 +204,13 @@ public class SaeaAdapterProbeController : Controller
     /// 在同一次响应中写入两个 Cookie。
     /// </summary>
     /// <returns>固定文本</returns>
-    [HttpGet("saeaadapter/cookie/setmulti")]
+    [HttpGet("coreprobe/cookie/setmulti")]
     public string CookieSetMulti()
     {
         var context = SaeaContext.Current!;
 
         context.AppendCookie("luban_a", "1");
-        context.AppendCookie("luban_b", "2", path: "/saeaadapter");
+        context.AppendCookie("luban_b", "2", path: "/coreprobe");
 
         return "cookie-multi";
     }
@@ -218,7 +219,7 @@ public class SaeaAdapterProbeController : Controller
     /// 读取测试 Cookie。
     /// </summary>
     /// <returns>Cookie 值；不存在时为 &lt;null&gt;</returns>
-    [HttpGet("saeaadapter/cookie/get")]
+    [HttpGet("coreprobe/cookie/get")]
     public string CookieGet()
     {
         return SaeaContext.Current!.GetCookie("luban_cookie") ?? "<null>";
@@ -228,7 +229,7 @@ public class SaeaAdapterProbeController : Controller
     /// 删除测试 Cookie。
     /// </summary>
     /// <returns>固定文本</returns>
-    [HttpGet("saeaadapter/cookie/delete")]
+    [HttpGet("coreprobe/cookie/delete")]
     public string CookieDelete()
     {
         SaeaContext.Current!.DeleteCookie("luban_cookie");

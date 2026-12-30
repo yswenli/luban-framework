@@ -21,10 +21,10 @@
 *
 *=====================================================================
 *修改标记
-*修改时间：2026/12/30 18:50:00
+*修改时间：2026/12/31 14:00:00
 *修改人： yswenli
 *版本号： v2026.12.29.2
-*描述：异常处理前解包 SAEA 调用包装异常，保留业务异常与错误请求状态码
+*描述：适配 SaeaContext 迁移到 LuBan.Web.Core.Utils 并移除独立适配层项目引用
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.Attributes;
@@ -96,7 +96,7 @@ public class ErrorHandlingMiddleware(RequestDelegate next)
 
         if (ApiLogAttribute.IsBadRequestException(innerException))
         {
-            await LuBan.Web.SaeaAdapter.SaeaContext.WriteResponseAsync(context, string.Empty, statusCode: 400, contentType: "application/json");
+            await SaeaContext.WriteResponseAsync(context, string.Empty, statusCode: 400, contentType: "application/json");
             stopwatch.Stop();
             Logger.Warn($"BadHttpRequestException: {innerException?.Message}");
             return;
@@ -107,14 +107,14 @@ public class ErrorHandlingMiddleware(RequestDelegate next)
             var message = new Fail(friendlyException).ToJson();
             if (message.IsNotNullOrEmpty())
             {
-                await LuBan.Web.SaeaAdapter.SaeaContext.WriteResponseAsync(context, message, statusCode: friendlyException.HttpStatusCode, contentType: "application/json; charset=utf-8");
+                await SaeaContext.WriteResponseAsync(context, message, statusCode: friendlyException.HttpStatusCode, contentType: "application/json; charset=utf-8");
                 stopwatch.Stop();
                 return;
             }
         }
 
         var result = SerializeUtil.Serialize(new Fail("Server API error, please contact administrator support to resolve this issue.", 500));
-        await LuBan.Web.SaeaAdapter.SaeaContext.WriteResponseAsync(context, result, statusCode: 500, contentType: "application/json");
+        await SaeaContext.WriteResponseAsync(context, result, statusCode: 500, contentType: "application/json");
         stopwatch.Stop();
         try
         {

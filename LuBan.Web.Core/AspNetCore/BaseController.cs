@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/12/30 18:30:00
+*修改时间：2026/12/31 14:00:00
 *修改人： yswenli
 *版本号： v2026.12.29.2
-*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
+*描述：下载与物理文件改用延迟流式 FileStreamResult，支持 Range/HEAD 且不进入静态缓存
 *
 *****************************************************************************/
 
@@ -343,52 +343,46 @@ public abstract class BaseController : Controller
     }
 
     /// <summary>
-    /// 下载文件，
-    /// 支持range请求头
+    /// 下载物理文件，返回延迟流式 FileStreamResult，Range/HEAD 由 SAEA 管线处理
     /// </summary>
     /// <param name="physicsFullFileName">内容文件地址</param>
-    /// <returns></returns>
+    /// <returns>文件不存在或无法打开时返回 404</returns>
     protected async Task<IActionResult> DownloadAsync(string physicsFullFileName)
     {
         var fileInfo = new FileInfo(physicsFullFileName);
         if (!fileInfo.Exists) return NotFound();
-        var fileStream = new FileStream(physicsFullFileName, FileMode.Open, FileAccess.Read, FileShare.Read);
+
+        FileStream fileStream;
+        try
+        {
+            fileStream = new FileStream(physicsFullFileName, FileMode.Open, FileAccess.Read, FileShare.Read);
+        }
+        catch (IOException)
+        {
+            return NotFound();
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return NotFound();
+        }
+
         return await DownloadAsync(fileInfo.Name, fileStream);
     }
 
     /// <summary>
-    /// 下载文件,
-    /// 支持range请求头
+    /// 下载流内容，返回延迟流式 FileStreamResult，支持 Range 与 HEAD
     /// </summary>
-    /// <param name="fileDownloadName"></param>
-    /// <param name="fileStream"></param>
-    /// <returns></returns>
-    protected async Task<IActionResult> DownloadAsync(string fileDownloadName, Stream fileStream)
+    /// <param name="fileDownloadName">下载文件名</param>
+    /// <param name="fileStream">正文数据流；由返回结果负责在响应写出后或未写出释放时关闭</param>
+    /// <returns>延迟流式文件结果</returns>
+    protected Task<IActionResult> DownloadAsync(string fileDownloadName, Stream fileStream)
     {
-        var contentType = FileTypeUtil.GetHttpContentType(fileDownloadName);
-        var length = fileStream.CanSeek ? fileStream.Length : -1;
+        if (fileStream == null) throw new ArgumentNullException(nameof(fileStream));
         try
         {
-            if (Request.Headers.TryGetValue("Range", out var rangeHeader) && !string.IsNullOrEmpty(rangeHeader))
-            {
-                var rangeMatch = Regex.Match(rangeHeader, @"bytes=(\d+)-(\d+)?");
-                if (!rangeMatch.Success)
-                    return BadRequest("Invalid Range header");
-
-                if (!fileStream.CanSeek)
-                    throw new Exception("支持range请求的文件流必须启用UploadOptions:CloudStorageOptions:EnableDownloadCache:true");
-
-                long start = long.Parse(rangeMatch.Groups[1].Value);
-                long end = rangeMatch.Groups[2].Success ? long.Parse(rangeMatch.Groups[2].Value) : length - 1;
-                if (start < 0 || end >= length || start > end)
-                    return BadRequest("Invalid range");
-
-                // SAEA.Mvc 在写出 IFileResult 时按 Range 头自动切片并设置 206/Content-Range
-                return await Task.FromResult<IActionResult>(new FileStreamResult(fileStream, contentType, Path.GetFileName(fileDownloadName)));
-            }
-
-            // 普通下载（强制附件模式）
-            return await Task.FromResult<IActionResult>(new FileStreamResult(fileStream, contentType, Path.GetFileName(fileDownloadName)));
+            var contentType = FileTypeUtil.GetHttpContentType(fileDownloadName);
+            var result = new FileStreamResult(fileStream, contentType, Path.GetFileName(fileDownloadName));
+            return Task.FromResult<IActionResult>(result);
         }
         catch
         {
@@ -453,10 +447,31 @@ public abstract class BaseController : Controller
     protected ActionResult PhysicalFile(string filePath, string contentType, string? fileDownloadName = null)
     {
         if (!FileUtil.Exists(filePath)) return NotFound();
-        return new FileResult(filePath, HttpContext.IsStaticsCached, fileDownloadName)
+
+        FileStream stream;
+        try
         {
-            ContentType = contentType
-        };
+            stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        }
+        catch (IOException)
+        {
+            return NotFound();
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return NotFound();
+        }
+
+        try
+        {
+            // 延迟流式结果不读取整文件也不进入静态资源缓存，Range/HEAD/Content-Disposition 由 SAEA 管线处理
+            return new FileStreamResult(stream, contentType, fileDownloadName);
+        }
+        catch
+        {
+            stream.Dispose();
+            throw;
+        }
     }
 
     #endregion
