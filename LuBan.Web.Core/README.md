@@ -38,6 +38,8 @@ await WebApp.RunWebHostAsync(args);
 | 类别 | 组件 | 说明 |
 |------|------|------|
 | 运行时 | .NET 10.0 | SAEA.Mvc 自托管 HTTP 宿主（不再使用 ASP.NET Core 宿主/Kestrel） |
+| 宿主适配 | LuBan.Web.SaeaAdapter + SAEA.Mvc | 适配层经跨仓库项目引用 `SAEA.Mvc`，不单独打包 |
+| API 文档 | Swashbuckle.AspNetCore 10.3.1 | 仅用于 OpenAPI 元数据生成与内嵌 Swagger UI 静态资源；`Swashbuckle.AspNetCore.Newtonsoft` 已移除（JSON 走 STJ） |
 | 缓存 | LuBan.Redis | Redis 分布式缓存 & 锁 |
 | 系统服务 | Microsoft.Extensions.Hosting.Systemd / Microsoft.Extensions.Hosting.WindowsServices | 保留依赖包；SAEA 宿主不会自动调用 `UseWindowsService`/`UseSystemd` |
 | 审批流 | LuBan.ApprovalFlow | 内置审批流引擎 |
@@ -57,6 +59,8 @@ await WebApp.RunWebHostAsync(args);
 ```bash
 dotnet add package LuBan.Web.Core
 ```
+
+> **源码构建与打包说明**：`LuBan.Web.SaeaAdapter` 通过跨仓库项目引用 `..\..\..\SAEA\Src\SAEA.MVC\SAEA.MVC.csproj` 引用同级 `SAEA` 仓库的 `SAEA.Mvc`（`netstandard2.0`），从源码构建 `LuBan.Web.Core` 需同时检出 `SAEA` 仓库。`LuBan.Web.SaeaAdapter` 当前为 `IsPackable=false`，不单独生成 NuGet 包；`LuBan.Web.Core` 打包产物会生成对 `LuBan.Web.SaeaAdapter 1.0.0` 的包依赖，`LuBan.Orm` 则以 `PrivateAssets="all"` 引用 `SAEA.Mvc`。发布或消费 NuGet 包前需先确定适配层与 `SAEA.Mvc` 的打包/发布方式。
 
 ---
 
@@ -273,7 +277,7 @@ Cron 表达式为 6 段秒级格式（`秒 分 时 日 月 周`），使用 [Cro
 
 ### Swagger 实现与限制
 
-- 保留 `Swashbuckle.AspNetCore`（及 `Microsoft.AspNetCore.App` 框架引用）用于生成 OpenAPI 文档；`SaeaApiDescriptionProvider` 将 SAEA 的 `ApiMetadataProvider` 适配为 Swashbuckle 所需元数据，原有 `Swagger/*` 过滤器、XML 注释、分组、安全定义保持工作。
+- 保留 `Swashbuckle.AspNetCore`（其包自身声明 `Microsoft.AspNetCore.App` 框架引用，项目 csproj 显式保留同一框架引用；实测仅依赖传递引入编译仍成功但不减少版本警告，故保留显式声明）用于生成 OpenAPI 文档；已移除 `Swashbuckle.AspNetCore.Newtonsoft`（`AddSwaggerGenNewtonsoftSupport` 不再调用，JSON 走 STJ）以及旧 `Microsoft.AspNetCore.Authentication.JwtBearer` / `Microsoft.AspNetCore.OpenApi` / `Microsoft.AspNetCore.Mvc.NewtonsoftJson` / `nacos-sdk-csharp.AspNetCore` 包。另外 `LuBan.Common` 依赖的 `UAParser.Core 4.0.7` 也声明了 `Microsoft.AspNetCore.App` 框架引用，因此引用 `LuBan.Common` 的项目仍会传递获得该框架引用（未使用 ASP.NET Core 宿主或 MVC 运行时）。`SaeaApiDescriptionProvider` 将 SAEA 的 `ApiMetadataProvider` 适配为 Swashbuckle 所需元数据，原有 `Swagger/*` 过滤器、XML 注释、分组、安全定义保持工作。
 - UI 不使用 ASP.NET Core 的 `UseSwaggerUI` 中间件，而是由 SAEA 中间件直接输出自定义 HTML 与 Swashbuckle UI 内嵌资源（自动解压 gzip）；`/swagger/zh_CN.js` 为 200 占位脚本。
 - `/swagger/{group}/swagger.json` 支持 `default`/`admin`/`mobile`/`internal`/`open`，`v1` 映射到 `default`，未知分组返回 404；`/swagger-resources` 需要超级管理员登录；`/download`、`/jssdk` 由 `SwaggerController` 提供。
 

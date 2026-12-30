@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2025/4/3 9:34:19
+*修改时间：2026/12/30 18:59:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：环境变量
+*版本号： v2026.12.29.2
+*描述：修复可空引用警告（行为不变）
 *
 *****************************************************************************/
 namespace System;
@@ -35,10 +35,11 @@ namespace System;
 /// </summary>
 public static class EnvironmentUtil
 {
+    // 未设置前保持旧行为为 null，调用方以判空回退默认环境
     /// <summary>
     /// 环境变量
     /// </summary>
-    public static string EnvironmentString { get; set; }
+    public static string EnvironmentString { get; set; } = null!;
 
     /// <summary>
     /// 获取环境，
@@ -68,7 +69,7 @@ public static class EnvironmentUtil
                 {
                     //从配置文件中读取
                     env = NacosConfigUtil.GetEnvironment();
-                    if (env.IsNotNullOrEmpty())
+                    if (!string.IsNullOrEmpty(env))
                     {
                         EnvironmentString = env;
                     }

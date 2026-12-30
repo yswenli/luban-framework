@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/12/30 18:30:00
+*修改时间：2026/12/30 18:59:00
 *修改人： yswenli
 *版本号： v2026.12.29.2
-*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配；修复可空引用警告
 *
 *****************************************************************************/
 using LuBan.Web.SaeaAdapter;
@@ -480,7 +480,7 @@ public static partial class WebApp
     {
         var fn = Path.GetFileName(fileName);
         var pt = Path.GetDirectoryName(fileName);
-        if (pt.IsNotNullOrEmpty())
+        if (!string.IsNullOrEmpty(pt))
         {
             var result = Path.Combine(RootPath, pt);
             return Path.Combine(result, fn);

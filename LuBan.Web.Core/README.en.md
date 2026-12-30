@@ -38,6 +38,8 @@ That simple. The framework automatically reads the `HostingOptions` configuratio
 | Category | Component | Description |
 |----------|-----------|-------------|
 | Runtime | .NET 10.0 | SAEA.Mvc self-hosted HTTP host (no ASP.NET Core host/Kestrel) |
+| Host Adapter | LuBan.Web.SaeaAdapter + SAEA.Mvc | Adapter references `SAEA.Mvc` through a cross-repository project reference and is not packed separately |
+| API Docs | Swashbuckle.AspNetCore 10.3.1 | Used only for OpenAPI metadata generation and embedded Swagger UI assets; `Swashbuckle.AspNetCore.Newtonsoft` has been removed (JSON uses STJ) |
 | Cache | LuBan.Redis | Redis distributed cache & locks |
 | System Service | Microsoft.Extensions.Hosting.Systemd / Microsoft.Extensions.Hosting.WindowsServices | Packages retained; the SAEA host does not call `UseWindowsService`/`UseSystemd` automatically |
 | Approval Flow | LuBan.ApprovalFlow | Built-in approval flow engine |
@@ -57,6 +59,8 @@ That simple. The framework automatically reads the `HostingOptions` configuratio
 ```bash
 dotnet add package LuBan.Web.Core
 ```
+
+> **Building from source and packaging**: `LuBan.Web.SaeaAdapter` references `SAEA.Mvc` (`netstandard2.0`) from the sibling `SAEA` repository through the cross-repository project reference `..\..\..\SAEA\Src\SAEA.MVC\SAEA.MVC.csproj`, so building `LuBan.Web.Core` from source requires a sibling `SAEA` checkout. `LuBan.Web.SaeaAdapter` is currently `IsPackable=false` and is not packed on its own; the `LuBan.Web.Core` package emits a dependency on `LuBan.Web.SaeaAdapter 1.0.0`, while `LuBan.Orm` references `SAEA.Mvc` with `PrivateAssets="all"`. The packaging/publishing story for the adapter and `SAEA.Mvc` must be settled before publishing or consuming NuGet packages.
 
 ---
 
@@ -274,7 +278,7 @@ Cron expressions use the 6-segment seconds format (`seconds minutes hours day mo
 
 ### Swagger Implementation and Limitations
 
-- `Swashbuckle.AspNetCore` (with its `Microsoft.AspNetCore.App` framework reference) is retained for OpenAPI document generation; `SaeaApiDescriptionProvider` adapts SAEA's `ApiMetadataProvider` to the metadata Swashbuckle needs. Existing `Swagger/*` filters, XML comments, grouping and security definitions continue to work.
+- `Swashbuckle.AspNetCore` is retained for OpenAPI document generation (the package itself declares the `Microsoft.AspNetCore.App` framework reference and the project csproj keeps the same explicit framework reference; removing the explicit reference still compiles but does not reduce the version warnings, so it is kept for clarity). `Swashbuckle.AspNetCore.Newtonsoft` (no longer calling `AddSwaggerGenNewtonsoftSupport`; JSON uses STJ) and the legacy `Microsoft.AspNetCore.Authentication.JwtBearer` / `Microsoft.AspNetCore.OpenApi` / `Microsoft.AspNetCore.Mvc.NewtonsoftJson` / `nacos-sdk-csharp.AspNetCore` packages have been removed. In addition, `UAParser.Core 4.0.7` (referenced by `LuBan.Common`) also declares the `Microsoft.AspNetCore.App` framework reference, so projects referencing `LuBan.Common` still receive that framework reference transitively (without using the ASP.NET Core host or MVC runtime). `SaeaApiDescriptionProvider` adapts SAEA's `ApiMetadataProvider` to the metadata Swashbuckle needs. Existing `Swagger/*` filters, XML comments, grouping and security definitions continue to work.
 - The UI does not use ASP.NET Core's `UseSwaggerUI` middleware; a SAEA middleware serves custom HTML and embedded Swashbuckle UI assets (gzip assets decompressed automatically). `/swagger/zh_CN.js` is a 200 placeholder script.
 - `/swagger/{group}/swagger.json` supports `default`/`admin`/`mobile`/`internal`/`open`, maps `v1` to `default`, and returns 404 for unknown groups; `/swagger-resources` requires a super-administrator login; `/download` and `/jssdk` are provided by `SwaggerController`.
 
