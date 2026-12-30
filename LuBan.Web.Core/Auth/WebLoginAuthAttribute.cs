@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2022/9/6 11:15:59
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：用户登录较验
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.Auth;
@@ -64,11 +64,11 @@ public class WebLoginAuthAttribute : BaseFilterAttribute
         }
 
         var userIdKey = "UserID".GetMD5Str();
-        var cuid = context.HttpContext.Request.Cookies[userIdKey];
+        var cuid = LuBan.Web.SaeaAdapter.SaeaContext.GetCookie(context.HttpContext, userIdKey);
         if (cuid.IsNullOrEmpty())
         {
-            var relativePath = context.HttpContext.Request.Path;
-            var query = relativePath + context.HttpContext.Request.QueryString;
+            var relativePath = LuBan.Web.SaeaAdapter.SaeaContext.GetRequestPath(context.HttpContext);
+            var query = relativePath + LuBan.Web.SaeaAdapter.SaeaContext.GetRequestQueryString(context.HttpContext);
             var redirectUrl = _redirect + "?redirect=" + query.UrlEncode();
             if (!redirectUrl.StartsWith("/") || redirectUrl.Contains("://"))
             {
@@ -80,9 +80,9 @@ public class WebLoginAuthAttribute : BaseFilterAttribute
 
         if (!long.TryParse(AESUtil.Decrypt(cuid.UrlDecode(), KeyIvExtensions.DEFAULTKEY), out _))
         {
-            context.HttpContext.Response.Cookies.Delete(userIdKey);
-            var relativePath = context.HttpContext.Request.Path;
-            var query = relativePath + context.HttpContext.Request.QueryString;
+            LuBan.Web.SaeaAdapter.SaeaContext.DeleteCookie(context.HttpContext, userIdKey);
+            var relativePath = LuBan.Web.SaeaAdapter.SaeaContext.GetRequestPath(context.HttpContext);
+            var query = relativePath + LuBan.Web.SaeaAdapter.SaeaContext.GetRequestQueryString(context.HttpContext);
             context.Result = new RedirectResult(_redirect + "?redirect=" + query.UrlEncode());
             return;
         }

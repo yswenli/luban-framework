@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2025/9/15 16:01:10
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：分布式锁
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 
@@ -103,16 +103,16 @@ public class DistributedLockAttribute : BaseFilterAttribute
                 lockKey = $"{LockName}_{context.HttpContext.Request.Query[VariableName]}";
                 break;
             case EnumVariableType.Form:
-                lockKey = $"{LockName}_{context.HttpContext.Request.Form[VariableName]}";
+                lockKey = $"{LockName}_{context.HttpContext.Form?[VariableName]}";
                 break;
             case EnumVariableType.Route:
                 lockKey = $"{LockName}_{context.RouteData.Values[VariableName]}";
                 break;
             case EnumVariableType.Header:
-                lockKey = $"{LockName}_{context.HttpContext.Request.Headers[VariableName]}";
+                lockKey = $"{LockName}_{(context.HttpContext.Request.Headers.TryGetValue(VariableName, out var headerValue) ? headerValue : string.Empty)}";
                 break;
             case EnumVariableType.Cookie:
-                lockKey = $"{LockName}_{context.HttpContext.Request.Cookies[VariableName]}";
+                lockKey = $"{LockName}_{LuBan.Web.SaeaAdapter.SaeaContext.GetCookie(context.HttpContext, VariableName)}";
                 break;
             case EnumVariableType.ContextUser:
                 lockKey = $"{LockName}_{SessionUser.UserId}";
@@ -139,7 +139,7 @@ public class DistributedLockAttribute : BaseFilterAttribute
         }
         if (_tokenLocal.Value == null)
         {
-            context.Result = new ConflictResult();
+            context.Result = new StatusCodeResult(409);
             return;
         }
         await next.Invoke();

@@ -21,22 +21,42 @@
 *
 *=====================================================================
 *修改标记
-*修改时间：2022/7/14 14:06:59
-*修改人： walle.wen
-*版本号： V1.0.0.0
-*描述：Swagger Doc配置
+*修改时间：2026/12/30 18:30:00
+*修改人： yswenli
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
-
 namespace LuBan.Web.Core.Swagger;
 
 #nullable disable warnings
+
+using Microsoft.AspNetCore.Mvc.ApiExplorer;
+using Microsoft.AspNetCore.Mvc.Controllers;
+using Microsoft.AspNetCore.Routing;
 
 /// <summary>
 /// Swagger Doc配置
 /// </summary>
 public static class SwaggerConfigureService
 {
+    /// <summary>
+    /// 当前由 ServiceHost 创建的 SAEA MVC 应用实例，供 Swagger 元数据适配器读取控制器与路由
+    /// </summary>
+    internal static SAEAMvcApplication Application { get; set; }
+
+    /// <summary>
+    /// 注册 Swashbuckle 服务注册期需要的 IWebHostEnvironment 适配器
+    /// </summary>
+    /// <param name="services">服务集合</param>
+    /// <param name="environment">SAEA 宿主环境</param>
+    public static void AddSwaggerHostEnvironment(this IServiceCollection services, HostEnvironment environment)
+    {
+        if (environment == null) throw new ArgumentNullException(nameof(environment));
+        services.TryAddSingleton<Microsoft.AspNetCore.Hosting.IWebHostEnvironment>(
+            new SwaggerHostEnvironmentAdapter(environment));
+    }
+
     /// <summary>
     /// 设置配置swagger
     /// </summary>
@@ -50,7 +70,8 @@ public static class SwaggerConfigureService
         }
         ConsoleUtil.WriteLineWithCount("正在加载Swagger API文档", color: ConsoleColor.Green);
 
-        //生成swagger.json文档
+        services.AddSingleton<IApiDescriptionGroupCollectionProvider, SaeaApiDescriptionProvider>();
+
         services.AddSwaggerGen(options =>
         {
             var servers = options.SwaggerGeneratorOptions.Servers;
@@ -61,7 +82,6 @@ public static class SwaggerConfigureService
                 Description = "配置的域名地址"
             });
 
-            //带或不带参数启动            
             var docUrl = $"{WebApp.ReadArgs<string>("urls")}";
             var sdkUrl = string.Empty;
             if (docUrl.IsNullOrEmpty())
@@ -70,7 +90,6 @@ public static class SwaggerConfigureService
             }
             sdkUrl = docUrl + "/jssdk?documents=";
             docUrl += "/download?documents=";
-            //若是带环境参数启动的（一般是在docker中启动时）
             var env = WebApp.ReadArgs<string>("environment");
             if (env.IsNotNullOrEmpty())
             {
@@ -99,29 +118,31 @@ public static class SwaggerConfigureService
                         }
                     });
             }
-            // 注册阻止KeyValuePair<string, StringValues>生成的过滤器
             options.SchemaFilter<ExcludeKeyValuePairSchemaFilter>();
             options.DocumentFilter<RemoveGenericSchemaDocumentFilter>();
 
-            //只加载当前应用程序域中的相关程序集，减少内存占用
             var currentAssemblies = AppDomain.CurrentDomain.GetAssemblies()
                 .Where(a => !string.IsNullOrEmpty(a.FullName))
-                .Where(a => 
-                    a.FullName.StartsWith("WebApplication1") || 
+                .Where(a =>
+                    a.FullName.StartsWith("WebApplication1") ||
                     a.FullName.StartsWith("LuBanFramework") ||
-                    a.FullName.StartsWith("System")) // 只加载系统核心程序集
+                    a.FullName.StartsWith("System"))
                 .Distinct();
-            
+
             foreach (var assembly in currentAssemblies)
             {
                 if (!hostingOptions.AppOptions.DisableSwagger)
                 {
                     try
                     {
-                        var xmlPath = assembly.Location.Replace(".dll", ".xml").Replace(".exe", ".xml");
-                        if (FileUtil.Exists(xmlPath))
+                        var location = string.IsNullOrEmpty(assembly.Location) ? null : assembly.Location;
+                        if (location != null)
                         {
-                            options.IncludeXmlComments(xmlPath, true);
+                            var xmlPath = location.Replace(".dll", ".xml").Replace(".exe", ".xml");
+                            if (FileUtil.Exists(xmlPath))
+                            {
+                                options.IncludeXmlComments(xmlPath, true);
+                            }
                         }
                     }
                     catch (Exception ex)
@@ -130,12 +151,9 @@ public static class SwaggerConfigureService
                     }
                 }
             }
-            
+
             options.OrderActionsBy(o => o.ActionDescriptor.DisplayName);
 
-
-
-            //Swagger 文档中添加较验
             var scheme = new OpenApiSecurityScheme()
             {
                 Description = "Authorization header. \r\nExample: 'Bearer yswenli'",
@@ -150,7 +168,6 @@ public static class SwaggerConfigureService
                 [new OpenApiSecuritySchemeReference("Authorization", doc)] = []
             });
 
-            //swagger分组
             options.DocInclusionPredicate((docName, apiDescription) =>
             {
                 var template = apiDescription.ActionDescriptor.AttributeRouteInfo?.Template ?? string.Empty;
@@ -181,19 +198,15 @@ public static class SwaggerConfigureService
                 }
             });
 
-
             options.CustomSchemaIds(type => type.FullName);
 
-            //添加隐藏的过滤
             options.DocumentFilter<SwaggerApiFilter>();
             options.DocumentFilter<SwaggerLowerCaseFilter>();
             options.OperationFilter<SwaggerFileUploadFilter>();
-
-            //增加接口安全参数
             options.OperationFilter<SwaggerSafeComparisonFilter>();
             options.OperationFilter<SwaggerJwtFilter>();
             options.OperationFilter<SwaggerDisplayNameFilter>();
-            //返回控制器和方法名称
+
             options.CustomOperationIds(apiDesc =>
             {
                 var ca = apiDesc.ActionDescriptor as ControllerActionDescriptor;
@@ -212,12 +225,9 @@ public static class SwaggerConfigureService
 
                 return "";
             });
-
         });
-        //添加Swagger Gen Newtonsoft Support 支持
-        services.AddSwaggerGenNewtonsoftSupport();
+
         //用于swagger MarkDown生成
         services.AddSwaggerMarkdownDoc();
-
     }
 }

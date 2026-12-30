@@ -21,12 +21,16 @@
 *
 *=================================================
 *修改标记
-*修改时间：2023/12/4 13:57:07
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：WebApi辅助角色服务工具类
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
+using LuBan.Web.SaeaAdapter;
+
+using SAEA.MVC.Serialization;
+
 namespace System;
 
 /// <summary>
@@ -36,11 +40,17 @@ public static partial class WebApp
 {
     static string[] _args;
 
+    static readonly object _mvcJsonLock = new();
+
+    static bool _mvcJsonConfigured;
+
     /// <summary>
     /// WebApi辅助角色服务工具类
     /// </summary>
     static WebApp()
     {
+        EnsureMvcJsonConfigured();
+
         AppDomain.CurrentDomain.UnhandledException += (s, e) =>
         {
             try
@@ -50,6 +60,44 @@ public static partial class WebApp
             }
             catch { }
         };
+    }
+
+    /// <summary>
+    /// 配置 SAEA.Mvc JSON 序列化口径，保证与 LuBan 对外接口输出一致
+    /// </summary>
+    public static void EnsureMvcJsonConfigured()
+    {
+        if (_mvcJsonConfigured) return;
+
+        lock (_mvcJsonLock)
+        {
+            if (_mvcJsonConfigured) return;
+
+            MvcJson.Configure(options =>
+            {
+                options.PropertyNameCaseInsensitive = true;
+                options.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
+                options.DictionaryKeyPolicy = null;
+                options.NumberHandling = JsonNumberHandling.AllowReadingFromString;
+                options.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
+                options.AllowTrailingCommas = true;
+                options.ReferenceHandler = ReferenceHandler.IgnoreCycles;
+                options.Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping;
+                options.WriteIndented = false;
+
+                // 移除 SAEA 内置的毫秒日期转换器，改为 LuBan 对外约定的秒级格式
+                for (var i = options.Converters.Count - 1; i >= 0; i--)
+                {
+                    var converter = options.Converters[i];
+                    if (converter is JsonConverter<DateTime> && converter.GetType().Name == "DateTimeJsonConverter")
+                        options.Converters.RemoveAt(i);
+                }
+
+                options.Converters.Add(new LuBan.Common.Serialization.DateTimeJsonConverter("yyyy-MM-dd HH:mm:ss"));
+            });
+
+            _mvcJsonConfigured = true;
+        }
     }
 
     /// <summary>
@@ -192,7 +240,7 @@ public static partial class WebApp
     /// <summary>
     /// 获取http上下文
     /// </summary>
-    public static HttpContext? HttpContext
+    public static SAEA.MVC.Hosting.HttpContext? HttpContext
     {
         get
         {
@@ -209,21 +257,16 @@ public static partial class WebApp
     /// <summary>
     /// 环境
     /// </summary>
-    public static IWebHostEnvironment WebHostEnvironment => DiContainer.Instance.GetService<IWebHostEnvironment>() ?? throw new InvalidOperationException("初始化环境失败");
+    public static HostEnvironment WebHostEnvironment => DiContainer.Instance.GetService<HostEnvironment>() ?? throw new InvalidOperationException("初始化环境失败");
 
     /// <summary>
     /// 获取客户端ip
     /// </summary>
     /// <param name="httpContext"></param>
     /// <returns></returns>
-    public static string GetClientIp(this HttpContext httpContext)
+    public static string GetClientIp(this SAEA.MVC.Hosting.HttpContext httpContext)
     {
-        var ip = httpContext.Request.Headers["X-Forwarded-For"].FirstOrDefault();
-        if (ip.IsNullOrWhiteSpace())
-        {
-            ip = httpContext.Connection.RemoteIpAddress?.ToString() ?? "";
-        }
-        return ip;
+        return SaeaContext.GetClientIp(httpContext);
     }
 
     /// <summary>
@@ -231,16 +274,14 @@ public static partial class WebApp
     /// </summary>
     /// <param name="request"></param>
     /// <returns></returns>
-    /// <exception cref="ArgumentNullException"></exception>
-    public static bool IsAjaxRequest(this HttpRequest request)
+    public static bool IsAjaxRequest(this SAEA.Http.HttpRequest request)
     {
-        if (request == null)
+        if (request?.Headers == null)
             return false;
 
-        if (request.Headers != null && request.Headers.ContainsKey("X-Requested-With"))
+        if (request.Headers.TryGetValue("X-Requested-With", out var requestedWith))
         {
-            var requestedWith = request.Headers["X-Requested-With"].ToString();
-            return (requestedWith == "XMLHttpRequest" || requestedWith == "X-AjaxRequest" || requestedWith == "X-Html5Request");
+            return requestedWith == "XMLHttpRequest" || requestedWith == "X-AjaxRequest" || requestedWith == "X-Html5Request";
         }
         return false;
     }
@@ -250,21 +291,9 @@ public static partial class WebApp
     /// </summary>
     /// <param name="context"></param>
     /// <returns></returns>
-    public static async Task<MemoryStream> GetRequestBodyAsync(this HttpContext context)
+    public static Task<MemoryStream> GetRequestBodyAsync(this SAEA.MVC.Hosting.HttpContext context)
     {
-        var ms = new MemoryStream();
-        if (context.Request.ContentLength > 0 && context.Request.Body != null)
-        {
-            if (!context.Request.Body.CanSeek)
-            {
-                context.Request.EnableBuffering();
-            }
-            context.Request.Body.Seek(0, SeekOrigin.Begin);
-            await context.Request.Body.CopyToAsync(ms);
-            context.Request.Body.Seek(0, SeekOrigin.Begin);
-            ms.Seek(0, SeekOrigin.Begin);
-        }
-        return ms;
+        return SaeaContext.GetRequestBodyAsync(context);
     }
 
     /// <summary>
@@ -272,13 +301,9 @@ public static partial class WebApp
     /// </summary>
     /// <param name="context"></param>
     /// <returns></returns>
-    public static async Task<byte[]> GetRequestBodyBytesAsync(this HttpContext context)
+    public static Task<byte[]> GetRequestBodyBytesAsync(this SAEA.MVC.Hosting.HttpContext context)
     {
-        var ms = await context.GetRequestBodyAsync();
-        if (ms == null) return [];
-        var bytes = ms.ToArray();
-        ms.Dispose();
-        return bytes;
+        return SaeaContext.GetRequestBodyBytesAsync(context);
     }
 
     /// <summary>
@@ -288,29 +313,9 @@ public static partial class WebApp
     /// <param name="maxLength"></param>
     /// <param name="encoding"></param>
     /// <returns></returns>
-    public static async Task<string> GetRequestBodyTextAsync(this HttpContext context, int maxLength = 64 * 1024, Encoding? encoding = null)
+    public static Task<string> GetRequestBodyTextAsync(this SAEA.MVC.Hosting.HttpContext context, int maxLength = 64 * 1024, Encoding? encoding = null)
     {
-        if (encoding == null)
-        {
-            encoding = Encoding.UTF8;
-        }
-        var txt = string.Empty;
-        //ContentLength为null表示chunked传输或HTTP/2无内容长度头，body仍可能有内容
-        if (context.Request.ContentLength is null or > 0 && context.Request.Body != null)
-        {
-            if (!context.Request.Body.CanSeek)
-            {
-                context.Request.EnableBuffering();
-            }
-            context.Request.Body.Seek(0, SeekOrigin.Begin);
-            txt = await context.Request.Body.ReadToEndAsync(encoding, maxLength, leaveOpen: true);
-            context.Request.Body.Seek(0, SeekOrigin.Begin);
-        }
-        if (txt.IsNotNullOrEmpty() && txt.Length > maxLength)
-        {
-            txt = txt[..maxLength];
-        }
-        return txt;
+        return SaeaContext.GetRequestBodyTextAsync(context, maxLength, encoding);
     }
 
 
@@ -319,18 +324,15 @@ public static partial class WebApp
     /// </summary>
     /// <param name="context"></param>
     /// <returns></returns>
-    public static async Task<MemoryStream> GetResposeBodyAsync(this HttpContext context)
+    public static async Task<MemoryStream> GetResposeBodyAsync(this SAEA.MVC.Hosting.HttpContext context)
     {
         var ms = new MemoryStream();
-        if (context.Response.ContentLength > 0 && context.Response.Body != null)
+        var body = context.ResponseBody;
+        if (body != null && body.CanSeek && body.CanRead)
         {
-            if (!context.Response.Body.CanSeek)
-            {
-                return ms;
-            }
-            context.Response.Body.Position = 0;
-            await context.Response.Body.CopyToAsync(ms);
-            context.Response.Body.Position = 0;
+            body.Position = 0;
+            await body.CopyToAsync(ms);
+            body.Position = 0;
             ms.Position = 0;
         }
         return ms;
@@ -341,35 +343,28 @@ public static partial class WebApp
     /// </summary>
     /// <param name="context"></param>
     /// <returns></returns>
-    public static async Task<byte[]> GetResposeBodyBytesAsync(this HttpContext context)
+    public static async Task<byte[]> GetResposeBodyBytesAsync(this SAEA.MVC.Hosting.HttpContext context)
     {
-        var ms = await context.GetResposeBodyAsync();
-        if (ms == null) return [];
-        ms.Position = 0;
-        var bytes = ms.ToArray();
-        ms.Dispose();
-        return bytes;
+        using var ms = await context.GetResposeBodyAsync();
+        return ms.ToArray();
     }
 
     /// <summary>
     /// 获取回复body内容
     /// </summary>
     /// <param name="context"></param>
+    /// <param name="maxLength"></param>
     /// <param name="encoding"></param>
     /// <returns></returns>
-    public static async Task<string> GetResposeBodyTextAsync(this HttpContext context, int maxLength = 64 * 1024, Encoding? encoding = null)
+    public static async Task<string> GetResposeBodyTextAsync(this SAEA.MVC.Hosting.HttpContext context, int maxLength = 64 * 1024, Encoding? encoding = null)
     {
-        if (encoding == null)
-        {
-            encoding = Encoding.UTF8;
-        }
-        var txt = string.Empty;
-        if (context.Response.ContentLength > 0 && context.Response.Body != null)
-        {
-            context.Response.Body.Seek(0, SeekOrigin.Begin);
-            txt = await context.Response.Body.ReadToEndAsync(encoding, maxLength, leaveOpen: true);
-            context.Response.Body.Seek(0, SeekOrigin.Begin);
-        }
+        encoding ??= Encoding.UTF8;
+        var body = context.ResponseBody;
+        if (body == null || !body.CanSeek || !body.CanRead)
+            return string.Empty;
+        body.Position = 0;
+        var txt = await body.ReadToEndAsync(encoding, maxLength, leaveOpen: true);
+        body.Position = 0;
         if (txt.IsNotNullOrEmpty() && txt.Length > maxLength)
         {
             txt = txt[..maxLength];
@@ -377,30 +372,31 @@ public static partial class WebApp
         return txt;
     }
 
-
-
     /// <summary>
     /// 获取请求的JWT令牌
     /// </summary>
     /// <param name="request"></param>
     /// <returns></returns>
-    public static string GetJwtToken(this HttpRequest request)
+    public static string GetJwtToken(this SAEA.Http.HttpRequest request)
     {
-        if (request.Headers.TryGetValue("Authorization", out var authHeader))
+        if (request?.Headers != null && request.Headers.TryGetValue("Authorization", out var authHeader) && !string.IsNullOrEmpty(authHeader))
         {
-            var token = authHeader.ToString();
+            var token = authHeader.Trim();
             if (token.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
             {
                 return token.Substring("Bearer ".Length).Trim();
             }
         }
-        if (request.Query.TryGetValue("access_token", out var accessToken))
+        if (request?.Query != null)
         {
-            return accessToken.ToString();
-        }
-        if (request.Query.TryGetValue("token", out var queryToken))
-        {
-            return queryToken.ToString();
+            if (request.Query.TryGetValue("access_token", out var accessToken))
+            {
+                return accessToken;
+            }
+            if (request.Query.TryGetValue("token", out var queryToken))
+            {
+                return queryToken;
+            }
         }
         return string.Empty;
     }

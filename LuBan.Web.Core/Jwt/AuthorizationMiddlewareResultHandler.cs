@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2025/12/2 15:28:17
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：处理jwt登录逻辑
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.Jwt;
@@ -32,43 +32,40 @@ namespace LuBan.Web.Core.Jwt;
 /// <summary>
 /// 处理jwt登录逻辑
 /// </summary>
-public class AuthorizationMiddlewareResultHandler : IAuthorizationMiddlewareResultHandler
+public class AuthorizationMiddlewareResultHandler
 {
     /// <summary>
     /// 处理jwt登录逻辑
     /// </summary>
-    /// <param name="next"></param>
-    /// <param name="context"></param>
-    /// <param name="policy"></param>
-    /// <param name="authorizeResult"></param>
-    /// <returns></returns>
-    public async Task HandleAsync(RequestDelegate next, HttpContext context, AuthorizationPolicy policy, PolicyAuthorizationResult authorizeResult)
+    /// <param name="context">当前请求上下文</param>
+    /// <param name="isAuthenticated">JWT 是否已认证通过</param>
+    /// <returns>接管时返回 401/403 JSON 结果；认证与用户状态都有效时返回 null 继续执行</returns>
+    public static Task<SAEA.MVC.Results.ActionResult> HandleAsync(SAEA.MVC.Hosting.HttpContext context, bool isAuthenticated)
     {
-        // 判断是否为"未登录"场景
-        if (authorizeResult.AuthorizationFailure?.FailureReasons.Any(r =>
-            r.Message.Contains("User is not authenticated") ||
-            r.Message.Contains("未认证")) ?? false)
+        if (!isAuthenticated)
         {
-            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-            context.Response.ContentType = "application/json; charset=utf-8";
-            await context.Response.WriteAsync(new Fail<string>("当前操作未登录，请先登录", 401).ToJson());
-            return;
+            return Task.FromResult<SAEA.MVC.Results.ActionResult>(CreateJsonResult(new Fail<string>("当前操作未登录，请先登录", 401).ToJson(), HttpStatusCode.Unauthorized));
         }
 
-        // 验证当前登录用户状态
         if (SessionUser.UserId < 1 || SessionUser.CurrentUser == null || SessionUser.CurrentUser.Status != EnumEnableStatus.Enable)
         {
-            var response = context.Response;
-            response.Clear();
-            response.StatusCode = StatusCodes.Status403Forbidden;
-            response.ContentType = "application/json; charset=utf-8";
-            var isApiRequest = context.Request.Path.StartsWithSegments("/api");
-            var isHtmlRequest = context.Request.Headers.Accept.ToString().Contains("text/html");
-            await response.WriteAsync(new Fail<string>("当前登录用户不存在或已被禁用", 403).ToJson());
-            return;
+            return Task.FromResult<SAEA.MVC.Results.ActionResult>(CreateJsonResult(new Fail<string>("当前登录用户不存在或已被禁用", 403).ToJson(), HttpStatusCode.Forbidden));
         }
 
-        // 认证通过，继续执行后续逻辑
-        await next(context);
+        return Task.FromResult<SAEA.MVC.Results.ActionResult>(null!);
+    }
+
+    /// <summary>
+    /// 构建 JSON 状态响应结果
+    /// </summary>
+    /// <param name="json">JSON 正文</param>
+    /// <param name="status">HTTP 状态码</param>
+    /// <returns>内容结果</returns>
+    private static ContentResult CreateJsonResult(string json, HttpStatusCode status)
+    {
+        return new ContentResult(json, status)
+        {
+            ContentType = "application/json; charset=utf-8"
+        };
     }
 }

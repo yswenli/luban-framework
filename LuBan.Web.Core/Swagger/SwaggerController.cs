@@ -21,23 +21,20 @@
 *
 *=====================================================================
 *修改标记
-*修改时间：2022/6/21 11:12:41
-*修改人： walle.wen
-*版本号： V1.0.0.0
-*描述：Swagger生成markdown
+*修改时间：2026/12/30 18:30:00
+*修改人： yswenli
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
-
 namespace LuBan.Web.Core.Swagger;
 
 /// <summary>
 /// Swagger生成markdown
 /// </summary>
-[ApiController]
 [SwaggerHidden]
-public class SwaggerController : ControllerBase
+public class SwaggerController : Controller
 {
-
     /// <summary>
     /// 生成markdown文档
     /// </summary>
@@ -46,14 +43,15 @@ public class SwaggerController : ControllerBase
     /// <param name="documents"></param>
     /// <returns></returns>
     [HttpGet("download")]
-    public IActionResult DownloadDoc([FromServices] ISwaggerDocGenerator swaggerDocGenerator, [FromServices] IWebHostEnvironment environment, [FromQuery, Required(ErrorMessage = "请在地址栏中输入参数 documents，且参数 documents 的值仅支持\"default\",\"admin\",\"mobile\",\"internal\",\"open\"")] string documents)
+    public IActionResult DownloadDoc([FromServices] ISwaggerDocGenerator swaggerDocGenerator, [FromServices] HostEnvironment environment, [FromQuery, Required(ErrorMessage = "请在地址栏中输入参数 documents，且参数 documents 的值仅支持\"default\",\"admin\",\"mobile\",\"internal\",\"open\"")] string documents)
     {
+        _ = environment;
         try
         {
             var bytes = swaggerDocGenerator.GetSwaggerDocContent(documents);
             var mime = "application/octet-stream";
             var name = $"{documents}-http-api-document.md";
-            return new FileContentResult(bytes, mime) { FileDownloadName = name };
+            return new FileContentResult(bytes, mime, name);
         }
         catch (Exception ex)
         {
@@ -69,14 +67,15 @@ public class SwaggerController : ControllerBase
     /// <param name="documents"></param>
     /// <returns></returns>
     [HttpGet("jssdk")]
-    public IActionResult GenerateJsSdk([FromServices] ISwaggerDocGenerator swaggerDocGenerator, [FromServices] IWebHostEnvironment environment, [FromQuery, Required(ErrorMessage = "请在地址栏中输入参数 documents，且参数 documents 的值仅支持\"default\",\"admin\",\"mobile\",\"internal\",\"open\"")] string documents)
+    public IActionResult GenerateJsSdk([FromServices] ISwaggerDocGenerator swaggerDocGenerator, [FromServices] HostEnvironment environment, [FromQuery, Required(ErrorMessage = "请在地址栏中输入参数 documents，且参数 documents 的值仅支持\"default\",\"admin\",\"mobile\",\"internal\",\"open\"")] string documents)
     {
+        _ = environment;
         try
         {
             var bytes = swaggerDocGenerator.GetSwaggerJsSdk(documents);
             var mime = "application/octet-stream";
             var name = $"{documents}-api-sdk.js";
-            return new FileContentResult(bytes, mime) { FileDownloadName = name };
+            return new FileContentResult(bytes, mime, name);
         }
         catch (Exception ex)
         {

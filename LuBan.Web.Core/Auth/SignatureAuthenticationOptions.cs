@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2023/12/5 10:26:37
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：签名认证方案配置项。
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.Auth
@@ -32,7 +32,7 @@ namespace LuBan.Web.Core.Auth
     /// <summary>
     /// Signature 身份验证选项
     /// </summary>
-    public class SignatureAuthenticationOptions : AuthenticationSchemeOptions
+    public class SignatureAuthenticationOptions
     {
         /// <summary>
         /// 请求时间允许的偏差范围
@@ -42,15 +42,6 @@ namespace LuBan.Web.Core.Auth
         /// <summary>
         /// Signature 身份验证事件
         /// </summary>
-        public new SignatureAuthenticationEvent? Events
-        {
-            get
-            {
-                if (base.Events != null)
-                    return (SignatureAuthenticationEvent)base.Events;
-                return null;
-            }
-            set => base.Events = value;
-        }
+        public SignatureAuthenticationEvent? Events { get; set; }
     }
 }

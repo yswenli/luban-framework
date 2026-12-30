@@ -21,13 +21,12 @@
 *
 *=================================================
 *修改标记
-*修改时间：2024/9/10 17:19:24
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：大文件控制器
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
-
 namespace LuBan.Web.Core.Controllers;
 
 /// <summary>
@@ -35,107 +34,65 @@ namespace LuBan.Web.Core.Controllers;
 /// </summary>
 public sealed class ExtraFileController : BaseApiController
 {
-    static readonly int _bufferSize = 10 * 1024 * 1024;
     static readonly UploadOptions _uploadOptions = ConfigUtil.Read<UploadOptions>() ?? throw new Exception("上传配置文件不存在");
 
     /// <summary>
     /// 上传大文件
     /// </summary>
     /// <returns></returns>
-    [DisableRequestSizeLimit, HttpPost, SwaggerUIUploadFiles, ClearFormValueModelBinding]
+    [HttpPost, SwaggerUIUploadFiles, ClearFormValueModelBinding]
     public async Task<Result> Upload(CancellationToken ct)
     {
-        var tempFiles = new List<string>();
         try
         {
             var result = new List<string>();
-            var request = HttpContext.Request;
-            var boundary = request.GetMultipartBoundary();
-            if (string.IsNullOrEmpty(boundary))
+            var form = HttpContext.Form;
+            if (form?.Files == null || form.Files.Count < 1)
             {
                 return ErrorResult("boundary is null");
             }
 
-            using (var bodyStream = request.Body)
+            foreach (var file in form.Files)
             {
-                var reader = new MultipartReader(boundary, bodyStream, _bufferSize);
-                var section = await reader.ReadNextSectionAsync(ct);
-                while (section != null && !ct.IsCancellationRequested)
+                if (ct.IsCancellationRequested)
+                    return ErrorResult("上传已取消");
+
+                var originalFileName = file.FileName;
+                if (!ValidateExtension(originalFileName))
                 {
-                    ContentDispositionHeaderValue? header = section?.GetContentDispositionHeader() ?? null;
-                    if (header != null && (header.FileName.HasValue || header.FileNameStar.HasValue))
-                    {
-                        var fileSection = section?.AsFileSection();
-                        var originalFileName = fileSection?.FileName;
-                        
-                        if (!ValidateExtension(originalFileName))
-                        {
-                            section = await reader.ReadNextSectionAsync(ct);
-                            continue;
-                        }
+                    continue;
+                }
 
-                        var tempFilePath = Path.GetTempFileName();
-                        tempFiles.Add(tempFilePath);
+                var fileSize = file.Length;
+                if (!ValidateFileSize(fileSize))
+                {
+                    continue;
+                }
 
-                        if (fileSection?.FileStream != null)
-                        {
-                            using (var fs = new FileStream(tempFilePath, FileMode.Create, FileAccess.Write))
-                            {
-                                await fileSection.FileStream.CopyToAsync(fs, _bufferSize, ct);
-                            }
+                using var fs = file.OpenReadStream();
+                var dbFile = await DiContainer.Instance.GetRequiredService<FileHandler>().HandleUploadFileAsync(
+                    HostingOptions.Default.Domain,
+                    WebApp.WebHostEnvironment?.ContentRootPath ?? "",
+                    fs,
+                    originalFileName ?? "unknown",
+                    fileSize,
+                    null,
+                    false,
+                    ct);
 
-                            var fileInfo = new FileInfo(tempFilePath);
-                            var fileSize = fileInfo.Length;
-
-                            if (!ValidateFileSize(fileSize))
-                            {
-                                FileUtil.Delete(tempFilePath);
-                                tempFiles.Remove(tempFilePath);
-                                section = await reader.ReadNextSectionAsync(ct);
-                                continue;
-                            }
-
-                            using var fs2 = new FileStream(tempFilePath, FileMode.Open, FileAccess.Read);
-                            var dbFile = await DiContainer.Instance.GetRequiredService<FileHandler>().HandleUploadFileAsync(
-                                HostingOptions.Default.Domain,
-                                WebApp.WebHostEnvironment?.ContentRootPath ?? "",
-                                fs2,
-                                originalFileName ?? "unknown",
-                                fileSize,
-                                null,
-                                false,
-                                ct);
-
-                            if (dbFile != null)
-                            {
-                                result.Add(dbFile.Url ?? $"/api/File/Download/{dbFile.Id}");
-                            }
-
-                            FileUtil.Delete(tempFilePath);
-                            tempFiles.Remove(tempFilePath);
-                        }
-                    }
-                    section = await reader.ReadNextSectionAsync(ct);
+                if (dbFile != null)
+                {
+                    result.Add(dbFile.Url ?? $"/api/File/Download/{dbFile.Id}");
                 }
             }
             return SuccessResult(result);
         }
         catch (OperationCanceledException)
         {
-            foreach (var tempFile in tempFiles)
-            {
-                if (FileUtil.Exists(tempFile))
-                    FileUtil.Delete(tempFile);
-            }
             return ErrorResult("上传已取消");
         }
         catch (Exception ex)
         {
-            foreach (var tempFile in tempFiles)
-            {
-                if (FileUtil.Exists(tempFile))
-                    FileUtil.Delete(tempFile);
-            }
             return ErrorResult(ex);
         }
     }
@@ -143,13 +100,13 @@ public sealed class ExtraFileController : BaseApiController
     private static bool ValidateExtension(string? fileName)
     {
         if (string.IsNullOrEmpty(fileName)) return false;
-        
+
         var extension = Path.GetExtension(fileName).ToLower();
         if (string.IsNullOrEmpty(extension)) return false;
-        
+
         if (_uploadOptions.ExtensionNames == null || _uploadOptions.ExtensionNames.Count == 0)
             return true;
-        
+
         return _uploadOptions.ExtensionNames.Contains(extension);
     }
 
@@ -172,7 +129,7 @@ public sealed class ExtraFileController : BaseApiController
         {
             return BadRequest("Invalid file path");
         }
-        
+
         if (FileUtil.Exists(filePath)) { return PhysicalFile(filePath, "application/octet-stream", fileName); }
         return NotFound();
     }
@@ -180,12 +137,12 @@ public sealed class ExtraFileController : BaseApiController
     private static bool IsPathSafe(string path)
     {
         if (string.IsNullOrEmpty(path)) return false;
-        
+
         var fullPath = Path.GetFullPath(path);
         var basePath = Path.GetFullPath(WebApp.GetPhysicalFilePath(""));
         if (!basePath.EndsWith(Path.DirectorySeparatorChar))
             basePath += Path.DirectorySeparatorChar;
-        
+
         return fullPath.StartsWith(basePath, StringComparison.OrdinalIgnoreCase);
     }
 }

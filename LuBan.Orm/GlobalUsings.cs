@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2023/12/1 18:42:01
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：项目级全局 using 声明，集中管理常用命名空间。
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 global using LuBan.Common;
@@ -45,10 +45,10 @@ global using Mapster;
 
 global using MapsterMapper;
 
-global using Microsoft.AspNetCore.Mvc.Controllers;
-global using Microsoft.AspNetCore.Mvc.Filters;
 global using Microsoft.Extensions.Configuration;
 global using Microsoft.Extensions.DependencyInjection;
+
+global using SAEA.MVC.Filters;
 
 global using System.Text.Json.Serialization;
 

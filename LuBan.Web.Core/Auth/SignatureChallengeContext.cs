@@ -21,43 +21,56 @@
 *
 *=================================================
 *修改标记
-*修改时间：2023/12/5 10:27:17
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：Signature 身份验证质询上下文
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
-namespace LuBan.Web.Core.Auth
-{
+namespace LuBan.Web.Core.Auth;
 
+/// <summary>
+/// Signature 身份验证质询上下文
+/// </summary>
+public class SignatureChallengeContext
+{
     /// <summary>
     /// Signature 身份验证质询上下文
     /// </summary>
-    public class SignatureChallengeContext : PropertiesContext<SignatureAuthenticationOptions>
+    /// <param name="context">当前请求上下文</param>
+    /// <param name="scheme">认证方案名</param>
+    /// <param name="options">签名认证选项</param>
+    public SignatureChallengeContext(SAEA.MVC.Hosting.HttpContext context,
+        string scheme,
+        SignatureAuthenticationOptions options)
     {
-        /// <summary>
-        /// Signature 身份验证质询上下文
-        /// </summary>
-        /// <param name="context"></param>
-        /// <param name="scheme"></param>
-        /// <param name="options"></param>
-        /// <param name="properties"></param>
-        public SignatureChallengeContext(HttpContext context,
-            AuthenticationScheme scheme,
-            SignatureAuthenticationOptions options,
-            AuthenticationProperties properties)
-            : base(context, scheme, options, properties)
-        {
-        }
-
-        /// <summary>
-        /// 在认证期间出现的异常
-        /// </summary>
-        public Exception AuthenticateFailure { get; set; }
-
-        /// <summary>
-        /// 指定是否已被处理，如果已处理，则跳过默认认证逻辑
-        /// </summary>
-        public bool Handled { get; private set; }
+        Context = context;
+        Scheme = scheme;
+        Options = options;
     }
+
+    /// <summary>
+    /// 当前请求上下文
+    /// </summary>
+    public SAEA.MVC.Hosting.HttpContext Context { get; }
+
+    /// <summary>
+    /// 认证方案名
+    /// </summary>
+    public string Scheme { get; }
+
+    /// <summary>
+    /// 签名认证选项
+    /// </summary>
+    public SignatureAuthenticationOptions Options { get; }
+
+    /// <summary>
+    /// 在认证期间出现的异常
+    /// </summary>
+    public Exception AuthenticateFailure { get; set; }
+
+    /// <summary>
+    /// 指定是否已被处理，如果已处理，则跳过默认认证逻辑
+    /// </summary>
+    public bool Handled { get; private set; }
 }

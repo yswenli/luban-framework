@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2022/10/25 14:33:29
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：html的select控件
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 
@@ -221,107 +221,4 @@ public static class HtmlSelectExtension
         return ToHtmlSelect(list, name, description, defaultValue, className, style);
     }
 
-    /// <summary>
-    /// 获取select html
-    /// </summary>
-    /// <param name="htmlHelper"></param>
-    /// <param name="selectModel"></param>
-    /// <returns></returns>
-    public static IHtmlContent RawSelectForm(this IHtmlHelper htmlHelper, HtmlSelect selectModel)
-    {
-        var sb = new StringBuilder();
-        try
-        {
-            sb.Append($"<label for=\"{HtmlSelectEncoder.HtmlEncode(selectModel.Name)}\">{(selectModel.Description.IsNullOrEmpty() ? HtmlSelectEncoder.HtmlEncode(selectModel.Name) : HtmlSelectEncoder.HtmlEncode(selectModel.Description))}</label>");
-            if (selectModel.Style.IsNullOrEmpty())
-            {
-                sb.Append($"<select id=\"{HtmlSelectEncoder.HtmlEncode(selectModel.Name)}\" name=\"{HtmlSelectEncoder.HtmlEncode(selectModel.Name)}\" class=\"{HtmlSelectEncoder.HtmlEncode(selectModel.ClassName)}\">");
-            }
-            else
-            {
-                sb.Append($"<select id=\"{HtmlSelectEncoder.HtmlEncode(selectModel.Name)}\" name=\"{HtmlSelectEncoder.HtmlEncode(selectModel.Name)}\" class=\"{HtmlSelectEncoder.HtmlEncode(selectModel.ClassName)}\" style=\"{HtmlSelectEncoder.HtmlEncode(selectModel.Style)}\">");
-            }
-            sb.Append($"<option value=\"\">请选择</option>");
-            if (selectModel != null && selectModel.Data != null)
-            {
-                foreach (var item in selectModel.Data)
-                {
-                    if (item.Value == selectModel.DefaultValue)
-                    {
-                        sb.Append($"<option value=\"{HtmlSelectEncoder.HtmlEncode(item.Value)}\" selected>{HtmlSelectEncoder.HtmlEncode(item.Text)}</option>");
-                    }
-                    else
-                    {
-                        sb.Append($"<option value=\"{HtmlSelectEncoder.HtmlEncode(item.Value)}\">{HtmlSelectEncoder.HtmlEncode(item.Text)}</option>");
-                    }
-                }
-            }
-            sb.Append("</select>");
-        }
-        catch (Exception ex)
-        {
-            Logger.Error("HtmlSelectExtension.SelectForm", ex);
-        }
-        return htmlHelper.Raw(sb.ToString());
-    }
-
-    /// <summary>
-    /// 获取select html 
-    /// </summary>
-    /// <param name="htmlHelper"></param>
-    /// <param name="name"></param>
-    /// <param name="description"></param>
-    /// <param name="defaultValue"></param>
-    /// <param name="data"></param>
-    /// <param name="className"></param>
-    /// <param name="style"></param>
-    /// <returns></returns>
-    public static IHtmlContent RawSelectForm(this IHtmlHelper htmlHelper, string name, string description, dynamic defaultValue, IEnumerable<HtmlSelectOption> data, string className = "select2", string style = "width:100%;")
-    {
-        return htmlHelper.RawSelectForm(new HtmlSelect(name, description, defaultValue, data, className, style));
-    }
-
-    /// <summary>
-    /// 获取select html
-    /// </summary>
-    /// <param name="htmlHelper"></param>
-    /// <param name="name"></param>
-    /// <param name="data"></param>
-    /// <param name="className"></param>
-    /// <param name="style"></param>
-    /// <returns></returns>
-    public static IHtmlContent RawSelectForm(this IHtmlHelper htmlHelper, string name, IEnumerable<HtmlSelectOption> data, string className = "select2", string style = "width:100%;")
-    {
-        return htmlHelper.RawSelectForm(new HtmlSelect(name, string.Empty, null, data, className, style));
-    }
-
-    /// <summary>
-    /// 获取select html
-    /// </summary>
-    /// <typeparam name="T"></typeparam>
-    /// <param name="htmlHelper"></param>
-    /// <param name="name"></param>
-    /// <param name="dic"></param>
-    /// <param name="className"></param>
-    /// <param name="style"></param>
-    /// <returns></returns>
-    public static IHtmlContent RawSelectForm<T>(this IHtmlHelper htmlHelper, string name, Dictionary<string, T> dic, string className = "select2", string style = "width:100%;")
-    {
-        return htmlHelper.RawSelectForm(dic.ToHtmlSelect(name, string.Empty, null, className, style));
-    }
-
-    /// <summary>
-    /// 获取select html
-    /// </summary>
-    /// <typeparam name="T"></typeparam>
-    /// <param name="htmlHelper"></param>
-    /// <param name="name"></param>
-    /// <param name="list"></param>
-    /// <param name="className"></param>
-    /// <param name="style"></param>
-    /// <returns></returns>
-    public static IHtmlContent RawSelectForm<T>(this IHtmlHelper htmlHelper, string name, IEnumerable<T> list, string className = "select2", string style = "width:100%;")
-    {
-        return htmlHelper.RawSelectForm(list.ToHtmlSelect(name, string.Empty, null, className, style));
-    }
 }

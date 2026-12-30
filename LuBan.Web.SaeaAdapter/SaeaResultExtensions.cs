@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/12/30 12:00:00
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
 *版本号： V1.0.0.0
-*描述：新增，迁移文件流下载、文本导出、DataTable/模型导出与 MapPath。
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 namespace LuBan.Web.SaeaAdapter;
@@ -151,6 +151,43 @@ public static class SaeaResultExtensions
             return CsvUtil.ExportStreamFromModels(data, splitStr, columnNameList, namePairs).Download(fileName);
 
         return ExcelUtil.ExportStreamFromModels(data, fileName, columnNameList: columnNameList, namePairs: namePairs).Download(fileName);
+    }
+
+    /// <summary>
+    /// 从内容根目录的 Download 子目录读取文件创建下载结果，拒绝目录穿越路径
+    /// </summary>
+    /// <param name="env">宿主环境</param>
+    /// <param name="fileName">Download 目录下的文件名或相对路径</param>
+    /// <returns>文件流结果；路径非法时返回 400 对象结果，文件不存在时返回空结果</returns>
+    public static ActionResult Download(this HostEnvironment env, string fileName)
+    {
+        if (env == null) throw new ArgumentNullException(nameof(env));
+
+        var path = Path.Combine(env.ContentRootPath, "Download");
+
+        Directory.CreateDirectory(path);
+
+        var filePath = Path.Combine(path, fileName ?? string.Empty);
+
+        string fullPath;
+        string basePath;
+
+        try
+        {
+            fullPath = Path.GetFullPath(filePath);
+            basePath = Path.GetFullPath(path);
+        }
+        catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException)
+        {
+            return new BadRequestObjectResult("Invalid file path");
+        }
+
+        var basePathWithSeparator = basePath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+
+        if (!fullPath.StartsWith(basePathWithSeparator, StringComparison.OrdinalIgnoreCase))
+            return new BadRequestObjectResult("Invalid file path");
+
+        return fullPath.Download();
     }
 
     /// <summary>

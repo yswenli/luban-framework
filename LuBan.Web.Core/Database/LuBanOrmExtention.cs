@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2023/12/1 18:31:29
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：LuBanOrm相关初始化
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 
@@ -229,8 +229,8 @@ internal static class LuBanOrmExtention
     /// 数据范围权限： 仅本人数据、本部门数据、本部门及以下数据、本机构数据、本机构及以下数据、全部数据
     /// </summary>
     /// <param name="app"></param>
-    internal static void UseDataScopePermission(this IApplicationBuilder app)
+    internal static void UseDataScopePermission(this SAEAMvcApplication app)
     {
-        app.UseMiddleware<LuBanOrmMiddleware>();
+        app.Filters.Add(new LuBanOrmMiddleware());
     }
 }

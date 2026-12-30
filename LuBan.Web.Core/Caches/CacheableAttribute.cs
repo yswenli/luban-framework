@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2025/12/5 11:28:51
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：标记aspnetcore api方法结果可以被缓存
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 
@@ -78,7 +78,7 @@ public class CacheableAttribute : Attribute, IAsyncActionFilter, IOrderedFilter
     /// <returns></returns>
     public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
     {
-        var result = context.GetCacheValue<ObjectResult>(Name);
+        var result = context.GetCacheValue<ActionResult>(Name);
 
         if (result != null)
         {

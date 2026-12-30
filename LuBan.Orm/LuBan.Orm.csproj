@@ -39,10 +39,7 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<FrameworkReference Include="Microsoft.AspNetCore.App" />
-	</ItemGroup>
-
-	<ItemGroup>
+		<ProjectReference Include="..\..\..\SAEA\Src\SAEA.MVC\SAEA.MVC.csproj" PrivateAssets="all" />
 		<ProjectReference Include="..\LuBan.Common\LuBan.Common.csproj" />
 		<ProjectReference Include="..\LuBan.DI\LuBan.DI.csproj" />
 		<ProjectReference Include="..\LuBan.Linq\LuBan.Linq.csproj" />

@@ -21,124 +21,107 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/7/6
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：在线用户验证中间件
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
-
 namespace LuBan.Web.Core.Attributes;
 
 /// <summary>
 /// 在线用户验证中间件
 /// </summary>
-public class OnlineUserMiddleware
+public class OnlineUserMiddleware : IAsyncResourceFilter
 {
-    private readonly RequestDelegate _next;
-
-    /// <summary>
-    /// 本地缓存过期时间（秒）
-    /// </summary>
     private const int CacheExpiredSeconds = 30;
 
     /// <summary>
-    /// 在线用户验证中间件
+    /// 在线用户校验
     /// </summary>
-    /// <param name="next"></param>
-    public OnlineUserMiddleware(RequestDelegate next)
+    /// <param name="context">资源过滤器上下文</param>
+    /// <param name="next">下游执行委托</param>
+    /// <returns></returns>
+    public async Task OnResourceExecutionAsync(ResourceExecutingContext context, ResourceExecutionDelegate next)
     {
-        _next = next;
-    }
-
-    /// <summary>
-    /// 在线用户验证中间件
-    /// </summary>
-    /// <remarks>
-    /// 异常处理策略：
-    /// - FriendlyException: 返回401，表示验证失败（会话过期、被踢下线等）
-    /// - 其他Exception: 返回500，表示系统故障（数据库错误、网络问题等）
-    /// 采用fail-close策略确保安全性，但区分验证失败和系统故障避免误判。
-    /// </remarks>
-    /// <param name="context"></param>
-    public async Task InvokeAsync(HttpContext context)
-    {
-        var endpoint = context.GetEndpoint();
-        if (endpoint?.Metadata.GetMetadata<IAllowAnonymous>() != null)
+        var metadata = context.ActionDescriptor?.EndpointMetadata;
+        if (metadata != null && metadata.Any(m => m is AllowAnonymousAttribute))
         {
-            await _next(context);
+            await next();
             return;
         }
 
         var userId = SessionUser.UserId;
         if (userId == 0)
         {
-            await _next(context);
+            await next();
             return;
         }
 
         var tenantId = SessionUser.TenantId;
         var cacheKey = $"{CacheConst.KeyUserOnline}{tenantId}:{userId}";
-
         try
         {
             var session = MemoryCache.Instance.Get<OnlineUserSession>(cacheKey);
-
             if (session == null)
             {
                 session = await OnlineUserStoreProvider.Store.ReadAsync(tenantId, userId);
             }
-
             var expireSeconds = HostingOptions.Default.AppOptions.JwtAuthConfig?.AccessExpiration ?? 7200;
             if (session == null || session.LastActiveTime.AddSeconds(expireSeconds) < DateTime.UtcNow)
             {
-                await UnauthorizedAsync(context);
+                SetUnauthorized(context);
                 return;
             }
-
             await OnlineUserStoreProvider.Store.RefreshAsync(tenantId, userId);
             session.LastActiveTime = DateTime.UtcNow;
             var cacheSeconds = Math.Min(expireSeconds, CacheExpiredSeconds);
             MemoryCache.Instance.Set(cacheKey, session, TimeSpan.FromSeconds(cacheSeconds));
-
-            await _next(context);
+            await next();
         }
         catch (FriendlyException)
         {
-            await UnauthorizedAsync(context);
+            SetUnauthorized(context);
         }
         catch (Exception ex)
         {
             Logger.Error($"在线用户验证系统错误：{cacheKey}", ex);
-            context.Response.StatusCode = StatusCodes.Status500InternalServerError;
-            context.Response.ContentType = "application/json; charset=utf-8";
-            await context.Response.WriteAsync(new Fail<string>("系统错误，请稍后重试", 500).ToJson());
+            context.Result = new ContentResult(new Fail<string>("系统错误，请稍后重试", 500).ToJson(), HttpStatusCode.InternalServerError)
+            {
+                ContentType = "application/json; charset=utf-8"
+            };
         }
     }
 
-    private static async Task UnauthorizedAsync(HttpContext context)
+    /// <summary>
+    /// 设置未登录响应结果
+    /// </summary>
+    /// <param name="context">资源过滤器上下文</param>
+    static void SetUnauthorized(ResourceExecutingContext context)
     {
-        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
-        context.Response.ContentType = "application/json; charset=utf-8";
-        await context.Response.WriteAsync(new Fail<string>("当前操作未登录或会话已过期，请重新登录", 401).ToJson());
+        context.Result = new ContentResult(new Fail<string>("当前操作未登录或会话已过期，请重新登录", 401).ToJson(), HttpStatusCode.Unauthorized)
+        {
+            ContentType = "application/json; charset=utf-8"
+        };
     }
 }
 
 /// <summary>
-/// 在线用户验证中间件
+/// 在线用户验证中间件扩展
 /// </summary>
 public static class OnlineUserMiddlewareExtensions
 {
     /// <summary>
-    /// 使用在线用户验证中间件
+    /// 在启用在线用户配置时注册在线用户校验全局过滤器
     /// </summary>
-    /// <param name="builder"></param>
-    public static IApplicationBuilder UseOnlineUserMiddleware(this IApplicationBuilder builder)
+    /// <param name="app"></param>
+    /// <returns></returns>
+    public static SAEAMvcApplication UseOnlineUserMiddleware(this SAEAMvcApplication app)
     {
         if (HostingOptions.Default.AppOptions.OnlineUser.Enabled)
         {
-            return builder.UseMiddleware<OnlineUserMiddleware>();
+            app.Filters.Add<OnlineUserMiddleware>();
         }
-        return builder;
+        return app;
     }
 }

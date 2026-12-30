@@ -21,13 +21,12 @@
 *
 *=====================================================================
 *修改标记
-*修改时间：2022/7/8 9:34:00
-*修改人： walle.wen
-*版本号： V1.0.0.0
-*描述：中间件扩展类
+*修改时间：2026/12/30 18:30:00
+*修改人： yswenli
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
-
 namespace LuBan.Web.Core.AspNetCore.Extentions;
 
 /// <summary>
@@ -36,10 +35,8 @@ namespace LuBan.Web.Core.AspNetCore.Extentions;
 public sealed class AspNetCoreMiddlewareExtention
 {
     RequestDelegate _next;
-
-    Action<HttpContext> _onInvoking;
-
-    Action<HttpContext> _onInvoked;
+    Action<SAEA.MVC.Hosting.HttpContext> _onInvoking;
+    Action<SAEA.MVC.Hosting.HttpContext> _onInvoked;
 
     /// <summary>
     /// 中间件扩展类
@@ -48,13 +45,11 @@ public sealed class AspNetCoreMiddlewareExtention
     /// <param name="onInvoking"></param>
     /// <param name="onInvoked"></param>
     public AspNetCoreMiddlewareExtention(RequestDelegate nextDelegate,
-        Action<HttpContext> onInvoking,
-        Action<HttpContext> onInvoked)
+        Action<SAEA.MVC.Hosting.HttpContext> onInvoking,
+        Action<SAEA.MVC.Hosting.HttpContext> onInvoked)
     {
         _next = nextDelegate;
-
         _onInvoking = onInvoking;
-
         _onInvoked = onInvoked;
     }
 
@@ -63,16 +58,15 @@ public sealed class AspNetCoreMiddlewareExtention
     /// </summary>
     /// <param name="httpContext"></param>
     /// <returns></returns>
-    public async Task Invoke(HttpContext httpContext)
+    public async Task Invoke(SAEA.MVC.Hosting.HttpContext httpContext)
     {
         _onInvoking?.Invoke(httpContext);
-
         if (_next != null)
             await _next.Invoke(httpContext);
-
         _onInvoked?.Invoke(httpContext);
     }
 }
+
 /// <summary>
 /// 中间件扩展类
 /// </summary>
@@ -85,9 +79,9 @@ public static class AspNetCoreMiddlewareExtionsService
     /// <param name="onInvoking"></param>
     /// <param name="onInvoked"></param>
     public static void AddCustomerMiddleware(this IApplicationBuilder app,
-        Action<HttpContext> onInvoking,
-        Action<HttpContext> onInvoked)
+        Action<SAEA.MVC.Hosting.HttpContext> onInvoking,
+        Action<SAEA.MVC.Hosting.HttpContext> onInvoked)
     {
-        app.UseMiddleware<AspNetCoreMiddlewareExtention>(onInvoking, onInvoked);
+        app.Use(next => new AspNetCoreMiddlewareExtention(next, onInvoking, onInvoked).Invoke);
     }
 }

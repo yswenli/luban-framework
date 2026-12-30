@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/7/13 12:05:30
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：演示站点全局 using 声明
+*版本号： net10.0
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 
@@ -54,8 +54,16 @@ global using LuBan.Web.Core.Utils;
 
 global using Mapster;
 
-global using Microsoft.AspNetCore.Authorization;
-global using Microsoft.AspNetCore.Mvc;
+global using SAEA.MVC.Attributes;
+global using SAEA.MVC.Controllers;
+global using SAEA.MVC.Filters;
+global using SAEA.MVC.Http;
+global using SAEA.MVC.ModelBinding;
+global using SAEA.MVC.Results;
+
+global using IFormFile = SAEA.MVC.Http.IFormFile;
+global using IFormFileCollection = SAEA.MVC.Http.IFormFileCollection;
+global using IFormCollection = SAEA.MVC.Http.IFormCollection;
 
 global using Services.ApiServices;
 

@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/12/30 17:14:19
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：移除实时通信端点映射
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.AspNetCore;
@@ -34,81 +34,26 @@ namespace LuBan.Web.Core.AspNetCore;
 /// </summary>
 public static class RequestLimit
 {
-    static readonly UploadOptions _uploadOptions;
-
     /// <summary>
-    /// 请求限制类
-    /// </summary>
-    static RequestLimit()
-    {
-        _uploadOptions = NacosConfigUtil.Read<UploadOptions>() ?? throw new Exception("读取上传配置失败");
-    }
-
-    /// <summary>
-    /// 配置请求大小限制,
-    /// 设置接收文件长度的最大值,另外需要在具体的action方法上添加:
-    //[RequestSizeLimit()],
-    //[DisableRequestSizeLimit]
+    /// 配置请求大小限制；实际请求体上限由 SAEA.Mvc 宿主配置承接
     /// </summary>
     /// <param name="services"></param>
     /// <param name="hostingOptions"></param>
     public static void ConfigServerHost(this IServiceCollection services, HostingOptions hostingOptions)
     {
+        _ = services;
+        _ = hostingOptions;
         ConsoleUtil.WriteLineWithCount("正在配置http宿主级请求限制", color: ConsoleColor.Green);
-        //主机级
-        services.Configure<KestrelServerOptions>(options =>
-        {
-            options.Limits.MaxRequestBodySize = hostingOptions.AppOptions.MaxRequestSize;
-            options.AddServerHeader = false;
-            options.Limits.KeepAliveTimeout = TimeSpan.FromMinutes(10);
-            options.Limits.RequestHeadersTimeout = TimeSpan.FromMinutes(10);
-
-            var urls = hostingOptions.AppOptions.Urls;
-            foreach (var url in urls)
-            {
-                // 使用 Uri 解析，兼容 IPv6 地址与未显式指定端口的场景
-                if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Port <= 0)
-                {
-                    // 无端口时按协议取默认端口（http:80 / https:443）
-                    var defaultPort = url.StartsWith("https", StringComparison.OrdinalIgnoreCase) ? 443 : 80;
-                    Listen(options, defaultPort, url);
-                    continue;
-                }
-                Listen(options, uri.Port, url);
-            }
-
-            static void Listen(KestrelServerOptions options, int port, string url)
-            {
-                options.ListenAnyIP(port, listenOptions =>
-                {
-                    listenOptions.Protocols = HttpProtocols.Http1AndHttp2AndHttp3;
-                    if (url.StartsWith("https", StringComparison.OrdinalIgnoreCase))
-                        listenOptions.UseHttps();
-                });
-            }
-        });
-        //services.Configure<HttpSysOptions>();        
-
-        //配置表单选项（包括单个文件大小等）
-        services.Configure<FormOptions>(x =>
-        {
-            x.MultipartBodyLengthLimit = _uploadOptions.MaxSize;
-            x.BufferBody = false;
-            x.MemoryBufferThreshold = _uploadOptions.MemoryBufferThreshold;
-            x.ValueLengthLimit = (int)_uploadOptions.MaxSize;
-            x.MultipartHeadersLengthLimit = 64 * 1024;
-        });
     }
-
 
     /// <summary>
     /// 配置服务信息
     /// </summary>
-    /// <param name="app"></param>
-    public static void SetServerInfo(this HttpContext httpContext)
+    /// <param name="httpContext"></param>
+    public static void SetServerInfo(this SAEA.MVC.Hosting.HttpContext httpContext)
     {
-        httpContext.Response.Headers.Append("WC1TZXJ2ZXI=".ConvertToUTF8Str(), "Q3ljbG9wc0ZyYW1ld29yZFNlcnZlcg==".ConvertToUTF8Str());
-        httpContext.Response.Headers.Append("WC1EZXZlbG9wZWQtQnk=".ConvertToUTF8Str(), "eXN3ZW5saQ==".ConvertToUTF8Str());
+        httpContext.Response.Headers["WC1TZXJ2ZXI=".ConvertToUTF8Str()] = "Q3ljbG9wc0ZyYW1ld29ya1NlcnZlcg==".ConvertToUTF8Str();
+        httpContext.Response.Headers["WC1EZXZlbG9wZWQtQnk=".ConvertToUTF8Str()] = "eXN3ZW5saQ==".ConvertToUTF8Str();
     }
 
     /// <summary>
@@ -117,23 +62,18 @@ public static class RequestLimit
     /// <param name="app"></param>
     /// <param name="hostingOptions"></param>
     /// <returns></returns>
-    public static IApplicationBuilder SetEnablePartialRequest(this IApplicationBuilder app, HostingOptions hostingOptions)
+    public static SAEAMvcApplication SetEnablePartialRequest(this SAEAMvcApplication app, HostingOptions hostingOptions)
     {
-        //是否启用大文件的分段获取
         if (!hostingOptions.AppOptions.EnablePartialRequest)
         {
             return app.Use(async (context, next) =>
             {
-                // 检查请求是否包含Range头部
                 if (context.Request.Headers.ContainsKey("Range"))
                 {
-                    context.Response.StatusCode = 200;
-                    await context.Response.WriteAsync("Scope request not supported");
+                    await LuBan.Web.SaeaAdapter.SaeaContext.WriteResponseAsync(context, "Scope request not supported", statusCode: 200, contentType: "text/plain; charset=utf-8");
+                    return;
                 }
-                else
-                {
-                    await next();
-                }
+                await next();
             });
         }
         return app;
@@ -144,36 +84,24 @@ public static class RequestLimit
     /// </summary>
     /// <param name="app"></param>
     /// <returns></returns>
-    public static IApplicationBuilder SetServerInfo(this IApplicationBuilder app)
+    public static SAEAMvcApplication SetServerInfo(this SAEAMvcApplication app)
     {
-        return app.Use(next => context =>
+        return app.Use(async (context, next) =>
         {
-            var delete = next(context);
+            await next();
             context.SetServerInfo();
-            return delete;
         });
     }
 
     /// <summary>
-    /// 配置端点路由
+    /// 兼容保留的端点配置入口，SAEA.Mvc 在请求管道内自动完成路由与端点执行
     /// </summary>
     /// <param name="app"></param>
     /// <param name="hostingOptions"></param>
     /// <returns></returns>
-    public static IApplicationBuilder SetEndPoints(this IApplicationBuilder app, HostingOptions hostingOptions)
+    public static SAEAMvcApplication SetEndPoints(this SAEAMvcApplication app, HostingOptions hostingOptions)
     {
-        return app.UseEndpoints(endpoints =>
-        {
-            //支持控制器
-            endpoints.MapControllers();
-
-            //支持默认路由
-            endpoints.MapControllerRoute(
-                name: "default",
-                pattern: "{controller=Home}/{action=Index}/{id?}");
-
-            //支持razor页面
-            endpoints.MapRazorPages();
-        });
+        _ = hostingOptions;
+        return app;
     }
 }

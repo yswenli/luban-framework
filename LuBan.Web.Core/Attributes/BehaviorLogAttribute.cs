@@ -11,6 +11,13 @@
 *文件名： BehaviorLogAttribute
 *描述：后台数据变更行为日志采集特性
 *
+*=================================================
+*修改标记
+*修改时间：2026/12/30 18:30:00
+*修改人： yswenli
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 过滤器上下文与结果结构
+*
 *****************************************************************************/
 
 using LuBan.Web.Core.Services;
@@ -114,7 +121,7 @@ public class BehaviorLogAttribute : BaseFilterAttribute
             return;
         }
 
-        var descriptor = context.ActionDescriptor as ControllerActionDescriptor;
+        var descriptor = context.ActionDescriptor as ActionDescriptor;
         var entityType = ResolveEntityType(descriptor, Entity);
         var operateType = ResolveOperateType(descriptor, OperateType);
         if (operateType == EnumBehaviorLogOperateType.Other)
@@ -182,7 +189,7 @@ public class BehaviorLogAttribute : BaseFilterAttribute
     /// </summary>
     private async Task WriteLogAsync(
         ActionExecutingContext context,
-        ControllerActionDescriptor? descriptor,
+        ActionDescriptor? descriptor,
         Type? entityType,
         EnumBehaviorLogOperateType operateType,
         long? key,
@@ -293,12 +300,35 @@ public class BehaviorLogAttribute : BaseFilterAttribute
     /// </summary>
     private static object? ResolveResultValue(ActionExecutedContext context)
     {
-        var value = context.Result switch
+        object? value = null;
+        if (context.Result is ObjectResult objectResult)
         {
-            ObjectResult objectResult => objectResult.Value,
-            JsonResult jsonResult => jsonResult.Value,
-            _ => null
-        };
+            value = objectResult.Value;
+        }
+        else if (context.Result is JsonResult jsonResult && jsonResult.Content != null && jsonResult.Content.Length > 0)
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(jsonResult.Content);
+                var root = document.RootElement;
+                if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("result", out var resultElement))
+                {
+                    var resultJson = resultElement.GetRawText();
+                    if (long.TryParse(resultElement.ValueKind == JsonValueKind.String ? resultElement.GetString() : resultJson, out var id))
+                        return id;
+                    return resultJson;
+                }
+                if (root.ValueKind == JsonValueKind.Number && root.TryGetInt64(out var number))
+                    return number;
+                if (root.ValueKind == JsonValueKind.True) return true;
+                if (root.ValueKind == JsonValueKind.False) return false;
+                if (root.ValueKind == JsonValueKind.String) return root.GetString();
+            }
+            catch
+            {
+            }
+            return null;
+        }
 
         //返回值可能已被统一结果过滤器包装成 Success/Fail，需取出其中的真实数据
         if (value != null && IsApiResultType(value.GetType()))
@@ -323,7 +353,7 @@ public class BehaviorLogAttribute : BaseFilterAttribute
     /// <summary>
     /// 按 SetStatus 类接口入参中的状态值推断启用/停用
     /// </summary>
-    private static EnumBehaviorLogOperateType? ResolveStatusOperateType(ControllerActionDescriptor? descriptor, IDictionary<string, object?> actionArguments)
+    private static EnumBehaviorLogOperateType? ResolveStatusOperateType(ActionDescriptor? descriptor, IDictionary<string, object> actionArguments)
     {
         var actionName = descriptor?.ActionName ?? string.Empty;
         if (!actionName.StartsWith("SetStatus", StringComparison.OrdinalIgnoreCase))
@@ -364,7 +394,7 @@ public class BehaviorLogAttribute : BaseFilterAttribute
     /// <summary>
     /// 解析业务实体类型，优先使用特性声明，其次按 Db{控制器名} 约定匹配
     /// </summary>
-    private static Type? ResolveEntityType(ControllerActionDescriptor? descriptor, Type? declared)
+    private static Type? ResolveEntityType(ActionDescriptor? descriptor, Type? declared)
     {
         if (declared != null)
         {
@@ -375,7 +405,9 @@ public class BehaviorLogAttribute : BaseFilterAttribute
             return null;
         }
 
-        var controllerName = descriptor.ControllerTypeInfo.Name;
+        var controllerType = descriptor.ControllerType;
+        if (controllerType == null) return null;
+        var controllerName = controllerType.Name;
         if (controllerName.EndsWith("Controller", StringComparison.OrdinalIgnoreCase))
         {
             controllerName = controllerName[..^"Controller".Length];
@@ -384,7 +416,7 @@ public class BehaviorLogAttribute : BaseFilterAttribute
 
         try
         {
-            var matched = descriptor.ControllerTypeInfo.Assembly
+            var matched = controllerType.Assembly
                 .GetTypes()
                 .FirstOrDefault(u => u.IsClass && !u.IsAbstract && string.Equals(u.Name, entityName, StringComparison.OrdinalIgnoreCase));
             if (matched != null)
@@ -403,7 +435,7 @@ public class BehaviorLogAttribute : BaseFilterAttribute
     /// <summary>
     /// 解析操作类型，优先使用特性声明，其次按接口名前缀推断
     /// </summary>
-    private static EnumBehaviorLogOperateType ResolveOperateType(ControllerActionDescriptor? descriptor, EnumBehaviorLogOperateType declared)
+    private static EnumBehaviorLogOperateType ResolveOperateType(ActionDescriptor? descriptor, EnumBehaviorLogOperateType declared)
     {
         if (declared != EnumBehaviorLogOperateType.Other)
         {
@@ -434,20 +466,20 @@ public class BehaviorLogAttribute : BaseFilterAttribute
     /// <summary>
     /// 解析模块名称
     /// </summary>
-    private static string? ResolveModule(ControllerActionDescriptor? descriptor, string? declared)
+    private static string? ResolveModule(ActionDescriptor? descriptor, string? declared)
     {
         if (!string.IsNullOrWhiteSpace(declared))
         {
             return Truncate(declared, 64);
         }
 
-        var displayName = descriptor?.ControllerTypeInfo.GetCustomAttribute<DisplayNameAttribute>()?.DisplayName;
+        var displayName = descriptor?.ControllerType?.GetCustomAttribute<DisplayNameAttribute>()?.DisplayName;
         if (!string.IsNullOrWhiteSpace(displayName))
         {
             return Truncate(displayName, 64);
         }
 
-        var controllerName = descriptor?.ControllerTypeInfo.Name;
+        var controllerName = descriptor?.ControllerType?.Name;
         if (!string.IsNullOrWhiteSpace(controllerName))
         {
             return Truncate(controllerName.EndsWith("Controller", StringComparison.OrdinalIgnoreCase)
@@ -460,7 +492,7 @@ public class BehaviorLogAttribute : BaseFilterAttribute
     /// <summary>
     /// 取请求参数中用于描述业务对象的参数，新增场景用于生成变更后数据
     /// </summary>
-    private static object? FindEntityArgument(IDictionary<string, object?> actionArguments)
+    private static object? FindEntityArgument(IDictionary<string, object> actionArguments)
     {
         return actionArguments.Values
             .Where(u => u != null)

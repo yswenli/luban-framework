@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2024/8/7 10:08:51
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：在配置中指定静态文件目录
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.AspNetCore.Extentions;
@@ -41,55 +41,46 @@ public static class StaticFileMiddlewareExtention
     /// <param name="env"></param>
     /// <param name="hostingOptions"></param>
     /// <returns></returns>
-    public static IApplicationBuilder SetStaticFileConfig(this IApplicationBuilder app, IWebHostEnvironment env, HostingOptions hostingOptions)
+    public static SAEAMvcApplication SetStaticFileConfig(this SAEAMvcApplication app, HostEnvironment env, HostingOptions hostingOptions)
     {
-        //静态目录相关
         if (hostingOptions.AppOptions.UserStaticPath)
         {
-            //根目录指向默认wwwroot目录
-            app.UseStaticFiles();
-            //自定义其它静态目录
+            // 根目录指向默认wwwroot目录，并校验需要登录后的文件访问
+            var webRoot = string.IsNullOrEmpty(env.WebRootPath) ? Path.Combine(env.ContentRootPath, "wwwroot") : env.WebRootPath;
+            app.UseStaticFiles(options =>
+            {
+                options.PhysicalPath = webRoot;
+                options.RequestPath = "/";
+                options.OnPrepareResponse = c =>
+                {
+                    var path = LuBan.Web.SaeaAdapter.SaeaContext.GetRequestPath(c.HttpContext);
+                    if (string.IsNullOrEmpty(path)) return;
+                    if (path.StartsWith("/admin/", StringComparison.OrdinalIgnoreCase) && !path.StartsWith("/admin/#/login", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (SessionUser.UserId < 1 || SessionUser.CurrentUser == null || SessionUser.CurrentUser.Status != EnumEnableStatus.Enable)
+                        {
+                            c.Result = new RedirectResult("/admin/#/login");
+                        }
+                    }
+                };
+            });
+
+            // 自定义其它静态目录
             if (hostingOptions.AppOptions.StaticPaths != null && hostingOptions.AppOptions.StaticPaths.Length > 0)
             {
                 foreach (var path in hostingOptions.AppOptions.StaticPaths)
                 {
                     if (string.IsNullOrEmpty(path) || path == "wwwroot") continue;
-
                     var staticPath = Path.Combine(env.ContentRootPath, path);
-
-                    PathUtil.Create(staticPath);
-
-                    app.UseStaticFiles(new StaticFileOptions()
+                    Directory.CreateDirectory(staticPath);
+                    var requestPath = "/" + path.TrimStart('/');
+                    app.UseStaticFiles(options =>
                     {
-                        FileProvider = new PhysicalFileProvider(staticPath),
-                        RequestPath = "/" + path
+                        options.PhysicalPath = staticPath;
+                        options.RequestPath = requestPath;
                     });
                 }
             }
-            //校验需要登录后的文件访问
-            return app.UseStaticFiles(new StaticFileOptions()
-            {
-                //校验需要登录后的文件访问
-                OnPrepareResponse = (c) =>
-                {
-                    var request = c.Context.Request;
-                    var path = request.Path.Value;
-                    if (string.IsNullOrEmpty(path)) return;
-
-                    //静态资源访问权限控制
-                    if (path.StartsWith("/admin/") && !path.StartsWith("/admin/#/login"))
-                    {
-                        if (SessionUser.UserId < 1 || SessionUser.CurrentUser == null || SessionUser.CurrentUser.Status != EnumEnableStatus.Enable)
-                        {
-                            var response = c.Context.Response;
-                            response.Clear();
-                            response.StatusCode = 401;
-                            response.Redirect("/admin/#/login");
-                            return;
-                        }
-                    }
-                }
-            });
         }
         return app;
     }

@@ -21,17 +21,17 @@
 *
 *=====================================================================
 *修改标记
-*修改时间：2022/7/14 13:45:37
-*修改人： walle.wen
-*版本号： V1.0.0.0
-*描述：asp.net core 初始化
+*修改时间：2026/12/30 18:30:00
+*修改人： yswenli
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 
 namespace LuBan.Web.Core.Utils;
 
 /// <summary>
-/// asp.net core 初始化
+/// SAEA.Mvc 初始化
 /// </summary>
 public static class StartupUtil
 {
@@ -43,7 +43,7 @@ public static class StartupUtil
     static HostingOptions _hostingConfig;
 
     /// <summary>
-    /// asp.net core 初始化
+    /// SAEA.Mvc 初始化
     /// </summary>
     static StartupUtil()
     {
@@ -55,12 +55,12 @@ public static class StartupUtil
     /// </summary>
     /// <param name="services"></param>
     /// <param name="configuration"></param>
-    /// <param name="contentRootPath">站点内容根（ASP.NET Core 的 ContentRootPath），用于解析 Agent 的相对工作目录；为空时回退到程序目录</param>
+    /// <param name="contentRootPath">站点内容根，用于解析 Agent 的相对工作目录；为空时回退到程序目录</param>
     public static void ConfigureServices(this IServiceCollection services, IConfiguration configuration, string? contentRootPath = null)
     {
         try
         {
-            //设置全局服务提供容器
+            //设置全局服务提供容器，暂由 SAEA 宿主统一构建 provider
             DiContainer.Instance.ResetServices(services);
 
             //设置全局读写配置工具
@@ -81,8 +81,8 @@ public static class StartupUtil
             //全局自动注入事件总线
             services.AddEventBus(options =>
             {
-                options.MaxQueueCapacity = 10000;      // 传送带最多堆多少包裹
-                options.EnablePersistence = true;       // 要不要留个底单存档
+                options.MaxQueueCapacity = 10000;
+                options.EnablePersistence = true;
             });
             //全局自动注入事件处理器
             services.AddEventHandlers();
@@ -90,23 +90,14 @@ public static class StartupUtil
             //添加mapper对象映射
             services.AddObjectMapper();
 
-            //配置controllers
+            //配置controllers兼容入口
             services.SetControllers(_hostingConfig);
-
-            //jwt校验
-            services.AddJwt(configuration, _hostingConfig);
 
             //添加swagger.json文件生成
             services.AddSwaggerDocGen(_hostingConfig);
 
-            //配置请求大小限制,
-            /// 设置接收文件长度的最大值,另外需要在具体的action方法上添加:
-            //[RequestSizeLimit()],
-            //[DisableRequestSizeLimit]
+            //配置请求大小限制
             services.ConfigServerHost(_hostingConfig);
-
-            //配置跨域策略
-            services.SetDefaultCors();
 
             //图形验证码
             ConsoleUtil.WriteLineWithCount("正在初始化图形验证码", color: ConsoleColor.Green);
@@ -126,89 +117,70 @@ public static class StartupUtil
 
             //动态报表处理业务
             services.AddLuBanReporting();
-
-            //正在初始化全局DI集合
-            DiContainer.Instance.Rebuild();
-
         }
         catch (Exception ex)
         {
             ConsoleUtil.WriteLine($"An exception occurred during the api initialization of LuBanFramework: {ex}", color: ConsoleColor.Red);
-            // 进程即将退出，短暂驻留以便使用者看到上面的初始化异常
             Thread.Sleep(FatalErrorDisplayDelayMs);
             Environment.Exit(-1);
         }
     }
 
     /// <summary>
-    /// 注册中间件
+    /// 注册中间件与全局过滤器
     /// </summary>
     /// <param name="app"></param>
     /// <param name="env"></param>
     /// <param name="onStartuped"></param>
-    public static void Configure(this IApplicationBuilder app,
-        IWebHostEnvironment env,
-        Action<IApplicationBuilder, IWebHostEnvironment>? onStartuped = null)
+    public static void Configure(this SAEAMvcApplication app,
+        HostEnvironment env,
+        Action<SAEAMvcApplication, HostEnvironment>? onStartuped = null)
     {
+        // JWT 密钥校验失败应让启动失败，而不是吞掉异常进入无认证状态
+        app.ConfigureJwtBearer(_hostingConfig);
+
         try
         {
-            //是否启用开发者异常页面
-            if (env.IsDevelopment() || env.IsEnvironment("dev"))
-            {
-                app.UseDeveloperExceptionPage();
-            }
-
             //是否启用大文件的分段获取
             app.SetEnablePartialRequest(_hostingConfig);
 
             //自定义swagger ui界面
             app.UseCustomerSwaggerUI(_hostingConfig);
 
-            app.UseHsts();
-
-            app.UseRouting();
-
             //异常捕获
             app.UseErrorHandler();
 
+            //接口日志
             app.UseApiLog();
 
             //使用默认策略跨域
-            app.UseCors();
-
-            //app.UseHttpsRedirection();
-
-            //启用jwt验证
-            app.UseAuthentication();
+            app.UseDefaultCors();
 
             //在配置中指定静态文件目录
             app.SetStaticFileConfig(env, _hostingConfig);
 
-            //启用内置集成的认证
-            app.UseAuthorization();
-
-            //启用在线用户中间件
+            //启用在线用户校验（全局 Resource 过滤器）
             app.UseOnlineUserMiddleware();
 
-            //数据范围权限
+            //数据范围权限（全局 Resource 过滤器）
             app.UseDataScopePermission();
 
-            //接口执行前后
-            //app.AddCustomerMiddleware(null,null);
+            //启用默认谓词约定
+            app.UseDefaultMethodConvention();
 
-            //添加hub
-            app.SetEndPoints(_hostingConfig);
+            //全局统一返回值
+            app.Filters.Add<ApiResultConvertionAttribute>();
+            //全局日志
+            app.Filters.Add<ApiLogAttribute>();
+            //接口请求参数检查
+            app.Filters.Add<InputArgsValidateActionFilterAttribute>();
 
-            //启用
+            //启用服务信息响应头
             app.SetServerInfo();
-
-            //配置全局accessor
-            app.SetAccessor();
 
             //快捷自定义处理
             onStartuped?.Invoke(app, env);
         }
-
         catch (Exception ex)
         {
             Logger.Error($"LuBanFramework api configure error", ex);

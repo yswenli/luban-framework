@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2025/12/4 17:28:13
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：当前执行上下文扩展
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.AspNetCore.Extentions;
@@ -46,7 +46,7 @@ public static class ResultExecutingContextExtention
     /// <returns></returns>
     public static string? GetResultLogText(this ResultExecutingContext resultContext)
     {
-        return resultContext.Result.GetResultLogText(resultContext.HttpContext.Request.Path);
+        return resultContext.Result.GetResultLogText(LuBan.Web.SaeaAdapter.SaeaContext.GetRequestPath(resultContext.HttpContext));
     }
 
     /// <summary>
@@ -55,29 +55,24 @@ public static class ResultExecutingContextExtention
     /// <param name="actionResult"></param>
     /// <param name="path"></param>
     /// <returns></returns>
-    public static string GetResultLogText(this IActionResult actionResult, string path)
+    public static string GetResultLogText(this IActionResult? actionResult, string path)
     {
         string result = "";
         try
         {
             if (actionResult != null)
             {
-                if (actionResult is BadRequestObjectResult br && br != null)
+                if (actionResult is BadRequestObjectResult br)
                 {
                     return $"请求发生异常,statuscode:{br.StatusCode},value:{SerializeUtil.Serialize(br.Value ?? "")}";
                 }
-
                 if (actionResult is FileResult fr)
                 {
-                    result = $"下载文件：{fr.FileDownloadName}";
-                }
-                else if (actionResult is ViewResult vr)
-                {
-                    result = $"访问页面:{path}";
+                    result = $"下载文件：{fr.FileName}";
                 }
                 else if (actionResult is ContentResult cr)
                 {
-                    result = cr.Content ?? "";
+                    result = cr.Content == null ? "" : Encoding.UTF8.GetString(cr.Content);
                 }
                 else if (actionResult is RedirectResult rr)
                 {
@@ -85,29 +80,15 @@ public static class ResultExecutingContextExtention
                 }
                 else if (actionResult is JsonResult jr)
                 {
-                    if (jr != null && jr.Value != null)
+                    if (jr.Content != null && jr.Content.Length > 0)
                     {
-                        if (jr.Value is Stream || jr.Value is byte[])
-                        {
-                            result = "数据流";
-                        }
-                        else
-                        {
-                            if (jr.Value is string json)
-                            {
-                                // 长度不足时直接取全串，避免 Substring 越界抛异常
-                                result = json.Length <= MaxLogTextLength ? json : json[..MaxLogTextLength];
-                            }
-                            else
-                            {
-                                result = SerializeUtil.Serialize(jr.Value);
-                            }
-                        }
+                        var json = Encoding.UTF8.GetString(jr.Content);
+                        result = json.Length <= MaxLogTextLength ? json : json[..MaxLogTextLength];
                     }
                 }
                 else if (actionResult is ObjectResult objData)
                 {
-                    if (objData != null && objData.Value != null)
+                    if (objData.Value != null)
                     {
                         if (objData.Value is Stream || objData.Value is byte[])
                         {
@@ -119,6 +100,14 @@ public static class ResultExecutingContextExtention
                         }
                     }
                 }
+                else if (actionResult is ActionResult ar)
+                {
+                    if (ar.Content is { Length: > 0 })
+                    {
+                        var text = Encoding.UTF8.GetString(ar.Content);
+                        result = text.Length <= MaxLogTextLength ? text : text[..MaxLogTextLength];
+                    }
+                }
                 else
                 {
                     result = SerializeUtil.Serialize(actionResult);
@@ -127,7 +116,6 @@ public static class ResultExecutingContextExtention
         }
         catch (Exception ex)
         {
-            // 日志文本获取失败不应影响请求本身，但需留下痕迹便于排查
             Logger.Warn($"序列化响应结果用于日志记录失败: {ex.Message}");
         }
         return result;

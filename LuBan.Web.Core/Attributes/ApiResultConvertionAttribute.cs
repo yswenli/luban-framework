@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2024/8/1 17:33:17
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：接口返回值统一处理转换
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 
@@ -55,7 +55,16 @@ public class ApiResultConvertionAttribute : BaseFilterAttribute, IAsyncActionFil
         if (actionContext.Exception == null)
         {
             //对默认接口返回值进行全局统一封装
-            actionContext.Result = await actionContext.ConvertToUnifiedResult();
+            if (actionContext.Exception == null)
+            {
+                actionContext.Result = await actionContext.ConvertToUnifiedResult() ?? new EmptyResult();
+            }
+            if (actionContext.Result != null)
+            {
+                actionContext.HttpContext.Items[ApiLogMiddleware.ResultStatusItemKey] = (int)actionContext.Result.Status;
+                actionContext.HttpContext.Items[ApiLogMiddleware.ResultLogItemKey] = actionContext.Result.GetResultLogText(
+                    LuBan.Web.SaeaAdapter.SaeaContext.GetRequestPath(actionContext.HttpContext));
+            }
         }
     }
 

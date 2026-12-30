@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2025/11/12 19:22:48
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：LuBanOrmMiddleware,数据范围权限： 仅本人数据、本部门数据、本部门及以下数据、本机构数据、本机构及以下数据、全部数据
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.Database;
@@ -33,21 +33,18 @@ namespace LuBan.Web.Core.Database;
 /// LuBanOrmMiddleware,
 /// 数据范围权限： 仅本人数据、本部门数据、本部门及以下数据、本机构数据、本机构及以下数据、全部数据
 /// </summary>
-/// <param name="next"></param>
-internal class LuBanOrmMiddleware(RequestDelegate next)
+internal class LuBanOrmMiddleware : IAsyncResourceFilter
 {
-    private readonly RequestDelegate _next = next;
-
     /// <summary>
-    /// Invoke,
-    /// 数据范围权限： 仅本人数据、本部门数据、本部门及以下数据、本机构数据、本机构及以下数据、全部数据
+    /// 数据范围权限校验
     /// </summary>
-    /// <param name="context"></param>
+    /// <param name="context">资源过滤器上下文</param>
+    /// <param name="next">下游执行委托</param>
     /// <returns></returns>
-    public async Task Invoke(HttpContext context)
+    public async Task OnResourceExecutionAsync(ResourceExecutingContext context, ResourceExecutionDelegate next)
     {
-        // 数据权限过滤是安全边界：过滤失败必须拒绝请求，不能放行后按未过滤的数据继续执行
-        if (context.GetEndpoint()?.Metadata.GetMetadata<IgnoreDataScopePermissionAttribute>() == null)
+        var metadata = context.ActionDescriptor?.EndpointMetadata;
+        if (metadata == null || !metadata.Any(m => m is IgnoreDataScopePermissionAttribute))
         {
             try
             {
@@ -60,17 +57,15 @@ internal class LuBanOrmMiddleware(RequestDelegate next)
             catch (Exception ex)
             {
                 Logger.Error("数据范围权限过滤器异常，已拒绝该请求", ex);
-
-                // 响应已开始时无法改写状态码，只能中断；否则返回 403 拒绝访问
-                if (context.Response.HasStarted) return;
-
-                context.Response.StatusCode = StatusCodes.Status403Forbidden;
-                context.Response.ContentType = "application/json; charset=utf-8";
-                await context.Response.WriteAsync("{\"success\":false,\"msg\":\"数据范围权限校验失败，拒绝访问\"}");
+                if (context.HttpContext.HasStarted) return;
+                context.Result = new ContentResult("{\"success\":false,\"msg\":\"数据范围权限校验失败，拒绝访问\"}", HttpStatusCode.Forbidden)
+                {
+                    ContentType = "application/json; charset=utf-8"
+                };
                 return;
             }
         }
 
-        await _next(context);
+        await next();
     }
 }

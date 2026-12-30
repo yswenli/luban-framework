@@ -21,37 +21,23 @@
 *
 *=====================================================================
 *修改标记
-*修改时间：2022/7/13 9:13:54
-*修改人： walle.wen
-*版本号： V1.0.0.0
-*描述：aspnetcore中文件上传处理工具类
+*修改时间：2026/12/30 18:30:00
+*修改人： yswenli
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
+
+using SAEA.MVC.Http;
 
 namespace System;
 
 /// <summary>
-/// aspnetcore中文件上传处理工具类
+/// SAEA.Mvc 中文件上传处理工具类
 /// </summary>
 public static class UploadFileUtil
 {
     static UploadOptions _uploadOptions = ConfigUtil.Read<UploadOptions>() ?? throw new Exception("上传配置文件不存在");
-
-    /// <summary>
-    /// 返回物理地址
-    /// </summary>
-    /// <param name="env"></param>
-    /// <param name="resource"></param>
-    /// <returns></returns>
-    public static string MapPath(this IWebHostEnvironment env, string resource)
-    {
-        var path = env.WebRootPath;
-        if (string.IsNullOrEmpty(path))
-        {
-            path = env.ContentRootPath;
-        }
-        return Path.Combine(path, resource);
-    }
 
     /// <summary>
     /// 根据配置文件，验证文件是否合法
@@ -156,6 +142,7 @@ public static class UploadFileUtil
         file.ValidateFile();
 
         if (file.FileName.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase))
+
         {
             using var ms = new MemoryStream();
             file.OpenReadStream().CopyTo(ms);
@@ -257,7 +244,7 @@ public static class UploadFileUtil
     {
         file.ValidateFile();
         var ms = new MemoryStream();
-        file.CopyTo(ms);
+        file.OpenReadStream().CopyTo(ms);
         ms.Seek(0, SeekOrigin.Begin);
         return ms;
     }

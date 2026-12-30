@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/7/13 12:05:30
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：FileController 控制器
+*版本号： net10.0
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 
@@ -62,7 +62,7 @@ public class FileController : BaseApiController
     [DisplayName("上传文件"), HttpPost]
     public async Task<FileOutput?> UploadFileAsync(IFormFile? formFile, [FromQuery] string path = "", [FromQuery] bool isPrivate = false)
     {
-        formFile = Request.Form?.Files?.FirstOrDefault() ?? null;
+        formFile = Form?.Files?.FirstOrDefault() ?? null;
         if (formFile == null) throw FriendlyError.Ex(FrameworkErrors.File.FileNameEmpty);
         return await FileService.Instance.UploadFileAsync(formFile, path, isPrivate);
     }
@@ -102,7 +102,7 @@ public class FileController : BaseApiController
     [DisplayName("上传头像"), HttpPost]
     public async Task<FileOutput> UploadAvatarAsync(IFormFile? formFile)
     {
-        formFile = Request.Form?.Files?.FirstOrDefault() ?? null;
+        formFile = Form?.Files?.FirstOrDefault() ?? null;
         if (formFile == null) throw FriendlyError.Ex(FrameworkErrors.File.FileNameEmpty);
         return await FileService.Instance.UploadAvatarAsync(formFile, SessionUser.UserId);
     }
@@ -115,7 +115,7 @@ public class FileController : BaseApiController
     [DisplayName("上传电子签名"), HttpPost]
     public async Task<FileOutput> UploadSignatureAsync(IFormFile? formFile)
     {
-        formFile = Request.Form?.Files?.FirstOrDefault() ?? null;
+        formFile = Form?.Files?.FirstOrDefault() ?? null;
         if (formFile == null) throw FriendlyError.Ex(FrameworkErrors.File.FileNameEmpty);
         return await FileService.Instance.UploadSignatureAsync(formFile, SessionUser.UserId);
     }
@@ -130,7 +130,7 @@ public class FileController : BaseApiController
     [DisplayName("上传视频文件"), HttpPost]
     public async Task<VideoFileOutput> UploadVideoAsync([FromQuery, DefaultValue("00:00:01")] string posterTime, [FromQuery, DefaultValue(false)] bool isPrivate, IFormFile? formFile)
     {
-        formFile = Request.Form?.Files?.FirstOrDefault() ?? null;
+        formFile = Form?.Files?.FirstOrDefault() ?? null;
         if (formFile == null) throw FriendlyError.Ex(FrameworkErrors.File.FileNameEmpty);
         return await FileService.Instance.UploadVideoAsync(formFile, posterTime, isPrivate);
     }

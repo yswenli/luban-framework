@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2025/7/21 16:10:26
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：全局文化信息工具类
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.Utils;
@@ -39,9 +39,10 @@ public static class CultureUtil
     /// </summary>
     /// <param name="services"></param>
     /// <param name="cultureName"></param>
-    /// <exception cref="InvalidOperationException"></exception>
     public static void SetCurrentCulture(this IServiceCollection services, string cultureName = "zh-CN")
     {
+        _ = services;
+
         try
         {
             ConsoleUtil.WriteLineWithCount("指定应用程序的默认文化信息:zh-CN", color: ConsoleColor.Green);
@@ -62,19 +63,10 @@ public static class CultureUtil
             CultureInfo.DefaultThreadCurrentUICulture = cultureInfo;
             CultureInfo.CurrentCulture = cultureInfo;
             CultureInfo.CurrentUICulture = cultureInfo;
-
-            services.Configure<RequestLocalizationOptions>(options =>
-            {
-                options.DefaultRequestCulture = new RequestCulture(cultureInfo);
-                options.SupportedCultures = [cultureInfo];
-                options.SupportedUICultures = [cultureInfo];
-            });
         }
         catch (Exception ex)
         {
             Logger.Warn("CultureUtil.SetCurrentCulture", new InvalidOperationException($"Failed to set culture to '{cultureName}'.", ex));
         }
     }
-
-
 }

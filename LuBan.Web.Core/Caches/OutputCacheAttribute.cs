@@ -21,10 +21,10 @@
 *
 *=====================================================================
 *修改标记
-*修改时间：2022/7/12 10:55:30
-*修改人： walle.wen
-*版本号： V1.0.0.0
-*描述：aspnet api缓存
+*修改时间：2026/12/30 18:30:00
+*修改人： yswenli
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.Caches;
@@ -76,7 +76,7 @@ public class OutputCacheAttribute : Attribute, IAsyncActionFilter, IOrderedFilte
     /// <returns></returns>
     public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
     {
-        IActionResult? result = context.GetCacheValue<IActionResult>(Name, VaryByArgument, VaryByHeader);
+        ActionResult? result = context.GetCacheValue<ActionResult>(Name, VaryByArgument, VaryByHeader);
 
         if (result != null)
         {

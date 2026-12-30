@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/7/13 12:05:30
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：EMailController 控制器
+*版本号： net10.0
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 
@@ -65,7 +65,6 @@ public class EMailController : BaseAdminController
     /// <param name="input"></param>
     /// <returns></returns>
     [HttpPost]
-    [DisableRequestSizeLimit]
     public async Task<string> SendEMailWithAttachmentsAsync([FromForm] EMailInput input)
     {
         try

@@ -21,12 +21,13 @@
 *
 *=====================================================================
 *修改标记
-*修改时间：2022/7/11 13:57:22
-*修改人： walle.wen
-*版本号： V1.0.0.0
-*描述：文件下载工具类
+*修改时间：2026/12/30 18:30:00
+*修改人： yswenli
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
+using LuBan.Web.SaeaAdapter;
 
 namespace LuBan.Web.Core.Utils
 {
@@ -36,70 +37,46 @@ namespace LuBan.Web.Core.Utils
     public static class DownloadFileUtil
     {
         /// <summary>
-        /// aspnetcore 下载文件
+        /// SAEA.Mvc 下载文件
         /// </summary>
         /// <param name="stream"></param>
         /// <param name="fileName">文件名</param>
         /// <returns></returns>
-        public static IActionResult Download(this Stream stream, string fileName)
+        public static ActionResult Download(this Stream stream, string fileName)
         {
-            if (stream == null) return new EmptyResult();
-            var actionresult = new FileStreamResult(stream, new MediaTypeHeaderValue(FileTypeUtil.GetHttpContentType(fileName)))
-            {
-                FileDownloadName = fileName
-            };
-            return actionresult;
+            return SaeaResultExtensions.Download(stream, fileName);
         }
 
         /// <summary>
-        /// aspnetcore 下载文件
+        /// SAEA.Mvc 下载文件
         /// </summary>
         /// <param name="filePath">文件全路径</param>
         /// <returns></returns>
-        public static IActionResult Download(string filePath)
+        public static ActionResult Download(string filePath)
         {
-            if (!FileUtil.Exists(filePath)) return new EmptyResult();
-            return new PhysicalFileResult(filePath, new MediaTypeHeaderValue(FileTypeUtil.GetHttpContentType(filePath)));
+            return SaeaResultExtensions.Download(filePath);
         }
 
         /// <summary>
-        /// aspnetcore 下载文件
+        /// SAEA.Mvc 下载文件
         /// </summary>
         /// <param name="txt"></param>
         /// <param name="fileName"></param>
         /// <returns></returns>
-        public static IActionResult Download(string txt, string fileName)
+        public static ActionResult Download(string txt, string fileName)
         {
-            try
-            {
-                var ms = new MemoryStream(Encoding.UTF8.GetBytes(txt));
-                return ms.Download(fileName);
-            }
-            catch { }
-            return new EmptyResult();
+            return SaeaResultExtensions.Download(txt, fileName);
         }
 
         /// <summary>
         /// 下载文件
         /// </summary>
-        /// <param name="env">aspnetcore controller中的环境变量</param>
+        /// <param name="env">宿主环境变量</param>
         /// <param name="fileName">指定配置目录中的静态文件名称</param>
         /// <returns></returns>
-        public static IActionResult Download(this IWebHostEnvironment env, string fileName)
+        public static ActionResult Download(this HostEnvironment env, string fileName)
         {
-            var path = Path.Combine(env.ContentRootPath, "Download");
-            PathUtil.Create(path);
-            var filePath = Path.Combine(path, fileName);
-            
-            // 路径穿越检查
-            var fullPath = Path.GetFullPath(filePath);
-            var basePath = Path.GetFullPath(path);
-            if (!fullPath.StartsWith(basePath, StringComparison.OrdinalIgnoreCase))
-            {
-                return new BadRequestObjectResult("Invalid file path");
-            }
-            
-            return Download(filePath);
+            return SaeaResultExtensions.Download(env, fileName);
         }
 
         /// <summary>
@@ -108,79 +85,48 @@ namespace LuBan.Web.Core.Utils
         /// <param name="csvStr">csv内容</param>
         /// <param name="fileName">文件名称</param>
         /// <returns></returns>
-        public static IActionResult ExportCsvTextFile(this string csvStr, string fileName)
+        public static ActionResult ExportCsvTextFile(this string csvStr, string fileName)
         {
-            if (csvStr != null && csvStr.Any())
-            {
-                var ms = new MemoryStream(Encoding.UTF8.GetBytes(csvStr));
-
-                return ms.Download(fileName);
-            }
-            return new EmptyResult();
+            return SaeaResultExtensions.ExportCsvTextFile(csvStr, fileName);
         }
-
-
 
         /// <summary>
         /// 下载excel或csv文件
         /// </summary>
-        /// <typeparam name="T"></typeparam>
-        /// <param name="env">aspnetcore controller中的环境变量</param>
+        /// <param name="env">宿主环境变量</param>
         /// <param name="data"></param>
         /// <param name="fileName">文件名称</param>
         /// <param name="columnNameList">自定义全列名</param>
         /// <param name="splitStr">自定义csv分隔符</param>
         /// <returns></returns>
-        public static IActionResult ExportFile(this IWebHostEnvironment env,
+        public static ActionResult ExportFile(this HostEnvironment env,
             DataTable data,
             string fileName,
             IEnumerable<string>? columnNameList = null,
             string splitStr = ",")
         {
-            if (data != null && data.Rows != null && data.Rows.Count > 0)
-            {
-                if (!fileName.ContainsExtensionName(".xls"))
-                {
-                    return CsvUtil.ExportFromDataTable(data, splitStr, columnNameList: columnNameList).Download(fileName);
-                }
-                else
-                {
-                    return ExcelUtil.ExportStreamFromDataTable(data, fileName, columnNameList: columnNameList).Download(fileName);
-                }
-            }
-            return new EmptyResult();
+            return SaeaResultExtensions.ExportFile(env, data, fileName, columnNameList, splitStr);
         }
 
         /// <summary>
         /// 下载excel或csv文件
         /// </summary>
         /// <typeparam name="T"></typeparam>
-        /// <param name="env">aspnetcore controller中的环境变量</param>
+        /// <param name="env">宿主环境变量</param>
         /// <param name="data"></param>
         /// <param name="fileName">文件名称</param>
         /// <param name="columnNameList">自定义全列名</param>
         /// <param name="splitStr">自定义csv分隔符</param>
         /// <param name="namePairs">自定义部分列名</param>
         /// <returns></returns>
-        public static IActionResult ExportFile<T>(this IWebHostEnvironment env,
+        public static ActionResult ExportFile<T>(this HostEnvironment env,
             IEnumerable<T> data,
             string fileName,
             IEnumerable<string>? columnNameList = null,
             string splitStr = ",",
             IEnumerable<NamePair>? namePairs = null) where T : class, new()
         {
-            if (data != null && data.Any())
-            {
-                if (!fileName.ContainsExtensionName(".xls"))
-                {
-                    return data.ExportStreamFromModels(splitStr, columnNameList, namePairs).Download(fileName);
-                }
-                else
-                {
-                    return ExcelUtil.ExportStreamFromModels(data, fileName, columnNameList: columnNameList, namePairs: namePairs).Download(fileName);
-                }
-            }
-            return new EmptyResult();
+            return SaeaResultExtensions.ExportFile(env, data, fileName, columnNameList, splitStr, namePairs);
         }
     }
 }

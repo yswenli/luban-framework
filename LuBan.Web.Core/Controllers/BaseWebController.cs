@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2022/9/6 11:15:10
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：管理后端web控制器基类
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 
@@ -50,15 +50,15 @@ public abstract class BaseWebController : BaseController
     }
 
     /// <summary>
-    /// aspnetcore环境参数
+    /// SAEA.Mvc 宿主环境参数
     /// </summary>
-    protected new IWebHostEnvironment _env;
+    protected new HostEnvironment _env;
 
     /// <summary>
     /// 框架中基础控制器类
     /// </summary>
     /// <param name="env"></param>
-    public BaseWebController(IWebHostEnvironment env) : this()
+    public BaseWebController(HostEnvironment env) : this()
     {
         _env = env;
     }
@@ -66,7 +66,7 @@ public abstract class BaseWebController : BaseController
     /// <summary>
     /// jwt token string
     /// </summary>
-    public string JwtTokenString => $"Bearer {HttpContext.Request.Cookies[_jwtKey]}";
+    public string JwtTokenString => $"Bearer {LuBan.Web.SaeaAdapter.SaeaContext.GetCookie(HttpContext, _jwtKey)}";
 
 
 
@@ -77,7 +77,7 @@ public abstract class BaseWebController : BaseController
     {
         get
         {
-            var cuid = HttpContext.Request.Cookies[_userIdKey];
+            var cuid = LuBan.Web.SaeaAdapter.SaeaContext.GetCookie(HttpContext, _userIdKey);
             if (cuid.IsNullOrEmpty()) return null;
             if (long.TryParse(AESUtil.Decrypt(cuid.UrlDecode(), KeyIvExtensions.DEFAULTKEY), out long uid))
             {
@@ -92,9 +92,8 @@ public abstract class BaseWebController : BaseController
         {
             if (value == null) { DelSession(); return; }
             var userId = value;
-            var option = new CookieOptions();
-            option.Expires = DateTime.Now.AddSeconds(HostingOptions.Default.AppOptions.JwtAuthConfig.AccessExpiration);
-            HttpContext.Response.Cookies.Append(_userIdKey, AESUtil.Encrypt(userId.ToString(), KeyIvExtensions.DEFAULTKEY).UrlEncode(), option);
+            var expires = DateTimeOffset.Now.AddSeconds(HostingOptions.Default.AppOptions.JwtAuthConfig.AccessExpiration);
+            LuBan.Web.SaeaAdapter.SaeaContext.AppendCookie(HttpContext, _userIdKey, AESUtil.Encrypt(userId.ToString(), KeyIvExtensions.DEFAULTKEY).UrlEncode(), expires: expires);
         }
     }
 
@@ -104,8 +103,8 @@ public abstract class BaseWebController : BaseController
     /// </summary>
     protected void DelSession()
     {
-        HttpContext.Response.Cookies.Delete(_userIdKey);
-        HttpContext.Response.Cookies.Delete(_jwtKey);
+        LuBan.Web.SaeaAdapter.SaeaContext.DeleteCookie(HttpContext, _userIdKey);
+        LuBan.Web.SaeaAdapter.SaeaContext.DeleteCookie(HttpContext, _jwtKey);
     }
 
     /// <summary>

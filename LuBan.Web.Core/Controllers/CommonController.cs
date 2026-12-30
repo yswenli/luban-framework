@@ -21,10 +21,10 @@
 *
 *=====================================================================
 *修改标记
-*修改时间：2022/7/15 11:52:22
-*修改人： walle.wen
-*版本号： V1.0.0.0
-*描述：数据库配置的通用接口
+*修改时间：2026/12/30 18:30:00
+*修改人： yswenli
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 
@@ -33,8 +33,9 @@ namespace LuBan.Web.Core.Controllers;
 /// <summary>
 /// 通用接口
 /// </summary>
+[Authorize]
 [ApiExplorerSettings(GroupName = "default")]
-public sealed class CommonController : BaseApiController
+public sealed class CommonController : BaseController
 {
     /// <summary>
     /// ping健康检查
@@ -70,7 +71,7 @@ public sealed class CommonController : BaseApiController
     /// </summary>
     /// <param name="input"></param>
     /// <returns></returns>
-    [HttpPost]
+    [HttpPost("api/[controller]/[action]")]
     public async Task<StressTestOutput> StressTest([Required, FromBody] StressTestInput input)
     {
         var stopwatch = new Stopwatch();

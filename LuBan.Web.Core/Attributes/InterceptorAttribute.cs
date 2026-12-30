@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2023/6/30 15:16:07
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：业务拦截过滤器
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.Attributes;
@@ -120,7 +120,7 @@ public class InterceptorAttribute : BaseFilterAttribute
             ControllerName = controllerName,
             ActionName = actionName,
             Url = url,
-            Query = request.QueryString.ToString(),
+            Query = LuBan.Web.SaeaAdapter.SaeaContext.GetRequestQueryString(context.HttpContext),
             Method = request.Method,
             Headers = headers,
             Parameters = parameters

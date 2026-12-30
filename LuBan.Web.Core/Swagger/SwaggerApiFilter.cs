@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2024/11/6 13:25:28
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：swagger接口过滤
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.Swagger;
@@ -41,7 +41,7 @@ public class SwaggerApiFilter : IDocumentFilter
     /// <param name="context"></param>
     public void Apply(OpenApiDocument swaggerDoc, DocumentFilterContext context)
     {
-        foreach (ApiDescription apiDescription in context.ApiDescriptions)
+        foreach (Microsoft.AspNetCore.Mvc.ApiExplorer.ApiDescription apiDescription in context.ApiDescriptions)
         {
             if (apiDescription.TryGetMethodInfo(out MethodInfo method))
             {

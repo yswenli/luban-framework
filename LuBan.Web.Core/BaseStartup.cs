@@ -21,10 +21,10 @@
 *
 *=====================================================================
 *修改标记
-*修改时间：2022/7/8 13:03:34
-*修改人： walle.wen
-*版本号： V1.0.0.0
-*描述：aspnetcore api启动类1
+*修改时间：2026/12/30 18:30:00
+*修改人： yswenli
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 namespace LuBan.Web.Core;
@@ -62,7 +62,7 @@ public abstract class BaseStartup
     /// </summary>
     /// <param name="app"></param>
     /// <param name="env"></param>
-    public virtual void Configure(IApplicationBuilder app, IWebHostEnvironment env)
+    public virtual void Configure(SAEAMvcApplication app, HostEnvironment env)
     {
         app.Configure(env, null);
     }

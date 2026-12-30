@@ -21,10 +21,10 @@
 *
 *=====================================================================
 *修改标记
-*修改时间：2022/7/14 14:03:14
-*修改人： walle.wen
-*版本号： V1.0.0.0
-*描述：异常处理中间件
+*修改时间：2026/12/30 18:30:00
+*修改人： yswenli
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.Attributes;
@@ -42,7 +42,7 @@ public class ErrorHandlingMiddleware(RequestDelegate next)
     /// </summary>
     /// <param name="context"></param>
     /// <returns></returns>
-    public async Task Invoke(HttpContext context)
+    public async Task Invoke(SAEA.MVC.Hosting.HttpContext context)
     {
         var userId = 0L;
         var url = string.Empty;
@@ -57,7 +57,6 @@ public class ErrorHandlingMiddleware(RequestDelegate next)
                     userId = SessionUser.UserId;
                 }
                 url = context.Request.GetRequestUrl();
-                //仅文本类型读取body原文（有长度上限），multipart/二进制只记录元信息，避免大文件上传时整个body被读入内存
                 input = await ApiLogAttribute.ReadBodyForLogAsync(context);
                 await _next.Invoke(context);
             }
@@ -66,7 +65,10 @@ public class ErrorHandlingMiddleware(RequestDelegate next)
         {
             try
             {
-                await HandleExceptionAsync(context, ex, url, input, userId, stopwatch);
+                if (!context.HasStarted)
+                {
+                    await HandleExceptionAsync(context, ex, url, input, userId, stopwatch);
+                }
             }
             catch { }
         }
@@ -77,51 +79,50 @@ public class ErrorHandlingMiddleware(RequestDelegate next)
     /// </summary>
     /// <param name="context"></param>
     /// <param name="ex"></param>
+    /// <param name="url"></param>
     /// <param name="input"></param>
-    /// <returns></returns>
-    private static async Task HandleExceptionAsync(HttpContext context, Exception ex,
+    /// <param name="userId"></param>
+    /// <param name="stopwatch"></param>
+    private static async Task HandleExceptionAsync(SAEA.MVC.Hosting.HttpContext context, Exception ex,
         string url,
         string input,
         long userId,
         Stopwatch stopwatch)
     {
         if (context == null || ex == null) return;
-        //如果是自定义异常，则返回自定义异常信息
+
+        if (ApiLogAttribute.IsBadRequestException(ex))
+        {
+            await LuBan.Web.SaeaAdapter.SaeaContext.WriteResponseAsync(context, string.Empty, statusCode: 400, contentType: "application/json");
+            stopwatch.Stop();
+            Logger.Warn($"BadHttpRequestException: {ex.Message}");
+            return;
+        }
+
         if (ex is FriendlyException friendlyException)
         {
             var message = new Fail(friendlyException).ToJson();
             if (message.IsNotNullOrEmpty())
             {
-                context.Response.ContentType = "application/json; charset=utf-8";
-                context.Response.StatusCode = friendlyException.HttpStatusCode;
-                await context.Response.WriteAsync(message);
+                await LuBan.Web.SaeaAdapter.SaeaContext.WriteResponseAsync(context, message, statusCode: friendlyException.HttpStatusCode, contentType: "application/json; charset=utf-8");
                 stopwatch.Stop();
                 return;
             }
         }
-        if (ex is Microsoft.AspNetCore.Http.BadHttpRequestException)
-        {
-            context.Response.StatusCode = StatusCodes.Status400BadRequest;
-            stopwatch.Stop();
-            Logger.Warn($"BadHttpRequestException: {ex.Message}");
-            return;
-        }
-        //如果是其他异常，则返回默认异常信息
+
         var result = SerializeUtil.Serialize(new Fail("Server API error, please contact administrator support to resolve this issue.", 500));
-        context.Response.ContentType = "application/json";
-        context.Response.StatusCode = StatusCodes.Status500InternalServerError;
-        await context.Response.WriteAsync(result);
+        await LuBan.Web.SaeaAdapter.SaeaContext.WriteResponseAsync(context, result, statusCode: 500, contentType: "application/json");
         stopwatch.Stop();
         try
         {
             Logger.ApiErrorLog(context.TraceIdentifier,
-                    $"{context.GetClientIp()}:{context.Connection.RemotePort}",
+                    context.GetClientIp(),
                     url,
                     context.Request.Method,
                     SerializeUtil.Serialize(context.Request.Headers),
                     input,
                     stopwatch.ElapsedMilliseconds,
-                    context.Response.StatusCode,
+                    (int)HttpStatusCode.InternalServerError,
                     result,
                     userId.ToString(),
                     ex);
@@ -143,8 +144,8 @@ public static class ErrorHandlingExtends
     /// </summary>
     /// <param name="app"></param>
     /// <returns></returns>
-    public static IApplicationBuilder UseErrorHandler(this IApplicationBuilder app)
+    public static SAEAMvcApplication UseErrorHandler(this SAEAMvcApplication app)
     {
-        return app.UseMiddleware<ErrorHandlingMiddleware>();
+        return app.Use(next => new ErrorHandlingMiddleware(next).Invoke);
     }
 }

@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2022/9/1 13:53:50
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：安全参数较验过滤器
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 
@@ -131,7 +131,7 @@ public class AraParameterFilterAttribute : BaseFilterAttribute
     /// </summary>
     /// <param name="headers"></param>
     /// <returns></returns>
-    SortedDictionary<string, string> GetSortedDic(IHeaderDictionary headers)
+    SortedDictionary<string, string> GetSortedDic(Dictionary<string, string> headers)
     {
         if (headers == null || headers.Count < 1) return [];
 
@@ -167,7 +167,7 @@ public class AraParameterFilterAttribute : BaseFilterAttribute
     /// <param name="headers"></param>
     /// <param name="safeComparisonExpired"></param>
     /// <returns></returns>
-    Result? ValideForGet(HttpContext context, IHeaderDictionary headers, int safeComparisonExpired)
+    Result? ValideForGet(SAEA.MVC.Hosting.HttpContext context, Dictionary<string, string> headers, int safeComparisonExpired)
     {
         var sortedDic = GetSortedDic(headers);
 
@@ -199,7 +199,7 @@ public class AraParameterFilterAttribute : BaseFilterAttribute
     /// <param name="headers"></param>
     /// <param name="safeComparisonExpired"></param>
     /// <returns></returns>
-    async Task<Result?> ValideForPost(HttpContext context, IHeaderDictionary headers, int safeComparisonExpired)
+    async Task<Result?> ValideForPost(SAEA.MVC.Hosting.HttpContext context, Dictionary<string, string> headers, int safeComparisonExpired)
     {
         var sortedDic = GetSortedDic(headers);
 

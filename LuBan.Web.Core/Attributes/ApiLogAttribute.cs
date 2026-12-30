@@ -21,10 +21,10 @@
 *
 *=====================================================================
 *修改标记
-*修改时间：2026/09/11 00:00:00
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：日志记录迁移至 ApiLogMiddleware，此处仅保留异常处理
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.Attributes;
@@ -49,27 +49,31 @@ public class ApiLogAttribute : BaseFilterAttribute, IAsyncActionFilter, IAsyncEx
     /// <returns></returns>
     public override async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
     {
+        // 供控制器 RouteData 属性读取当前路由值
+        context.HttpContext.Items["__LuBanRouteData"] = context.RouteData;
+        if (context.HasAttribute<NoApiLogAttribute>())
+        {
+            context.HttpContext.Items[ApiLogMiddleware.NoApiLogItemKey] = true;
+        }
         await next.Invoke();
     }
 
     /// <summary>
     /// 读取请求body用于日志记录；multipart及二进制内容不读取原文，仅记录元信息
     /// </summary>
-    internal static async Task<string> ReadBodyForLogAsync(HttpContext httpContext)
+    internal static async Task<string> ReadBodyForLogAsync(SAEA.MVC.Hosting.HttpContext httpContext)
     {
         try
         {
             var request = httpContext.Request;
-            var contentType = request.ContentType;
-            //multipart可能包含文件二进制内容，不读原文
+            var contentType = GetContentType(request);
             if (contentType?.StartsWith("multipart/", StringComparison.OrdinalIgnoreCase) == true)
             {
-                return $"[multipart: {contentType}, {request.ContentLength?.ToString() ?? "unknown"} bytes]";
+                return $"[multipart: {contentType}, {GetContentLengthText(request)}]";
             }
-            //非文本类型（如application/octet-stream）按二进制处理，避免日志乱码
-            if (!request.HasFormContentType && !IsTextualContentType(contentType))
+            if (!IsFormContentType(contentType) && !IsTextualContentType(contentType))
             {
-                return $"[binary: {contentType}, {request.ContentLength?.ToString() ?? "unknown"} bytes]";
+                return $"[binary: {contentType}, {GetContentLengthText(request)}]";
             }
             var body = await httpContext.GetRequestBodyTextAsync();
             return body.IsNotNullOrEmpty() ? $"body={body}" : string.Empty;
@@ -85,21 +89,49 @@ public class ApiLogAttribute : BaseFilterAttribute, IAsyncActionFilter, IAsyncEx
     /// 判断请求体是否需要被日志读取（文本类且非 multipart）。
     /// 仅在需要读取时才启用缓冲：multipart/二进制大文件（如上传）不应被整体缓冲到内存/磁盘。
     /// </summary>
-    internal static bool ShouldBufferRequestBody(HttpContext httpContext)
+    internal static bool ShouldBufferRequestBody(SAEA.MVC.Hosting.HttpContext httpContext)
     {
         var request = httpContext.Request;
-        var contentType = request.ContentType;
-        //multipart可能包含文件二进制内容，日志不读原文，无需缓冲
+        var contentType = GetContentType(request);
         if (contentType?.StartsWith("multipart/", StringComparison.OrdinalIgnoreCase) == true)
         {
             return false;
         }
-        //非文本类型（如application/octet-stream）日志只记录元信息，无需缓冲
-        if (!request.HasFormContentType && !IsTextualContentType(contentType))
+        if (!IsFormContentType(contentType) && !IsTextualContentType(contentType))
         {
             return false;
         }
         return true;
+    }
+
+    /// <summary>
+    /// 读取请求内容类型，缺失时返回 null
+    /// </summary>
+    static string? GetContentType(SAEA.Http.HttpRequest request)
+    {
+        if (request?.Headers != null && request.Headers.TryGetValue("Content-Type", out var value))
+            return value;
+        return null;
+    }
+
+    /// <summary>
+    /// 读取请求内容长度文本
+    /// </summary>
+    static string GetContentLengthText(SAEA.Http.HttpRequest request)
+    {
+        if (request?.Headers != null && request.Headers.TryGetValue("Content-Length", out var value) && !string.IsNullOrEmpty(value))
+            return $"{value} bytes";
+        return $"{request?.ContentLength ?? 0} bytes";
+    }
+
+    /// <summary>
+    /// 判断是否为表单内容类型
+    /// </summary>
+    static bool IsFormContentType(string? contentType)
+    {
+        if (string.IsNullOrWhiteSpace(contentType)) return false;
+        return contentType.StartsWith("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase)
+            || contentType.StartsWith("multipart/", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -121,44 +153,52 @@ public class ApiLogAttribute : BaseFilterAttribute, IAsyncActionFilter, IAsyncEx
     /// </summary>
     /// <param name="context"></param>
     /// <returns></returns>
-    public async Task OnExceptionAsync(ExceptionContext context)
+    public Task OnExceptionAsync(ExceptionContext context)
     {
-        if (context.HttpContext.Response.HasStarted)
+        if (context.HttpContext.HasStarted)
         {
             context.ExceptionHandled = true;
-            return;
+            return Task.CompletedTask;
         }
-
-        context.HttpContext.Response.ContentType = "application/json; charset=utf-8";
 
         if (context.Exception is FriendlyException friendlyException)
         {
             var message = new Fail(friendlyException).ToJson();
-            context.HttpContext.Response.StatusCode = friendlyException.HttpStatusCode;
-            context.Result = new ContentResult
+            context.Result = new ContentResult(message, (HttpStatusCode)friendlyException.HttpStatusCode)
             {
-                Content = message,
-                ContentType = "application/json; charset=utf-8",
-                StatusCode = friendlyException.HttpStatusCode
+                ContentType = "application/json; charset=utf-8"
             };
         }
-        else if (context.Exception is Microsoft.AspNetCore.Http.BadHttpRequestException)
+        else if (IsBadRequestException(context.Exception))
         {
-            context.HttpContext.Response.StatusCode = StatusCodes.Status400BadRequest;
+            context.Result = new ContentResult(string.Empty, HttpStatusCode.BadRequest)
+            {
+                ContentType = "application/json; charset=utf-8"
+            };
         }
         else
         {
             var result = SerializeUtil.Serialize(new Fail("Server API error, please contact administrator support to resolve this issue.", 500));
-            context.HttpContext.Response.StatusCode = StatusCodes.Status500InternalServerError;
-            context.Result = new ContentResult
+            context.Result = new ContentResult(result, HttpStatusCode.InternalServerError)
             {
-                Content = result,
-                ContentType = "application/json",
-                StatusCode = StatusCodes.Status500InternalServerError
+                ContentType = "application/json"
             };
         }
-
         context.ExceptionHandled = true;
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// 判断是否为错误请求异常
+    /// </summary>
+    /// <param name="exception">待判断异常</param>
+    /// <returns>属于错误请求异常时返回 true</returns>
+    internal static bool IsBadRequestException(Exception? exception)
+    {
+        if (exception == null) return false;
+        if (exception is JsonException) return true;
+        var typeName = exception.GetType().Name;
+        return string.Equals(typeName, "BadHttpRequestException", StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -173,12 +213,10 @@ public class ApiLogAttribute : BaseFilterAttribute, IAsyncActionFilter, IAsyncEx
     }
 }
 
-
 /// <summary>
 /// 不记录api日志
 /// </summary>
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = false, Inherited = true)]
 public class NoApiLogAttribute : Attribute
 {
-
 }

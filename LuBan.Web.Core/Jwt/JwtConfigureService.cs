@@ -21,10 +21,10 @@
 *
 *=====================================================================
 *修改标记
-*修改时间：2022/7/14 13:40:46
-*修改人： walle.wen
-*版本号： V1.0.0.0
-*描述：Startup 中配置jwt
+*修改时间：2026/12/30 18:30:00
+*修改人： yswenli
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.Jwt;
@@ -35,61 +35,51 @@ namespace LuBan.Web.Core.Jwt;
 public static class JwtConfigureService
 {
     /// <summary>
-    /// 配置jwt
+    /// 在 SAEA.Mvc 宿主上配置 JWT Bearer 认证与授权结果处理
     /// </summary>
-    /// <param name="services"></param>
-    /// <param name="configuration"></param>
-    /// <param name="hostingOptions"></param>
-    public static void AddJwt(this IServiceCollection services, IConfiguration configuration, HostingOptions hostingOptions)
+    /// <param name="app">SAEA MVC 应用</param>
+    /// <param name="hostingOptions">宿主配置</param>
+    public static void ConfigureJwtBearer(this SAEAMvcApplication app, HostingOptions hostingOptions)
     {
         ConsoleUtil.WriteLineWithCount("正在初始化jwt校验", color: ConsoleColor.Green);
         var jwtConfig = hostingOptions.AppOptions.JwtAuthConfig;
 
-        if (string.IsNullOrWhiteSpace(jwtConfig.Secret))
+        if (jwtConfig == null || string.IsNullOrWhiteSpace(jwtConfig.Secret))
             throw new InvalidOperationException("JWT Secret 未配置，请在 appsettings.json 中设置 tokenManagement.Secret");
 
-        byte[] keyBytes;
+        // 与 JwtEncryption 保持一致：去掉 base64: 前缀后按 UTF-8 字节作为 HMAC 密钥，
+        // 不把前缀传给 SAEA，避免 SAEA 再按 Base64 解码导致与旧 token 不互认
         var secret = jwtConfig.Secret;
         if (secret.StartsWith("base64:", StringComparison.OrdinalIgnoreCase))
             secret = secret["base64:".Length..];
-        keyBytes = Encoding.UTF8.GetBytes(secret);
 
-        services.AddAuthentication(options =>
-        {
-            options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
-            options.DefaultScheme = JwtBearerDefaults.AuthenticationScheme;
-            options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
-        })
-        .AddJwtBearer(x =>
+        app.UseJwtBearer(x =>
         {
             x.RequireHttpsMetadata = true;
-            x.SaveToken = false;
-            x.TokenValidationParameters = new TokenValidationParameters
-            {
-                ValidateIssuerSigningKey = true,
-                IssuerSigningKey = new SymmetricSecurityKey(keyBytes),
-                ValidateIssuer = true,
-                ValidIssuer = jwtConfig.Issuer,
-                ValidateAudience = true,
-                ValidAudience = jwtConfig.Audience,
-                ValidateLifetime = true,
-                ClockSkew = TimeSpan.FromSeconds(30)
-            };
+            x.Secret = secret;
+            x.Issuer = jwtConfig.Issuer;
+            x.Audience = jwtConfig.Audience;
+            x.ValidateIssuer = true;
+            x.ValidateAudience = true;
+            x.ValidateLifetime = true;
+            x.ClockSkew = TimeSpan.FromSeconds(30);
+            x.NameClaimType = "unique_name";
+            x.RoleClaimType = "role";
             x.Events = new JwtBearerEvents
             {
                 OnAuthenticationFailed = context =>
                 {
-                    Logger.Warn("JWT 验证失败", context.Exception, context.Request.GetJwtToken());
+                    Logger.Warn("JWT 验证失败", context.Exception, context.Token);
                     return Task.CompletedTask;
                 },
                 OnMessageReceived = context =>
                 {
-                    context.Token = context.Request.GetJwtToken();
+                    context.Token = context.HttpContext.Request.GetJwtToken();
                     return Task.CompletedTask;
                 }
             };
+            x.AuthorizationResultHandler = (context, isAuthenticated) =>
+                AuthorizationMiddlewareResultHandler.HandleAsync(context, isAuthenticated);
         });
-
-        services.AddSingleton<IAuthorizationMiddlewareResultHandler, AuthorizationMiddlewareResultHandler>();
     }
 }

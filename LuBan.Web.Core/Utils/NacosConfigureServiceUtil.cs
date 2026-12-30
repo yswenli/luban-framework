@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2023/7/20 13:17:28
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：nacos集成工具类
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 
@@ -57,7 +57,6 @@ public static class NacosConfigureServiceUtil
         ConsoleUtil.WriteLineWithCount("正在集成Nacos配置", color: ConsoleColor.Green);
         Enable = true;
 
-        services.AddNacosAspNet(configuration, "nacos");
         services.AddNacosV2Config((n) =>
         {
             n.ConfigUseRpc = false;
@@ -67,6 +66,7 @@ public static class NacosConfigureServiceUtil
             n.Namespace = nacosConfig.Namespace;
         });
 
+        // SAEA.Mvc 不自动运行 IHostedService，由 ServiceHost 在宿主启动/停止时手动驱动
         services.AddHostedService<NacosConfigInitializerService>(sp =>
             new NacosConfigInitializerService(sp, nacosConfig, hostingOptions));
     }

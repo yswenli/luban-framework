@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/12/30 17:14:19
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：移除实时通信相关全局 using
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 global using Encrypt.Library;
@@ -74,29 +74,6 @@ global using LuBan.Web.Core.Utils;
 
 global using Mapster;
 
-global using Microsoft.AspNetCore.Authentication;
-global using Microsoft.AspNetCore.Authentication.JwtBearer;
-global using Microsoft.AspNetCore.Authorization;
-global using Microsoft.AspNetCore.Authorization.Policy;
-global using Microsoft.AspNetCore.Builder;
-global using Microsoft.AspNetCore.Hosting;
-global using Microsoft.AspNetCore.Html;
-global using Microsoft.AspNetCore.Http;
-global using Microsoft.AspNetCore.Http.Extensions;
-global using Microsoft.AspNetCore.Http.Features;
-global using Microsoft.AspNetCore.Localization;
-global using Microsoft.AspNetCore.Mvc;
-global using Microsoft.AspNetCore.Mvc.ActionConstraints;
-global using Microsoft.AspNetCore.Mvc.ApiExplorer;
-global using Microsoft.AspNetCore.Mvc.ApplicationModels;
-global using Microsoft.AspNetCore.Mvc.Controllers;
-global using Microsoft.AspNetCore.Mvc.Filters;
-global using Microsoft.AspNetCore.Mvc.ModelBinding;
-global using Microsoft.AspNetCore.Mvc.Rendering;
-global using Microsoft.AspNetCore.Mvc.Routing;
-global using Microsoft.AspNetCore.Routing;
-global using Microsoft.AspNetCore.Server.Kestrel.Core;
-global using Microsoft.AspNetCore.WebUtilities;
 global using Microsoft.Extensions.Configuration;
 global using Microsoft.Extensions.DependencyInjection;
 global using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -107,6 +84,20 @@ global using Microsoft.Extensions.Primitives;
 global using Microsoft.IdentityModel.Tokens;
 global using Microsoft.Net.Http.Headers;
 global using Microsoft.OpenApi;
+
+global using SAEA.MVC.ApiExplorer;
+global using SAEA.MVC.Attributes;
+global using SAEA.MVC.Authentication;
+global using SAEA.MVC.Controllers;
+global using SAEA.MVC.Filters;
+global using SAEA.MVC.Hosting;
+global using SAEA.MVC.Http;
+global using SAEA.MVC.Invocation;
+global using SAEA.MVC.ModelBinding;
+global using SAEA.MVC.Results;
+global using SAEA.MVC.Routing;
+global using SAEA.MVC.Serialization;
+global using SAEA.MVC.StaticFiles;
 
 global using Nacos.V2;
 global using Nacos.V2.DependencyInjection;
@@ -143,7 +134,6 @@ global using LuBan.Redis.Interfaces;
 global using LuBan.Speech;
 global using LuBan.Web.Core.OnlineUser;
 global using LuBan.Web.Core.Swagger.Doc.Models;
-global using Nacos.AspNetCore.V2;
 global using System.Net;
 global using System.Text.Json.Nodes;
 global using System.Threading.Tasks;

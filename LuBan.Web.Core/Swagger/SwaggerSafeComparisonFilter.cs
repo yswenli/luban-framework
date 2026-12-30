@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2023/6/7 19:35:57
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：swagger中安全较验header值
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 
@@ -50,19 +50,25 @@ public class SwaggerSafeComparisonFilter : IOperationFilter
             return;
         }
 
-        var filterPipeline = context.ApiDescription.ActionDescriptor.FilterDescriptors;
-        var isSafeComparison = filterPipeline.Select(filterInfo => filterInfo.Filter).Any(filter => filter is AraParameterFilterAttribute);
-        var allowUnSafeComparison = filterPipeline.Select(filterInfo => filterInfo.Filter).Any(filter => filter is NoAraParameterFilterAttribute);
-        var allowUnSafe = false;
         var metas = context.ApiDescription.ActionDescriptor.EndpointMetadata;
+        var isSafeComparison = false;
+        var allowUnSafeComparison = false;
+        var allowUnSafe = false;
         if (metas != null)
+        {
             foreach (var item in metas)
             {
+                if (item is AraParameterFilterAttribute)
+                {
+                    isSafeComparison = true;
+                }
                 if (item is NoAraParameterFilterAttribute)
                 {
+                    allowUnSafeComparison = true;
                     allowUnSafe = true;
                 }
             }
+        }
 
 
         if (isSafeComparison && !allowUnSafeComparison && !allowUnSafe)

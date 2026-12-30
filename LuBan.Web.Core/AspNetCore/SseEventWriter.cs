@@ -21,17 +21,15 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/10/29
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：SSE 事件帧写入器（命名事件 + 注释心跳）
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 响应体流与请求上下文中止
 *
 *****************************************************************************/
 
 using System.Text;
 using System.Text.Json;
-
-using Microsoft.AspNetCore.Http;
 
 namespace LuBan.Web.Core.AspNetCore;
 
@@ -44,13 +42,13 @@ namespace LuBan.Web.Core.AspNetCore;
 /// </remarks>
 public sealed class SseEventWriter
 {
-    private readonly HttpResponse _response;
+    private readonly SAEA.Http.HttpResponse _response;
     private readonly JsonSerializerOptions _json;
 
     /// <summary>创建写入器。</summary>
     /// <param name="response">当前响应。</param>
     /// <param name="json">序列化口径；null 用与 MVC 一致的内置口径（camelCase + 不转义中文）。</param>
-    public SseEventWriter(HttpResponse response, JsonSerializerOptions? json = null)
+    public SseEventWriter(SAEA.Http.HttpResponse response, JsonSerializerOptions? json = null)
     {
         _response = response ?? throw new ArgumentNullException(nameof(response));
         _json = json ?? LuBan.AIAgent.Protocol.AgentEventProtocol.PayloadJsonOptions;
@@ -61,10 +59,10 @@ public sealed class SseEventWriter
     public async Task StartAsync(CancellationToken ct)
     {
         _response.ContentType = "text/event-stream; charset=utf-8";
-        _response.Headers.CacheControl = "no-cache";
-        _response.Headers.Connection = "keep-alive";
+        _response.Headers["Cache-Control"] = "no-cache";
+        _response.Headers["Connection"] = "keep-alive";
         _response.Headers["X-Accel-Buffering"] = "no";
-        await _response.Body.FlushAsync(ct).ConfigureAwait(false);
+        await Body.FlushAsync(ct).ConfigureAwait(false);
     }
 
     /// <summary>写一个命名事件帧。</summary>
@@ -86,10 +84,17 @@ public sealed class SseEventWriter
     public Task WriteCommentAsync(string comment, CancellationToken ct)
         => WriteRawAsync($": {comment}\n\n", ct);
 
+    /// <summary>
+    /// 当前请求的响应体流
+    /// </summary>
+    private Stream Body => WebApp.HttpContext?.ResponseBody
+        ?? throw new InvalidOperationException("当前请求上下文不可用，无法写出 SSE 数据");
+
     private async Task WriteRawAsync(string text, CancellationToken ct)
     {
         var bytes = Encoding.UTF8.GetBytes(text);
-        await _response.Body.WriteAsync(bytes, ct).ConfigureAwait(false);
-        await _response.Body.FlushAsync(ct).ConfigureAwait(false);
+        var body = Body;
+        await body.WriteAsync(bytes, ct).ConfigureAwait(false);
+        await body.FlushAsync(ct).ConfigureAwait(false);
     }
 }

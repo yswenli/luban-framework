@@ -21,10 +21,10 @@
 *
 *=====================================================================
 *修改标记
-*修改时间：2022/7/8 9:44:32
-*修改人： walle.wen
-*版本号： V1.0.0.0
-*描述：框架中基础控制器类
+*修改时间：2026/12/30 18:30:00
+*修改人： yswenli
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 
@@ -34,9 +34,8 @@ namespace LuBan.Web.Core;
 /// 框架中基础控制器类,
 /// AllowAnonymous取消jwt较验
 /// </summary>
-[ApiController]
 [Route(RouteConst.ROUTE_TEMPLATE_API)]
-[Authorize(AuthenticationSchemes = JwtBearerDefaults.AuthenticationScheme)]
+[Authorize(AuthenticationSchemes = "Bearer")]
 //[PraParameterFilter] [NoPraParameterFilter]
 /// <summary>
 /// 需要 JWT 认证的 API 控制器基类，统一了 API 路由模板、认证方案与接口分组。

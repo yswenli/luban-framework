@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2024/8/1 17:33:17
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：接口返回值统一处理转换
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.AspNetCore;
@@ -39,94 +39,206 @@ public static class ApiResultConvertion
     /// </summary>
     /// <param name="context"></param>
     /// <returns></returns>
-    public static async Task<IActionResult?> ConvertToUnifiedResult(this ActionExecutedContext? context)
+    public static async Task<ActionResult?> ConvertToUnifiedResult(this ActionExecutedContext? context)
     {
         if (context == null) return null;
-        IActionResult result = new EmptyResult();
+        ActionResult result = new EmptyResult();
+        var declaredReturnType = UnwrapReturnType(context.ActionDescriptor?.Action?.ReturnType);
+        var noApiResultConvert = context.ActionDescriptor != null && HasNoApiResultConvertAttribute(context.ActionDescriptor);
+
         //空值处理
-        if (context.Result == null || context.Result is EmptyResult emptyResult)
+        if (context.Result == null || context.Result is EmptyResult)
         {
             result = new EmptyResult();
         }
-        //如果返回值是变量类型，则转换成统一格式
-        else if (context.Result is ObjectResult objectResult
-            && objectResult != null)
+        // SAEA ObjectResult：来自 Ok/StatusCode/BadRequest 等显式结果
+        else if (context.Result is ObjectResult objectResult)
         {
             var value = objectResult.Value;
-            //框架内置类型
+            var statusCode = (HttpStatusCode)(objectResult.StatusCode ?? 200);
             if (value is Result)
             {
                 await UrlUpdateHelper.UpdateUrlsAsync(value);
-
-                result = new JsonResult(objectResult.Value)
+                result = new JsonResult(value)
                 {
-                    ContentType = "application/json; charset=utf-8",
-                    StatusCode = objectResult.StatusCode ?? 200
+                    Status = statusCode
                 };
             }
-            //流处理
             else if (value is Stream stream)
             {
                 result = new FileStreamResult(stream, "application/octet-stream");
             }
-            //字节数组处理
             else if (value is byte[] bytes)
             {
                 result = new FileContentResult(bytes, "application/octet-stream");
             }
-            //其它数据类型
+            else if (noApiResultConvert || (value != null && value.GetCustomAttribute<NoApiResultConvertAttribute>() != null))
+            {
+                result = new JsonResult(value)
+                {
+                    Status = statusCode
+                };
+            }
             else
             {
-                if (value == null)
+                if (value != null)
                 {
-                    var data = new Success(value);
-                    result = new JsonResult(data)
-                    {
-                        ContentType = "application/json; charset=utf-8",
-                        StatusCode = objectResult.StatusCode ?? 200
-                    };
+                    await UrlUpdateHelper.UpdateUrlsAsync(value);
                 }
-                else
+                result = new JsonResult(new Success(value))
                 {
-                    var noApiResultConvertion = value.GetCustomAttribute<NoApiResultConvertAttribute>() ?? null;
-                    if (noApiResultConvertion == null)
-                    {
-                        // 更新value中的URL
-                        await UrlUpdateHelper.UpdateUrlsAsync(value);
-
-                        var data = new Success(value);
-                        result = new JsonResult(data)
-                        {
-                            ContentType = "application/json; charset=utf-8",
-                            StatusCode = objectResult.StatusCode ?? 200
-                        };
-                    }
-                }
-
-                return result;
+                    Status = statusCode
+                };
             }
         }
-        //纯文本处理
+        // SAEA 纯文本处理
         else if (context.Result is ContentResult contentResult)
         {
             if (contentResult.ContentType.IsNullOrEmpty())
             {
                 contentResult.ContentType = "text/plain; charset=utf-8";
             }
-            contentResult.StatusCode = 200;
+            contentResult.Status = HttpStatusCode.OK;
             result = contentResult;
         }
-        //mvc内置json处理
+        // SAEA JsonResult：ActionInvoker 会把普通对象/字符串之外的返回值提前序列化为 JsonResult，
+        // 这里按方法声明返回类型还原旧语义
         else if (context.Result is JsonResult jsonResult)
         {
             jsonResult.ContentType = "application/json; charset=utf-8";
-            result = jsonResult;
+            jsonResult.Status = HttpStatusCode.OK;
+
+            if (declaredReturnType == typeof(JsonResult) || IsActionResultReturnType(declaredReturnType))
+            {
+                result = jsonResult;
+            }
+            else if (IsResultReturnType(declaredReturnType))
+            {
+                // LuBan Result 家族本身即统一结构，直接透传并保留状态码
+                result = jsonResult;
+            }
+            else if (noApiResultConvert)
+            {
+                result = jsonResult;
+            }
+            else
+            {
+                var json = jsonResult.Content == null ? string.Empty : Encoding.UTF8.GetString(jsonResult.Content);
+                if (LooksLikeApiResult(json))
+                {
+                    result = jsonResult;
+                }
+                else
+                {
+                    var raw = ParseJsonValue(json);
+                    result = new JsonResult(new Success(raw));
+                }
+            }
         }
-        //其它：视图、重定向、文件、状态值等
+        // 其它：重定向、文件、状态值等
         else
         {
             result = context.Result;
         }
         return result;
+    }
+
+    /// <summary>
+    /// 解包 Task/ValueTask 得到实际返回类型
+    /// </summary>
+    /// <param name="returnType">方法声明返回类型</param>
+    /// <returns>解包后的返回类型</returns>
+    private static Type UnwrapReturnType(Type? returnType)
+    {
+        if (returnType == null) return typeof(void);
+        if (returnType.IsGenericType)
+        {
+            var definition = returnType.GetGenericTypeDefinition();
+            if (definition == typeof(Task<>) || definition == typeof(ValueTask<>))
+                return returnType.GetGenericArguments()[0];
+        }
+        return returnType;
+    }
+
+    /// <summary>
+    /// 判断声明返回类型是否为 MVC 结果类型
+    /// </summary>
+    /// <param name="returnType">解包后的返回类型</param>
+    /// <returns>属于 IActionResult/ActionResult 时返回 true</returns>
+    private static bool IsActionResultReturnType(Type returnType)
+    {
+        return typeof(IActionResult).IsAssignableFrom(returnType) || typeof(ActionResult).IsAssignableFrom(returnType);
+    }
+
+    /// <summary>
+    /// 判断声明返回类型是否为 LuBan 统一结果家族
+    /// </summary>
+    /// <param name="returnType">解包后的返回类型</param>
+    /// <returns>属于 Result/ApiResult 家族时返回 true</returns>
+    private static bool IsResultReturnType(Type returnType)
+    {
+        if (returnType == null) return false;
+        if (typeof(Result).IsAssignableFrom(returnType)) return true;
+        var current = returnType;
+        while (current != null)
+        {
+            if (current.IsGenericType && current.GetGenericTypeDefinition() == typeof(ApiResult<>))
+                return true;
+            current = current.BaseType;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// 判断动作或控制器是否标记不转换统一结果
+    /// </summary>
+    /// <param name="descriptor">动作描述符</param>
+    /// <returns>标记不转换时返回 true</returns>
+    private static bool HasNoApiResultConvertAttribute(ActionDescriptor descriptor)
+    {
+        if (descriptor?.EndpointMetadata == null) return false;
+        return descriptor.EndpointMetadata.Any(q => q is NoApiResultConvertAttribute or NoApiResultConvertAtrribute);
+    }
+
+    /// <summary>
+    /// 判断 JSON 正文是否已是 LuBan 统一结果结构
+    /// </summary>
+    /// <param name="json">JSON 正文</param>
+    /// <returns>是 Result 结构时返回 true</returns>
+    private static bool LooksLikeApiResult(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return false;
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind != JsonValueKind.Object) return false;
+            if (!document.RootElement.TryGetProperty("type", out var typeElement) || typeElement.ValueKind != JsonValueKind.String)
+                return false;
+            var type = typeElement.GetString();
+            return string.Equals(type, "Success", StringComparison.Ordinal) || string.Equals(type, "Fail", StringComparison.Ordinal);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 将已序列化 JSON 正文解析为可再次嵌入统一结果的 JsonElement
+    /// </summary>
+    /// <param name="json">JSON 正文</param>
+    /// <returns>JsonElement；正文为空时返回 null</returns>
+    private static object? ParseJsonValue(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            return document.RootElement.Clone();
+        }
+        catch
+        {
+            return json;
+        }
     }
 }

@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2023/12/1 18:56:55
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：工作单元配置特性
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 
@@ -116,8 +116,7 @@ public sealed class UnitOfWorkAttribute : Attribute, IAsyncActionFilter, IOrdere
     public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
     {
         // 获取动作方法描述器
-        var actionDescriptor = context.ActionDescriptor as ControllerActionDescriptor;
-        var method = actionDescriptor?.MethodInfo;
+        var method = context.ActionDescriptor?.Action;
         if (method == null)
         {
             await next();

@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/12/30 12:00:00
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
 *版本号： V1.0.0.0
-*描述：新增，覆盖下载、导出、MapPath 与空数据场景。
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 using System.Data;
@@ -263,6 +263,45 @@ public class SaeaResultTests
             Assert.IsNotNull(excel, "Excel 模型导出应返回 FileStreamResult");
             Assert.AreEqual("models.xls", excel!.FileName, "Excel 文件名应正确");
             Assert.IsTrue(excel.Content.Length > 0, "Excel 正文不应为空");
+        }
+        finally
+        {
+            DeleteTempDirectory(directory);
+        }
+    }
+
+    /// <summary>
+    /// 环境下载从 Download 目录取值，拒绝目录穿越并在缺失时返回空结果。
+    /// </summary>
+    [TestMethod]
+    public void Download_Environment_ReadsDownloadDirectoryAndRejectsTraversal()
+    {
+        var directory = CreateTempDirectory();
+
+        try
+        {
+            var env = new HostEnvironment(directory);
+            var downloadDirectory = Path.Combine(directory, "Download");
+            Directory.CreateDirectory(downloadDirectory);
+
+            var content = Encoding.UTF8.GetBytes("download-content");
+            File.WriteAllBytes(Path.Combine(downloadDirectory, "sample.txt"), content);
+            File.WriteAllBytes(Path.Combine(directory, "secret.txt"), content);
+
+            var result = env.Download("sample.txt") as FileStreamResult;
+
+            Assert.IsNotNull(result, "Download 目录中的文件应返回 FileStreamResult");
+            CollectionAssert.AreEqual(content, result!.Content, "下载正文应与文件一致");
+            Assert.AreEqual(FileTypeUtil.GetHttpContentType("sample.txt"), result.ContentType, "Content-Type 应取扩展名对应类型");
+
+            var traversal = env.Download("../secret.txt");
+
+            Assert.IsInstanceOfType(traversal, typeof(BadRequestObjectResult), "目录穿越路径应返回 400");
+            Assert.AreEqual(System.Net.HttpStatusCode.BadRequest, traversal.Status, "目录穿越状态码应为 400");
+
+            var missing = env.Download("missing.txt");
+
+            Assert.IsInstanceOfType(missing, typeof(EmptyResult), "不存在的文件应返回 EmptyResult");
         }
         finally
         {

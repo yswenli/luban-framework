@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/12/30 17:14:19
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：移除实时通信服务注册
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.AspNetCore;
@@ -35,106 +35,52 @@ namespace LuBan.Web.Core.AspNetCore;
 public static class ApiConfiguration
 {
     /// <summary>
-    /// 加载接口页面相关服务项
+    /// 兼容保留的服务注册入口；MVC 过滤器与谓词约定由 SAEA.Mvc 宿主统一配置
     /// </summary>
     /// <param name="services"></param>
     /// <param name="hostingOptions"></param>
     public static void SetControllers(this IServiceCollection services, HostingOptions hostingOptions)
     {
-        ConsoleUtil.WriteLineWithCount("正在配置基于aspnetcore框架的参数", color: ConsoleColor.Green);
-        services.AddControllers(options =>
-        {
-            options.SuppressImplicitRequiredAttributeForNonNullableReferenceTypes = true;
-        })
-        .ConfigureApiBehaviorOptions(options =>
-        {
-            options.SuppressConsumesConstraintForFormFileParameters = true;
-            options.SuppressInferBindingSourcesForParameters = true;
-            options.SuppressModelStateInvalidFilter = true;
-            //options.ClientErrorMapping[404].Link = "https://yswenli.cnblogs.com/404";
-        })
-        .AddJsonOptions(options =>
-        {
-            options.JsonSerializerOptions.Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping;
-
-            //紧凑输出内容
-            options.JsonSerializerOptions.WriteIndented = false;
-            //命名规则
-            options.JsonSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
-            options.JsonSerializerOptions.DictionaryKeyPolicy = null;
-
-            //允许字符串与数值类型互转（如 "25" → int，123 → string）
-            options.JsonSerializerOptions.NumberHandling = JsonNumberHandling.AllowReadingFromString;
-            //允许空值与非空类型的兼容（可选）
-            options.JsonSerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
-            // 允许JSON末尾有多余逗号
-            options.JsonSerializerOptions.AllowTrailingCommas = true;
-
-            //自定义输出的时间格式（显式传入无毫秒格式，保持对外 API 响应格式不变）
-            options.JsonSerializerOptions.Converters.Add(new LuBan.Common.Serialization.DateTimeJsonConverter("yyyy-MM-dd HH:mm:ss"));
-
-            //枚举类型处理：支持字符串与数值互转
-            //options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
-
-            //引用循环处理：避免循环引用导致的序列化失败
-            options.JsonSerializerOptions.ReferenceHandler = ReferenceHandler.IgnoreCycles;
-        });
-
-        //支持razor页面
-        services.AddRazorPages();
-
-        //注入accessor
-        services.AddHttpContextAccessor();
-
-        //mvc框架级统一配置
-        services.AddMvc(option =>
-        {
-            //全局统一返回值
-            option.Filters.Add<ApiResultConvertionAttribute>();
-            //全局日志
-            option.Filters.Add<ApiLogAttribute>();
-            //接口请求参数检查
-            option.Filters.Add<InputArgsValidateActionFilterAttribute>();
-            //启用get数组支持,例如：?a[]=1&a[]=2&a[]=3;但是一般的集合还是建议从httppost的FromBody处理
-            option.ValueProviderFactories.Add(new JQueryQueryStringValueProviderFactory());
-            //启用默认请求谓词和参数的处理
-            option.Conventions.Add(new DefaultMethodConvention(services));
-        });
+        _ = services;
+        _ = hostingOptions;
+        ConsoleUtil.WriteLineWithCount("正在配置基于SAEA.Mvc框架的参数", color: ConsoleColor.Green);
     }
 
     /// <summary>
-    /// 配置跨域
+    /// 配置跨域策略
     /// </summary>
     /// <param name="services"></param>
     public static void SetDefaultCors(this IServiceCollection services)
     {
+        _ = services;
+    }
+
+    /// <summary>
+    /// 在 SAEA.Mvc 宿主上注册默认跨域中间件
+    /// </summary>
+    /// <param name="app">SAEA MVC 应用</param>
+    public static void UseDefaultCors(this SAEAMvcApplication app)
+    {
         ConsoleUtil.WriteLineWithCount("正在设置跨域", color: ConsoleColor.Green);
 
-        var allowedOrigins = HostingOptions.Default?.AppOptions?.AllowedOrigins;
-        var hasConfiguredOrigins = allowedOrigins != null && allowedOrigins.Length > 0;
+        var allowedOrigins = HostingOptions.Default?.AppOptions?.AllowedOrigins ?? [];
+        var hasConfiguredOrigins = allowedOrigins.Length > 0;
 
-        services.AddCors(options =>
+        app.UseCors(options =>
         {
-            options.AddDefaultPolicy(
-                builder =>
-                {
-                    if (hasConfiguredOrigins)
-                    {
-                        builder.WithOrigins(allowedOrigins!)
-                        .AllowAnyMethod()
-                        .AllowAnyHeader()
-                        .AllowCredentials()
-                        .WithExposedHeaders("x-elsa-workflow-instance-id");
-                    }
-                    else
-                    {
-                        // WARNING: 未配置 AllowedOrigins，允许任意来源跨域，不建议在生产环境使用
-                        builder.AllowAnyOrigin()
-                        .AllowAnyMethod()
-                        .AllowAnyHeader()
-                        .WithExposedHeaders("x-elsa-workflow-instance-id");
-                    }
-                });
+            options.ExposedHeaders = ["x-elsa-workflow-instance-id"];
+            options.AllowAnyMethod = true;
+            options.AllowAnyHeader = true;
+
+            if (hasConfiguredOrigins)
+            {
+                options.AllowedOrigins = allowedOrigins;
+                options.AllowCredentials = true;
+            }
+            else
+            {
+                options.AllowAnyOrigin = true;
+            }
         });
     }
 }

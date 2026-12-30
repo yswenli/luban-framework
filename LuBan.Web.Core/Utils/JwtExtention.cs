@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2025/3/31 10:32:26
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：JwtExtention
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.Utils;
@@ -40,15 +40,16 @@ public static class JwtExtention
     /// <typeparam name="T"></typeparam>
     /// <param name="request"></param>
     /// <returns></returns>
-    public static T? GetJwtDataFromContext<T>(this HttpRequest request) where T : class, new()
+    public static T? GetJwtDataFromContext<T>(this SAEA.Http.HttpRequest request) where T : class, new()
     {
         try
         {
-            if (request.HttpContext.User != null
-            && request.HttpContext.User.Identity != null
-            && request.HttpContext.User.Identity.IsAuthenticated)
+            var httpContext = SAEA.MVC.Hosting.HttpContext.Current as SAEA.MVC.Hosting.HttpContext;
+            if (httpContext != null && httpContext.User != null
+            && httpContext.User.Identity != null
+            && httpContext.User.Identity.IsAuthenticated)
             {
-                var cliams = request.HttpContext.User.Identities.ToList().First().Claims;
+                var cliams = httpContext.User.Identities.ToList().First().Claims;
                 return cliams.ToModel<T>();
             }
         }
@@ -64,7 +65,7 @@ public static class JwtExtention
     /// </summary>
     /// <param name="request"></param>
     /// <returns></returns>
-    public static string? GetJwtTokenString(this HttpRequest request)
+    public static string? GetJwtTokenString(this SAEA.Http.HttpRequest request)
     {
         return request.GetJwtToken();
     }

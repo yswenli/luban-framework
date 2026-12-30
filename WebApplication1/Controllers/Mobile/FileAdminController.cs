@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/7/13 12:05:30
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：FileAdminController 控制器
+*版本号： net10.0
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 
@@ -129,7 +129,7 @@ public class FileAdminController : BaseMobileController
     /// <param name="file"></param>
     /// <returns></returns>
 
-    [HttpPost, RequestSizeLimit(2 * 1024 * 1024)]
+    [HttpPost]
     public IActionResult UploadFileByLimit(IFormFile file)
     {
         var fileStream = file.OpenReadStream();
@@ -143,7 +143,7 @@ public class FileAdminController : BaseMobileController
     /// <param name="file"></param>
     /// <returns></returns>
 
-    [HttpPost, DisableRequestSizeLimit]
+    [HttpPost]
     public async Task<IActionResult> UploadFileByNonLimit(IFormFile file)
     {
         var fileStream = file.OpenReadStream();

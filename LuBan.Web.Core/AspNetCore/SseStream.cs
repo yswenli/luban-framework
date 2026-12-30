@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2025/6/13 15:09:56
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：sse流处理类
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.AspNetCore;
@@ -34,8 +34,9 @@ namespace LuBan.Web.Core.AspNetCore;
 /// </summary>
 public class SseStream : IDisposable
 {
-    HttpResponse _response;
+    SAEA.Http.HttpResponse _response;
     Stream _stream;
+    Stream _body;
 
     /// <summary>
     /// sse流处理类
@@ -48,6 +49,7 @@ public class SseStream : IDisposable
         var contenxt = WebApp.HttpContext;
         if (contenxt == null) throw new ArgumentNullException(nameof(WebApp.HttpContext), "HttpContext cannot be null. Ensure this is called within an HTTP request context.");
         _response = contenxt.Response;
+        _body = contenxt.ResponseBody;
         _stream = stream;
     }
 
@@ -87,9 +89,9 @@ public class SseStream : IDisposable
         {
             // 设置SSE所需的响应头
             _response.ContentType = "text/event-stream";
-            _response.Headers.Append("Cache-Control", "no-cache");
-            _response.Headers.Append("Connection", "keep-alive");
-            _response.Headers.Append("X-Accel-Buffering", "no");
+            _response.Headers["Cache-Control"] = "no-cache";
+            _response.Headers["Connection"] = "keep-alive";
+            _response.Headers["X-Accel-Buffering"] = "no";
 
             // 如果流支持 Seek，重置到起始位置
             if (_stream.CanSeek)
@@ -106,8 +108,8 @@ public class SseStream : IDisposable
             while ((bytesRead = await _stream.ReadAsync(buffer, 0, buffer.Length, cancellationToken)) > 0)
             {
                 // 将读取的数据写入响应
-                await _response.Body.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken);
-                await _response.Body.FlushAsync(cancellationToken);
+                await _body.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken);
+                await _body.FlushAsync(cancellationToken);
 
                 // 检查是否取消
                 cancellationToken.ThrowIfCancellationRequested();

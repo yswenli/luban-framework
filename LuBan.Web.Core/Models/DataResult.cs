@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2023/9/13 15:44:16
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：mvc行为结果
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.Models;
@@ -32,15 +32,13 @@ namespace LuBan.Web.Core.Models;
 /// <summary>
 /// mvc行为结果
 /// </summary>
-public class DataResult : ContentResult, IActionResult
+public class DataResult : ContentResult
 {
-
     /// <summary>
     /// mvc行为结果
     /// </summary>
-    public DataResult()
+    public DataResult() : base(string.Empty)
     {
-
     }
 
     /// <summary>
@@ -50,10 +48,9 @@ public class DataResult : ContentResult, IActionResult
     /// <param name="statusCode"></param>
     /// <param name="contentType"></param>
     public DataResult(string content, int statusCode, string contentType = "text/html; charset=utf-8")
+        : base(content, Encoding.UTF8, contentType)
     {
-        Content = content;
-        StatusCode = statusCode;
-        ContentType = contentType;
+        Status = (HttpStatusCode)statusCode;
     }
 
     /// <summary>
@@ -62,7 +59,6 @@ public class DataResult : ContentResult, IActionResult
     /// <param name="content"></param>
     public DataResult(string content) : this(content, 200)
     {
-
     }
 
     /// <summary>
@@ -71,7 +67,5 @@ public class DataResult : ContentResult, IActionResult
     /// <param name="content"></param>
     public DataResult(object content) : this(content.ToJson() ?? "", 200, "application/json; charset=utf-8")
     {
-
     }
-
 }

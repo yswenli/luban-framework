@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2024/8/19 11:15:10
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：LuBan.Web.Core.AspNetCore 基础控制器类
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 
@@ -37,9 +37,9 @@ namespace LuBan.Web.Core.AspNetCore;
 public abstract class BaseController : Controller
 {
     /// <summary>
-    /// aspnetcore环境参数
+    /// SAEA.Mvc 宿主环境参数
     /// </summary>
-    protected IWebHostEnvironment _env;
+    protected HostEnvironment _env;
 
     /// <summary>
     /// 应用配置参数
@@ -58,6 +58,44 @@ public abstract class BaseController : Controller
             throw new Exception("配置文件读取失败");
         }
     }
+
+    /// <summary>
+    /// 当前请求的 SAEA.Mvc 上下文
+    /// </summary>
+    protected SAEA.MVC.Hosting.HttpContext HttpContext => SAEA.MVC.Hosting.HttpContext.Current as SAEA.MVC.Hosting.HttpContext
+        ?? throw new InvalidOperationException("当前请求上下文不可用");
+
+    /// <summary>
+    /// 当前请求对象
+    /// </summary>
+    protected SAEA.Http.HttpRequest Request => HttpContext.Request;
+
+    /// <summary>
+    /// 当前响应对象
+    /// </summary>
+    protected SAEA.Http.HttpResponse Response => HttpContext.Response;
+
+    /// <summary>
+    /// 当前登录用户
+    /// </summary>
+    protected ClaimsPrincipal User => HttpContext.User ?? new ClaimsPrincipal();
+
+    /// <summary>
+    /// 当前请求模型状态
+    /// </summary>
+    protected ModelStateDictionary ModelState => HttpContext.ModelState;
+
+    /// <summary>
+    /// 当前请求表单
+    /// </summary>
+    protected IFormCollection Form => HttpContext.Form;
+
+    /// <summary>
+    /// 当前过滤器路由数据；由全局日志过滤器在动作执行前捕获
+    /// </summary>
+    protected RouteData RouteData => HttpContext.Items.TryGetValue("__LuBanRouteData", out var value) && value is RouteData routeData
+        ? routeData
+        : new RouteData();
 
     /// <summary>
     /// 目录路径
@@ -117,7 +155,7 @@ public abstract class BaseController : Controller
             string splitStr = ",",
             IEnumerable<NamePair>? namePairs = null) where T : class, new()
     {
-        return _env.ExportFile(data, fileName, columnNameList, splitStr, namePairs);
+        return DownloadFileUtil.ExportFile(_env, data, fileName, columnNameList, splitStr, namePairs);
     }
 
     /// <summary>
@@ -133,7 +171,7 @@ public abstract class BaseController : Controller
             IEnumerable<string>? columnNameList = null,
             string splitStr = ",")
     {
-        return _env.ExportFile(data, fileName, columnNameList, splitStr);
+        return DownloadFileUtil.ExportFile(_env, data, fileName, columnNameList, splitStr);
     }
 
     /// <summary>
@@ -185,7 +223,7 @@ public abstract class BaseController : Controller
     /// <typeparam name="T"></typeparam>
     /// <param name="json"></param>
     /// <returns></returns>
-    protected T? Deserialize<T>(string json)
+    protected new T? Deserialize<T>(string json)
     {
         return SerializeUtil.Deserialize<T>(json);
     }
@@ -263,42 +301,38 @@ public abstract class BaseController : Controller
     /// <returns></returns>
     protected Fail ErrorResult(Exception ex, ErrorDescriptor code) => ErrorResult(ex, code.Code);
 
-    #region aspnetcore 其它内容
+    #region SAEA.Mvc 其它内容
 
     /// <summary>
     /// 返回指定内容结果
     /// </summary>
-    /// <param name="controller"></param>
     /// <param name="text"></param>
     /// <param name="contentType"></param>
     /// <param name="statusCode"></param>
     /// <returns></returns>
     protected async Task<IActionResult> ContentAsync(string text, string contentType = "text/plain", int statusCode = 200)
     {
-        var contentResult = new ContentResult()
+        var contentResult = new ContentResult(text, Encoding.UTF8, contentType)
         {
-            Content = text,
-            ContentType = contentType,
-            StatusCode = statusCode
+            Status = (System.Net.HttpStatusCode)statusCode
         };
-        return await Task.FromResult(contentResult);
+        return await Task.FromResult<IActionResult>(contentResult);
     }
 
     /// <summary>
     /// 返回空结果
     /// </summary>
-    /// <param name="controller"></param>
     /// <returns></returns>
     protected async Task<IActionResult> EmptyAsync()
     {
-        return await Task.FromResult(NoContent());
+        return await Task.FromResult<IActionResult>(NoContent());
     }
 
     /// <summary>
     /// 下载文件，
     /// 用于几m以下的小文件
     /// </summary>
-    /// <param name="fileContent">下载时的文件名称</param>
+    /// <param name="fileDownloadName">下载时的文件名称</param>
     /// <param name="fileContent">内容字节数组</param>
     /// <returns></returns>
     protected async Task<IActionResult> DownloadAsync(string fileDownloadName,
@@ -332,47 +366,29 @@ public abstract class BaseController : Controller
     protected async Task<IActionResult> DownloadAsync(string fileDownloadName, Stream fileStream)
     {
         var contentType = FileTypeUtil.GetHttpContentType(fileDownloadName);
-        var length = fileStream.Length;
+        var length = fileStream.CanSeek ? fileStream.Length : -1;
         try
         {
-            if (Request.Headers.ContainsKey("Range"))
+            if (Request.Headers.TryGetValue("Range", out var rangeHeader) && !string.IsNullOrEmpty(rangeHeader))
             {
-                var rangeHeader = Request.Headers["Range"].ToString();
                 var rangeMatch = Regex.Match(rangeHeader, @"bytes=(\d+)-(\d+)?");
-
                 if (!rangeMatch.Success)
                     return BadRequest("Invalid Range header");
 
-                long start = long.Parse(rangeMatch.Groups[1].Value);
-                long end = rangeMatch.Groups[2].Success ?
-                    long.Parse(rangeMatch.Groups[2].Value) :
-                    length - 1;
+                if (!fileStream.CanSeek)
+                    throw new Exception("支持range请求的文件流必须启用UploadOptions:CloudStorageOptions:EnableDownloadCache:true");
 
-                // 验证范围有效性
+                long start = long.Parse(rangeMatch.Groups[1].Value);
+                long end = rangeMatch.Groups[2].Success ? long.Parse(rangeMatch.Groups[2].Value) : length - 1;
                 if (start < 0 || end >= length || start > end)
                     return BadRequest("Invalid range");
 
-                // 设置范围响应头
-                Response.Headers[HeaderNames.ContentRange] = $"bytes {start}-{end}/{length}";
-                Response.Headers[HeaderNames.AcceptRanges] = "bytes";
-                Response.StatusCode = StatusCodes.Status206PartialContent;
-                if (!fileStream.CanSeek) throw new Exception("支持range请求的文件流必须启用UploadOptions:CloudStorageOptions:EnableDownloadCache:true");
-                fileStream.Seek(start, SeekOrigin.Begin);
-                return await Task.FromResult(new FileStreamResult(fileStream, contentType)
-                {
-                    EnableRangeProcessing = true,
-                    FileDownloadName = Path.GetFileName(fileDownloadName)
-                });
+                // SAEA.Mvc 在写出 IFileResult 时按 Range 头自动切片并设置 206/Content-Range
+                return await Task.FromResult<IActionResult>(new FileStreamResult(fileStream, contentType, Path.GetFileName(fileDownloadName)));
             }
 
             // 普通下载（强制附件模式）
-            Response.Headers[HeaderNames.ContentDisposition] =
-                $"attachment; filename=\"{Path.GetFileName(fileDownloadName)}\"";
-
-            return await Task.FromResult(new FileStreamResult(fileStream, contentType)
-            {
-                EnableRangeProcessing = true
-            });
+            return await Task.FromResult<IActionResult>(new FileStreamResult(fileStream, contentType, Path.GetFileName(fileDownloadName)));
         }
         catch
         {
@@ -384,47 +400,63 @@ public abstract class BaseController : Controller
     /// <summary>
     /// 返回跳转结果
     /// </summary>
-    /// <param name="controller"></param>
     /// <param name="url"></param>
     /// <returns></returns>
     protected async Task<IActionResult> RedirectAsync(string url)
     {
-        return await Task.FromResult(new RedirectResult(url));
+        return await Task.FromResult<IActionResult>(Redirect(url));
     }
 
     /// <summary>
     /// 返回禁止访问结果
     /// </summary>
-    /// <param name="data"></param>
-    /// <param name="statusCode"></param>
     /// <returns></returns>
     protected async Task<IActionResult> ForbidAsync()
     {
-        return await Task.FromResult(Forbid());
+        return await Task.FromResult<IActionResult>(Forbid());
     }
+
     /// <summary>
     /// 返回未登录结果
     /// </summary>
     /// <returns></returns>
     protected async Task<IActionResult> UnauthAsync()
     {
-        return await Task.FromResult(Unauthorized());
+        return await Task.FromResult<IActionResult>(Unauthorized());
     }
+
     /// <summary>
     /// 返回200结果
     /// </summary>
     /// <returns></returns>
     protected async Task<IActionResult> OKAsync()
     {
-        return await Task.FromResult(Ok());
+        return await Task.FromResult<IActionResult>(Ok());
     }
+
     /// <summary>
     /// 返回404结果
     /// </summary>
     /// <returns></returns>
     protected async Task<IActionResult> NotFoundAsync()
     {
-        return await Task.FromResult(NotFound());
+        return await Task.FromResult<IActionResult>(NotFound());
+    }
+
+    /// <summary>
+    /// 返回物理文件结果
+    /// </summary>
+    /// <param name="filePath">文件物理路径</param>
+    /// <param name="contentType">响应内容类型</param>
+    /// <param name="fileDownloadName">下载文件名；为空时不写 Content-Disposition</param>
+    /// <returns>文件结果；文件不存在时返回 404</returns>
+    protected ActionResult PhysicalFile(string filePath, string contentType, string? fileDownloadName = null)
+    {
+        if (!FileUtil.Exists(filePath)) return NotFound();
+        return new FileResult(filePath, HttpContext.IsStaticsCached, fileDownloadName)
+        {
+            ContentType = contentType
+        };
     }
 
     #endregion

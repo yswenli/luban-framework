@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2024/12/9 18:55:29
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：上下文扩展
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.AspNetCore.Extentions;
@@ -40,10 +40,9 @@ public static class ActionExecutingContextExtention
     /// <param name="request"></param>
     /// <param name="withQuery"></param>
     /// <returns></returns>
-    public static string GetRequestUrl(this HttpRequest request, bool withQuery = true)
+    public static string GetRequestUrl(this SAEA.Http.HttpRequest request, bool withQuery = true)
     {
-        var host = request.Host.Value ?? string.Empty;
-
+        var host = request?.Headers != null && request.Headers.TryGetValue("Host", out var hostValue) ? hostValue ?? string.Empty : string.Empty;
         if (host.EndsWith(":80"))
         {
             host = host.Replace(":80", "");
@@ -52,18 +51,24 @@ public static class ActionExecutingContextExtention
         {
             host = host.Replace(":443", "");
         }
-        if (request.Headers.TryGetValue("X-Forwarded-Prefix", out StringValues values) && values.Count > 0)
+        if (request?.Headers != null && request.Headers.TryGetValue("X-Forwarded-Prefix", out var prefix) && !string.IsNullOrEmpty(prefix))
         {
-            var prefix = values.FirstOrDefault();
-            if (prefix.IsNotNullOrEmpty())
-            {
-                host = host + "/" + prefix;
-            }
+            host = host + "/" + prefix.Trim('/');
         }
+
+        var raw = request?.RelativeUrl;
+        if (string.IsNullOrEmpty(raw)) raw = request?.Url;
+        if (string.IsNullOrEmpty(raw)) raw = "/";
+
+        var question = raw.IndexOf('?');
+        var path = question >= 0 ? raw.Substring(0, question) : raw;
+        var query = question >= 0 ? raw.Substring(question) : string.Empty;
+        if (path.Length == 0 || path[0] != '/') path = "/" + path;
+
         if (withQuery)
-            return $"https://{host}{request.Path}{(request.QueryString.HasValue ? request.QueryString.Value : "")}";
+            return $"https://{host}{path}{query}";
         else
-            return $"https://{host}{request.Path}";
+            return $"https://{host}{path}";
     }
 
     /// <summary>
@@ -77,10 +82,7 @@ public static class ActionExecutingContextExtention
         return context.HttpContext.Request.GetRequestUrl(withQuery);
     }
 
-
     #region 缓存处理
-
-
     /// <summary>
     /// 根据当前请求上下文生成缓存key
     /// </summary>
@@ -97,7 +99,6 @@ public static class ActionExecutingContextExtention
         void AppendByArguments(string[] varyByArguments, StringPlus stringBuilder)
         {
             if (varyByArguments == null || varyByArguments.Length == 0) return;
-
             stringBuilder.Append(":");
             var sp = new StringPlus();
             foreach (var argumentName in varyByArguments)
@@ -109,28 +110,24 @@ public static class ActionExecutingContextExtention
                 }
                 sp.AppendFormat("{0}={1}&", argumentName, value);
             }
-
-            // 移除末尾多余的 &（原实现误用 stringBuilder.Length，索引错误）
             if (sp.Length > 0) sp.Remove(sp.Length - 1, 1);
             stringBuilder.Append(sp.ToString().GetMD5Str());
         }
-
         void AppendByHeaders(string[] varyByHeaders, StringPlus stringBuilder)
         {
             if (varyByHeaders == null || varyByHeaders.Length == 0) return;
-
             stringBuilder.Append(":");
             var sp = new StringPlus();
             foreach (var headerName in varyByHeaders)
             {
-                string? value = context.HttpContext.Request.Headers[headerName ?? ""];
-                if (string.IsNullOrEmpty(value)) value = "";
+                var value = "";
+                if (!string.IsNullOrEmpty(headerName) && context.HttpContext.Request.Headers.TryGetValue(headerName, out var headerValue))
+                    value = headerValue ?? "";
                 sp.AppendFormat("{0}: {1}\r\n", headerName ?? "", value);
             }
-            sp.Remove(stringBuilder.Length - 2, 2);
+            if (sp.Length >= 2) sp.Remove(sp.Length - 2, 2);
             stringBuilder.Append(sp.ToString().GetMD5Str());
         }
-
         var keyBuilder = new StringPlus(CacheConst.KeyApiCache);
         var groupName = "default";
         var apiExplorerSettings = context.GetAttribute<ApiExplorerSettingsAttribute>();
@@ -152,11 +149,8 @@ public static class ActionExecutingContextExtention
         {
             keyBuilder.Append(cacheKey);
         }
-
         AppendByArguments(varyByArgument?.Split(',', StringSplitOptions.RemoveEmptyEntries) ?? [], keyBuilder);
-
         AppendByHeaders(varyByHeader?.Split(',', StringSplitOptions.RemoveEmptyEntries) ?? [], keyBuilder);
-
         return keyBuilder.ToString();
     }
 
@@ -174,7 +168,7 @@ public static class ActionExecutingContextExtention
         string? varyByArgument = "",
         string? varyByHeader = "")
     {
-        var cache = context.HttpContext.RequestServices.GetService<IServiceCache>();
+        var cache = context.HttpContext.RequestServices?.GetService<IServiceCache>();
         if (cache == null)
         {
             return default(T);
@@ -200,7 +194,7 @@ public static class ActionExecutingContextExtention
         string? varyByArgument = "",
         string? varyByHeader = "")
     {
-        var cache = context.HttpContext.RequestServices.GetService<IServiceCache>();
+        var cache = context.HttpContext.RequestServices?.GetService<IServiceCache>();
         if (cache == null)
         {
             return;
@@ -222,7 +216,7 @@ public static class ActionExecutingContextExtention
         string? varyByArgument = "",
         string? varyByHeader = "")
     {
-        var cache = context.HttpContext.RequestServices.GetService<IServiceCache>();
+        var cache = context.HttpContext.RequestServices?.GetService<IServiceCache>();
         if (cache == null)
         {
             return;
@@ -230,10 +224,7 @@ public static class ActionExecutingContextExtention
         var ck = context.GetCacheKey(cacheKey, varyByArgument, varyByHeader);
         cache.Delete(ck);
     }
-
-
     #endregion
-
 
     /// <summary>
     /// 检查是否标记无效
@@ -267,5 +258,4 @@ public static class ActionExecutingContextExtention
     {
         return context.ActionDescriptor.EndpointMetadata.FirstOrDefault(q => q is Attr) as Attr;
     }
-
 }

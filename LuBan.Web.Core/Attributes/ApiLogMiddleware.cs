@@ -21,55 +21,53 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/09/11 00:00:00
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：接口调用日志中间件
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.Attributes;
 
 /// <summary>
 /// 接口调用日志中间件，包裹下游管道统一记录所有 HTTP 状态码的 API 日志。
-/// 标记 [NoApiLog] 的端点与 WebSocket 请求跳过缓冲与日志记录。
+/// 标记 [NoApiLog] 的端点与 WebSocket 请求跳过日志记录。
 /// </summary>
 /// <param name="next"></param>
 public class ApiLogMiddleware(RequestDelegate next)
 {
     private readonly RequestDelegate _next = next;
-
-    private const int ResponseBufferLimit = 64 * 1024;
-
     private const int LogBodyMaxLength = 10 * 1024;
+
+    /// <summary>
+    /// 内部标记：动作标记 NoApiLogAttribute 时跳过日志
+    /// </summary>
+    internal const string NoApiLogItemKey = "__LuBanNoApiLog";
+
+    /// <summary>
+    /// 内部标记：统一结果过滤器写入的响应日志文本
+    /// </summary>
+    internal const string ResultLogItemKey = "__LuBanResultLog";
+
+    /// <summary>
+    /// 内部标记：统一结果过滤器写入的响应状态码
+    /// </summary>
+    internal const string ResultStatusItemKey = "__LuBanResultStatus";
 
     /// <summary>
     /// Invoke
     /// </summary>
     /// <param name="context"></param>
     /// <returns></returns>
-    public async Task Invoke(HttpContext context)
+    public async Task Invoke(SAEA.MVC.Hosting.HttpContext context)
     {
-        var endpoint = context.GetEndpoint();
-        if (context.WebSockets.IsWebSocketRequest
-            || (endpoint != null && endpoint.Metadata.OfType<NoApiLogAttribute>().Any()))
+        if (IsWebSocketRequest(context))
         {
             await _next(context);
             return;
         }
 
-        //仅当请求体需要被日志读取时才启用缓冲：避免上传等大文件被 EnableBuffering
-        //整体缓冲到内存/磁盘（FileBufferingReadStream 超过阈值会落盘），产生额外 IO。
-        if (ApiLogAttribute.ShouldBufferRequestBody(context))
-        {
-            context.Request.EnableBuffering();
-        }
-
-        var originalBodyStream = context.Response.Body;
-        using var responseStream = new CappedResponseStream(originalBodyStream, ResponseBufferLimit);
-        context.Response.Body = responseStream;
-
         var stopwatch = Stopwatch.StartNew();
-
         string input;
         try
         {
@@ -79,9 +77,7 @@ public class ApiLogMiddleware(RequestDelegate next)
         {
             input = string.Empty;
         }
-
         var url = context.Request.GetRequestUrl();
-
         try
         {
             await _next(context);
@@ -89,68 +85,71 @@ public class ApiLogMiddleware(RequestDelegate next)
         finally
         {
             stopwatch.Stop();
-
-            var statusCode = context.Response.StatusCode;
-
-            var captured = responseStream.GetBufferedContent();
-
-            string output;
-            if (responseStream.IsTruncated)
+            if (context.Items.TryGetValue(NoApiLogItemKey, out var skip) && skip is true)
             {
-                output = $"[response body not fully captured (> {ResponseBufferLimit / 1024}KB)]";
+                // 标记 NoApiLog 的动作跳过日志记录
             }
             else
             {
-                output = Encoding.UTF8.GetString(captured);
-                if (output.Length > LogBodyMaxLength)
-                    output = output[..LogBodyMaxLength];
-            }
-
-            try
-            {
-                //未交付时才需要写回；超限或已显式刷新的场景数据已直写底层流，避免重复输出
-                if (!responseStream.IsCommitted && captured.Length > 0)
+                var statusCode = (int)context.Response.Status;
+                if (context.Items.TryGetValue(ResultStatusItemKey, out var statusValue) && statusValue is int capturedStatus)
+                    statusCode = capturedStatus;
+                string output;
+                if (context.Items.TryGetValue(ResultLogItemKey, out var logValue) && logValue is string capturedLog)
                 {
-                    await originalBodyStream.WriteAsync(captured);
+                    output = capturedLog.Length > LogBodyMaxLength ? capturedLog[..LogBodyMaxLength] : capturedLog;
+                }
+                else if (context.HasStarted)
+                {
+                    output = "[stream]";
+                }
+                else
+                {
+                    output = string.Empty;
+                }
+
+                long userId = 0;
+                try
+                {
+                    userId = SessionUser.UserId;
+                }
+                catch
+                {
+                }
+                try
+                {
+                    Logger.ApiCallLog(
+                        context.TraceIdentifier,
+                        context.GetClientIp(),
+                        url,
+                        context.Request.Method,
+                        SerializeUtil.Serialize(context.Request.Headers),
+                        input.Length > LogBodyMaxLength ? input[..LogBodyMaxLength] : input,
+                        stopwatch.ElapsedMilliseconds,
+                        statusCode,
+                        output,
+                        userId.ToString(),
+                        null);
+                }
+                catch
+                {
                 }
             }
-            catch (Exception ex)
-            {
-                Logger.Warn("写出响应缓冲内容失败", ex);
-            }
-            finally
-            {
-                context.Response.Body = originalBodyStream;
-            }
-
-            long userId = 0;
-            try
-            {
-                userId = SessionUser.UserId;
-            }
-            catch
-            {
-            }
-
-            try
-            {
-                Logger.ApiCallLog(
-                    context.TraceIdentifier,
-                    $"{context.GetClientIp()}:{context.Connection.RemotePort}",
-                    url,
-                    context.Request.Method,
-                    SerializeUtil.Serialize(context.Request.Headers),
-                    input.Length > LogBodyMaxLength ? input[..LogBodyMaxLength] : input,
-                    stopwatch.ElapsedMilliseconds,
-                    statusCode,
-                    output,
-                    userId.ToString(),
-                    null);
-            }
-            catch
-            {
-            }
         }
+    }
+
+    /// <summary>
+    /// 判断是否为 WebSocket 升级请求
+    /// </summary>
+    /// <param name="context">当前请求上下文</param>
+    /// <returns>是 WebSocket 请求时返回 true</returns>
+    static bool IsWebSocketRequest(SAEA.MVC.Hosting.HttpContext context)
+    {
+        if (context.Response.IsUpgraded) return true;
+        if (context.Request?.Headers != null && context.Request.Headers.TryGetValue("Upgrade", out var upgrade) && !string.IsNullOrEmpty(upgrade)
+            && upgrade.IndexOf("websocket", StringComparison.OrdinalIgnoreCase) >= 0)
+            return true;
+        return false;
     }
 }
 
@@ -164,8 +163,8 @@ public static class ApiLogMiddlewareExtensions
     /// </summary>
     /// <param name="app"></param>
     /// <returns></returns>
-    public static IApplicationBuilder UseApiLog(this IApplicationBuilder app)
+    public static SAEAMvcApplication UseApiLog(this SAEAMvcApplication app)
     {
-        return app.UseMiddleware<ApiLogMiddleware>();
+        return app.Use(next => new ApiLogMiddleware(next).Invoke);
     }
 }

@@ -21,53 +21,27 @@
 *
 *=================================================
 *修改标记
-*修改时间：2024/9/10 17:38:27
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：清除绑定表单
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.Attributes;
 
 /// <summary>
-/// 清除绑定表单
+/// 清除绑定表单（SAEA.Mvc 在请求入口解析表单，本特性保留为兼容空实现）
 /// </summary>
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = false, Inherited = true)]
-public class ClearFormValueModelBindingAttribute : Attribute, IAsyncResourceFilter, IResourceFilter
+public class ClearFormValueModelBindingAttribute : Attribute, IAsyncResourceFilter
 {
     /// <summary>
-    /// 资源执行完成后不做任何处理，表单值提供器已在执行前移除。
-    /// </summary>
-    /// <param name="context">资源执行完成后的上下文。</param>
-    public void OnResourceExecuted(ResourceExecutedContext context)
-    {
-
-    }
-
-    /// <summary>
-    /// 清除绑定表单
+    /// 资源执行前不做处理
     /// </summary>
     /// <param name="context"></param>
-    public void OnResourceExecuting(ResourceExecutingContext context)
-    {
-        var factories = context.ValueProviderFactories;
-        factories.RemoveType<FormValueProviderFactory>();
-        factories.RemoveType<FormFileValueProviderFactory>();
-        factories.RemoveType<JQueryFormValueProviderFactory>();
-    }
-
-    /// <summary>
-    /// 清除绑定表单
-    /// </summary>
-    /// <param name="context"></param>
-    /// <param name="next"></param>
     /// <returns></returns>
-    public async Task OnResourceExecutionAsync(ResourceExecutingContext context, ResourceExecutionDelegate next)
+    public Task OnResourceExecutionAsync(ResourceExecutingContext context, ResourceExecutionDelegate next)
     {
-        var factories = context.ValueProviderFactories;
-        factories.RemoveType<FormValueProviderFactory>();
-        factories.RemoveType<FormFileValueProviderFactory>();
-        factories.RemoveType<JQueryFormValueProviderFactory>();
-        await next();
+        return next();
     }
 }

@@ -21,41 +21,56 @@
 *
 *=================================================
 *修改标记
-*修改时间：2023/12/5 10:27:49
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：Signature 身份验证已验证上下文
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
-namespace LuBan.Web.Core.Auth
-{
+namespace LuBan.Web.Core.Auth;
 
+/// <summary>
+/// Signature 身份验证已验证上下文
+/// </summary>
+public class SignatureValidatedContext
+{
     /// <summary>
     /// Signature 身份验证已验证上下文
     /// </summary>
-    public class SignatureValidatedContext : ResultContext<SignatureAuthenticationOptions>
+    /// <param name="context">当前请求上下文</param>
+    /// <param name="scheme">认证方案名</param>
+    /// <param name="options">签名认证选项</param>
+    public SignatureValidatedContext(SAEA.MVC.Hosting.HttpContext context,
+        string scheme,
+        SignatureAuthenticationOptions options)
     {
-        /// <summary>
-        /// Signature 身份验证已验证上下文
-        /// </summary>
-        /// <param name="context"></param>
-        /// <param name="scheme"></param>
-        /// <param name="options"></param>
-        public SignatureValidatedContext(HttpContext context,
-            AuthenticationScheme scheme,
-            SignatureAuthenticationOptions options)
-            : base(context, scheme, options)
-        {
-        }
-
-        /// <summary>
-        /// 身份标识
-        /// </summary>
-        public string AccessKey { get; set; }
-
-        /// <summary>
-        /// 密钥
-        /// </summary>
-        public string AccessSecret { get; set; }
+        Context = context;
+        Scheme = scheme;
+        Options = options;
     }
+
+    /// <summary>
+    /// 当前请求上下文
+    /// </summary>
+    public SAEA.MVC.Hosting.HttpContext Context { get; }
+
+    /// <summary>
+    /// 认证方案名
+    /// </summary>
+    public string Scheme { get; }
+
+    /// <summary>
+    /// 签名认证选项
+    /// </summary>
+    public SignatureAuthenticationOptions Options { get; }
+
+    /// <summary>
+    /// 身份标识
+    /// </summary>
+    public string AccessKey { get; set; }
+
+    /// <summary>
+    /// 密钥
+    /// </summary>
+    public string AccessSecret { get; set; }
 }

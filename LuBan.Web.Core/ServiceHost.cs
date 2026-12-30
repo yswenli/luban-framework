@@ -21,12 +21,17 @@
 *
 *=================================================
 *修改标记
-*修改时间：2025/7/2 16:33:38
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：服务容器
+*版本号： v2026.12.29.2
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
+using LuBan.Web.Core.Utils;
+using LuBan.Web.SaeaAdapter;
+
+using Microsoft.Extensions.Options;
+
 namespace LuBan.Web.Core;
 
 /// <summary>
@@ -34,7 +39,6 @@ namespace LuBan.Web.Core;
 /// </summary>
 internal static class ServiceHost
 {
-
     static string _serviceName = string.Empty;
 
     /// <summary>
@@ -49,7 +53,6 @@ internal static class ServiceHost
     /// 容器关闭后事件
     /// </summary>
     public static event Action? OnStopped = null;
-
 
     /// <summary>
     /// WebApi辅助角色服务工具类
@@ -103,23 +106,19 @@ internal static class ServiceHost
         }
     }
 
-
     static void Started(string[] args)
     {
         ConsoleUtil.WriteNewLine();
-        //检查是否启用视频缩略图功能
         if (HostingOptions.EnableVideoThumbnail == true && VideoUtil.FFmpegPath.IsNullOrEmpty())
         {
             var videoConfigErrorMsg = "视频缩略图功能未能启用，请配置启动参数 --ffmpeg {ffmpeg完整地址}";
             Logger.Error(videoConfigErrorMsg);
         }
-        //启动日志收集
         LoggerCollector.Instance.Start();
         ArgumentException.ThrowIfNullOrWhiteSpace(OpenUrl, "OpenUrl");
         ProcessUtil.Navigate($"{OpenUrl.TrimEnd('/')}{HostingOptions.AppOptions.StartPath}");
         Logger.Info($"{_serviceName} Api 服务已启动,接口文档地址: {OpenUrl.TrimEnd('/')}{HostingOptions.AppOptions.StartPath}{Environment.NewLine}", ConsoleColor.Green);
         OnStarted?.Invoke();
-        //是否启用后台任务
         if (HostingOptions.EnableBackgroundJob)
         {
             JobServiceLoader.Init(HostingOptions.BackgroundJobNames);
@@ -164,50 +163,65 @@ internal static class ServiceHost
     }
 
     /// <summary>
-    /// 创建WebApp
+    /// 创建 WebApp
     /// </summary>
     /// <param name="args"></param>
     /// <returns></returns>
-    public static WebApplication CreateWebApplication(string[] args)
+    public static SAEAMvcApplication CreateWebApplication(string[] args)
     {
+        WebApp.EnsureMvcJsonConfigured();
+
         //参数示例 --environment env
         EnvironmentUtil.SetEnvironment(args);
         //参数示例 --ffmpeg c:/bin/ffmpeg.exe
         VideoUtil.SetFFmpegPath(args);
-        var builder = WebApplication.CreateBuilder(args);
-        var service = builder.Services;
 
-        service.ConfigureServices(builder.Configuration, builder.Environment.ContentRootPath);
+        var hostingOptions = HostingOptions.Default;
+        var appOptions = hostingOptions.AppOptions ?? throw new InvalidOperationException("配置文件中缺少HostingOptions:AppOptions配置");
+        var contentRoot = Directory.GetCurrentDirectory();
+        var environmentName = EnvironmentUtil.GetEnvironment();
+        if (string.IsNullOrWhiteSpace(environmentName))
+            environmentName = hostingOptions.Environment ?? string.Empty;
 
-        var webApp = builder.Build();
+        var maxRequestBodySize = appOptions.MaxRequestSize <= 0
+            ? 20 * 1024 * 1024
+            : (int)Math.Min(appOptions.MaxRequestSize, int.MaxValue);
 
-        //从实际应用容器注入ILoggerFactory和STJ序列化器给static Logger
-        var loggerFactory = webApp.Services.GetRequiredService<ILoggerFactory>();
-        Logger.SetLogger(loggerFactory);
-        Logger.SetSerializer(LuBan.Logging.LuBanLoggingServiceExtensions.CreateLuBanSerializer());
-        Logger.EnableConsoleOutput = webApp.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<LuBan.Logging.Configuration.LuBanLoggingOptions>>().Value.EnableConsole;
+        var config = new SAEAMvcApplicationConfig
+        {
+            ContentRoot = contentRoot,
+            Root = "wwwroot",
+            EnvironmentName = environmentName,
+            MaxRequestBodySize = maxRequestBodySize
+        };
 
-        webApp.Configure(webApp.Environment, null);
+        var app = new SAEAMvcApplication(config);
 
-        //注册事件        
-        webApp.Lifetime.ApplicationStarted.Register(() => Started(args));
-        webApp.Lifetime.ApplicationStopping.Register(Stopping);
-        webApp.Lifetime.ApplicationStopped.Register(Stoped);
+        if (args != null && args.Length > 0)
+            app.UseCommandLineArgs(args);
 
-        SetWebAppUrls(webApp, args);
+        SetWebAppUrls(app, args);
 
-        return webApp;
+        app.ConfigureServices(services =>
+        {
+            services.ConfigureServices(app.Configuration, app.ContentRootPath);
+            // Swashbuckle 服务注册期读取 IWebHostEnvironment，用 SAEA HostEnvironment 适配
+            Swagger.SwaggerConfigureService.AddSwaggerHostEnvironment(services, app.Environment);
+        });
+
+        app.Configure(app.Environment, null);
+
+        return app;
     }
 
     /// <summary>
-    /// 设置webapp的urls
+    /// 设置 webapp 的 urls
     /// </summary>
-    /// <param name="webApp"></param>
+    /// <param name="app"></param>
     /// <param name="args"></param>
-    static void SetWebAppUrls(WebApplication webApp, string[] args)
+    static void SetWebAppUrls(SAEAMvcApplication app, string[]? args)
     {
         List<string> serviceUrls = [];
-        //优先读取运行参数
         if (args != null && args.Length > 0)
         {
             var urls = ArgsUtil.Read<string>(args, "urls");
@@ -216,83 +230,152 @@ internal static class ServiceHost
                 serviceUrls.AddRange([.. urls.Split([";", ","], StringSplitOptions.RemoveEmptyEntries)]);
             }
         }
-        //读取配置文件appsettings.json
         if (serviceUrls.Count < 1) serviceUrls.AddRange([.. HostingOptions.AppOptions.Urls]);
         if (serviceUrls.Count < 1) throw new Exception("请配置启动参数 --urls {urls} 或 appsettings.json 中的 HostingOptions.AppOptions.Urls");
-        webApp.Urls.Clear();
+
+        var enabledUrls = new List<string>();
         foreach (var item in serviceUrls)
         {
             if (item.IsNullOrEmpty()) continue;
             OpenUrl = item;
-            webApp.Urls.Add(item);
+            enabledUrls.Add(item);
+        }
+        if (enabledUrls.Count < 1) throw new Exception("请配置启动参数 --urls {urls} 或 appsettings.json 中的 HostingOptions.AppOptions.Urls");
+
+        app.UseUrls(enabledUrls.ToArray());
+    }
+
+    /// <summary>
+    /// 启动宿主、注入日志并启动手动托管的 IHostedService
+    /// </summary>
+    /// <param name="app">SAEA MVC 应用</param>
+    /// <param name="args">启动参数</param>
+    /// <returns>已启动的托管服务清单</returns>
+    static List<IHostedService> StartHost(SAEAMvcApplication app, string[] args)
+    {
+        app.Start();
+
+        var provider = app.ServiceProvider;
+        new DiContainer(new RequestAwareServiceProvider(provider)).UseAsGlobal();
+
+        var loggerFactory = provider.GetRequiredService<ILoggerFactory>();
+        Logger.SetLogger(loggerFactory);
+        Logger.SetSerializer(LuBan.Logging.LuBanLoggingServiceExtensions.CreateLuBanSerializer());
+        var loggingOptions = provider.GetService<IOptions<LuBan.Logging.Configuration.LuBanLoggingOptions>>()?.Value;
+        if (loggingOptions != null)
+            Logger.EnableConsoleOutput = loggingOptions.EnableConsole;
+
+        var hostedServices = new List<IHostedService>();
+        try
+        {
+            foreach (var hostedService in provider.GetServices<IHostedService>())
+            {
+                hostedService.StartAsync(CancellationToken.None).GetAwaiter().GetResult();
+                hostedServices.Add(hostedService);
+            }
+        }
+        catch
+        {
+            StopHostedServices(hostedServices);
+            try { app.Stop(); } catch { }
+            throw;
+        }
+
+        Started(args);
+        return hostedServices;
+    }
+
+    /// <summary>
+    /// 逆序停止托管服务
+    /// </summary>
+    /// <param name="hostedServices">已启动的托管服务清单</param>
+    static void StopHostedServices(List<IHostedService> hostedServices)
+    {
+        for (var i = hostedServices.Count - 1; i >= 0; i--)
+        {
+            try
+            {
+                hostedServices[i].StopAsync(CancellationToken.None).GetAwaiter().GetResult();
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn("停止托管服务失败", ex);
+            }
+        }
+        hostedServices.Clear();
+    }
+
+    /// <summary>
+    /// 创建 SAEA.Mvc 服务宿主并阻塞运行
+    /// </summary>
+    /// <param name="args"></param>
+    /// <param name="onStartuped"></param>
+    public static void RunWebHost(string[] args, Action? onStartuped = null)
+    {
+        _ = onStartuped;
+        var app = CreateWebApplication(args);
+        var hostedServices = StartHost(app, args);
+        using var wait = new ManualResetEventSlim(false);
+        ConsoleCancelEventHandler cancelHandler = (s, e) =>
+        {
+            e.Cancel = true;
+            wait.Set();
+        };
+        Console.CancelKeyPress += cancelHandler;
+        try
+        {
+            wait.Wait();
+        }
+        finally
+        {
+            Console.CancelKeyPress -= cancelHandler;
+            Stopping();
+            StopHostedServices(hostedServices);
+            try { app.Stop(); } catch (Exception ex) { Logger.Warn("停止SAEA.Mvc宿主失败", ex); }
+            Stoped();
         }
     }
 
     /// <summary>
-    /// 创建asp.net core服务容器,
-    /// WebAppNet8
+    /// 创建 SAEA.Mvc 服务宿主并异步运行
     /// </summary>
     /// <param name="args"></param>
-    public static void RunWebHost(string[] args, Action? onStartuped = null)
-    {
-        CreateWebApplication(args).Run();
-    }
-
-    /// <summary>
-    /// 创建asp.net core服务容器,
-    /// WebAppNet8
-    /// </summary>
-    /// <param name="args"></param>
+    /// <param name="onStartuped"></param>
     /// <returns></returns>
     public static async Task RunWebHostAsync(string[] args, Action? onStartuped = null)
     {
-        await CreateWebApplication(args).RunAsync();
+        _ = onStartuped;
+        var app = CreateWebApplication(args);
+        var hostedServices = StartHost(app, args);
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ConsoleCancelEventHandler cancelHandler = (s, e) =>
+        {
+            e.Cancel = true;
+            tcs.TrySetResult(true);
+        };
+        Console.CancelKeyPress += cancelHandler;
+        try
+        {
+            await tcs.Task.ConfigureAwait(false);
+        }
+        finally
+        {
+            Console.CancelKeyPress -= cancelHandler;
+            Stopping();
+            StopHostedServices(hostedServices);
+            try { app.Stop(); } catch (Exception ex) { Logger.Warn("停止SAEA.Mvc宿主失败", ex); }
+            Stoped();
+        }
     }
-
-
-
-    static IHttpContextAccessor _accessor;
-
-    /// <summary>
-    /// 配置accessor
-    /// </summary>
-    /// <param name="accessor"></param>
-    internal static void ConfigureAccessor(IHttpContextAccessor accessor)
-    {
-        _accessor = accessor;
-    }
-
-    /// <summary>
-    /// 配置accessor
-    /// </summary>
-    /// <param name="app"></param>
-    /// <returns></returns>
-    internal static IApplicationBuilder SetAccessor(this IApplicationBuilder app)
-    {
-        var accessor = app.ApplicationServices.GetRequiredService<IHttpContextAccessor>();
-        ConfigureAccessor(accessor);
-        return app;
-    }
-
-
-    static AsyncLocal<HttpContext> _httpContextAsyncLocal = new();
 
     /// <summary>
     /// 获取请求上下文
     /// </summary>
-    public static HttpContext? HttpContext
+    public static SAEA.MVC.Hosting.HttpContext? HttpContext
     {
         get
         {
-            var httpContext = _httpContextAsyncLocal.Value;
-            if (httpContext == null && _accessor != null && _accessor.HttpContext != null)
-            {
-                httpContext = _accessor.HttpContext;
-                if (httpContext != null)
-                    _httpContextAsyncLocal.Value = httpContext;
-            }
-            return httpContext;
+            return SaeaContext.Current;
         }
     }
-
 }

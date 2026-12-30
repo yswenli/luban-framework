@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/12/30 12:00:00
+*修改时间：2026/12/30 18:30:00
 *修改人： yswenli
 *版本号： V1.0.0.0
-*描述：新增，封装 SAEA.Http 报头回退、Cookie 写入与请求响应体读写。
+*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
 *
 *****************************************************************************/
 using System.Globalization;
@@ -321,15 +321,21 @@ public static class SaeaContext
     }
 
     /// <summary>
-    /// 直接向响应体写入文本并刷新
+    /// 直接向响应体写入文本并刷新，可指定状态码与内容类型
     /// </summary>
     /// <param name="context">当前请求上下文</param>
     /// <param name="text">待写入文本</param>
     /// <param name="encoding">文本编码，默认 UTF-8</param>
+    /// <param name="statusCode">HTTP 状态码，默认 200</param>
+    /// <param name="contentType">响应内容类型，默认 text/plain; charset=utf-8</param>
     /// <returns>写入并刷新完成的任务</returns>
-    public static async Task WriteResponseAsync(this HttpContext context, string text, Encoding? encoding = null)
+    public static async Task WriteResponseAsync(this HttpContext context, string text, Encoding? encoding = null, int statusCode = 200, string contentType = "text/plain; charset=utf-8")
     {
         if (context == null) throw new ArgumentNullException(nameof(context));
+
+        context.Response.Status = (System.Net.HttpStatusCode)statusCode;
+        if (!string.IsNullOrEmpty(contentType))
+            context.Response.ContentType = contentType;
 
         var body = context.ResponseBody;
         var bytes = (encoding ?? Encoding.UTF8).GetBytes(text ?? string.Empty);
@@ -338,6 +344,56 @@ public static class SaeaContext
             await body.WriteAsync(bytes, 0, bytes.Length).ConfigureAwait(false);
 
         await body.FlushAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 获取不含查询串的请求路径，无法获取时返回 "/"
+    /// </summary>
+    /// <param name="context">当前请求上下文</param>
+    /// <returns>以 / 开头的请求路径</returns>
+    public static string GetRequestPath(this HttpContext context)
+    {
+        if (context == null) throw new ArgumentNullException(nameof(context));
+
+        var raw = context.Request?.RelativeUrl;
+
+        if (string.IsNullOrEmpty(raw)) raw = context.Request?.Url;
+
+        if (string.IsNullOrEmpty(raw)) return "/";
+
+        var end = raw.IndexOfAny(new[] { '?', '#' });
+
+        if (end >= 0) raw = raw.Substring(0, end);
+
+        if (raw.Length == 0) return "/";
+
+        if (raw[0] != '/') raw = "/" + raw;
+
+        return raw;
+    }
+
+    /// <summary>
+    /// 获取原始请求目标中的查询串，包含前导问号，无查询串时为空字符串
+    /// </summary>
+    /// <param name="context">当前请求上下文</param>
+    /// <returns>查询串文本；无查询串时为空字符串</returns>
+    public static string GetRequestQueryString(this HttpContext context)
+    {
+        if (context == null) throw new ArgumentNullException(nameof(context));
+
+        var raw = context.Request?.RelativeUrl;
+
+        if (string.IsNullOrEmpty(raw)) raw = context.Request?.Url;
+
+        if (string.IsNullOrEmpty(raw)) return string.Empty;
+
+        var question = raw.IndexOf('?');
+
+        if (question < 0) return string.Empty;
+
+        var fragment = raw.IndexOf('#', question);
+
+        return fragment > question ? raw.Substring(question, fragment - question) : raw.Substring(question);
     }
 
     /// <summary>
