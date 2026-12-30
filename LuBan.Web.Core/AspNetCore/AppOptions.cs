@@ -21,10 +21,10 @@
 *
 *=====================================================================
 *修改标记
-*修改时间：2024/8/9 13:57:22
-*修改人： walle.wen
+*修改时间：2026/12/30 17:14:19
+*修改人： yswenli
 *版本号： V1.0.0.0
-*描述：服务器配置
+*描述：移除实时通信相关配置项
 *
 *****************************************************************************/
 
@@ -98,15 +98,6 @@ public sealed class AppOptions
     /// 全局验证码（未配置时禁用全局验证码功能）
     /// </summary>
     public string GloabVerifyCode { get; set; } = "";
-
-    /// <summary>
-    /// 是否启用SignalR
-    /// </summary>
-    public bool EnableSignalR { get; set; } = false;
-    /// <summary>
-    /// SignalR相关配置
-    /// </summary>
-    public SignalROptions? SignalROptions { get; set; }
 
     /// <summary>
     /// 在线用户配置

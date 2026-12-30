@@ -219,10 +219,6 @@ var userRepo = repo.Change<SysRole>();
 
 Automatically generates 5 API documentation groups: `default`, `admin`, `mobile`, `internal`, `open`, with Markdown export and JS SDK generation support.
 
-### SignalR Real-time Communication
-
-Built-in `CommonHub`, supports `IHubClient` / `IHubServer` interfaces and `SimpleClient` for quick integration.
-
 ### Other Capabilities
 
 - **Background Jobs**: `JobsController` + `JobServiceLoader` manage scheduled tasks, with runtime dynamic Cron expression updates

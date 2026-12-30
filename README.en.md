@@ -69,7 +69,7 @@ Arranged by dependency hierarchy, from底层 utilities to upper-layer applicatio
 
 | Component | Description |
 |------|------|
-| **LuBan.Web.Core** | Core web framework: JWT, Swagger grouping, SignalR, unified responses, anti-replay, distributed locks, data permissions, online users, file upload/download, health checks, SSE streams, API stress testing |
+| **LuBan.Web.Core** | Core web framework: JWT, Swagger grouping, unified responses, anti-replay, distributed locks, data permissions, online users, file upload/download, health checks, SSE streams, API stress testing |
 | **LuBan.ApprovalFlow** | Approval workflow engine: graph-theory model, condition gateways, countersign aggregation, task delegation, HTTP callbacks, event-driven |
 | **LuBan.Reporting** | Data export: generic list Excel/CSV export + dynamic reports + Lua script conversion |
 | **LuBan.AIFlow** | AI platform unified access: RagFlow / Dify / Coze |
@@ -198,14 +198,7 @@ The framework automatically provides:
         "Audience": "LuBan.Framework",
         "AccessExpiration": 315576000
       },
-      "MaxRequestSize": 134217728,
-      "EnableSignalR": true,
-      "SignalROptions": {
-        "HubUrl": "/hubs/common",
-        "HandshakeTimeout": 30,
-        "KeepAliveInterval": 15,
-        "FreeTimeout": 60
-      }
+      "MaxRequestSize": 134217728
     },
     "NacosConfig": {
       "Namespace": "dev",

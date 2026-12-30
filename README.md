@@ -69,7 +69,7 @@ LuBan.Framework 是基于 ASP.NET Core 封装的企业级 API 框架，集成了
 
 | 组件 | 说明 |
 |------|------|
-| **LuBan.Web.Core** | 核心 Web 框架：JWT、Swagger 分组、SignalR、统一返回值、防重放、分布式锁、数据权限、在线用户、文件上传下载、健康检查、SSE 流、API 压测 |
+| **LuBan.Web.Core** | 核心 Web 框架：JWT、Swagger 分组、统一返回值、防重放、分布式锁、数据权限、在线用户、文件上传下载、健康检查、SSE 流、API 压测 |
 | **LuBan.ApprovalFlow** | 审批流引擎：图论模型、条件网关、会签聚合、任务委派、HTTP 回调、事件驱动 |
 | **LuBan.Reporting** | 数据导出：泛型列表导出 Excel/CSV + 动态报表 + Lua 脚本转换 |
 | **LuBan.AIFlow** | AI 平台统一接入：RagFlow / Dify / Coze |
@@ -198,14 +198,7 @@ public class UserController : BaseApiController
         "Audience": "LuBan.Framework",
         "AccessExpiration": 315576000
       },
-      "MaxRequestSize": 134217728,
-      "EnableSignalR": true,
-      "SignalROptions": {
-        "HubUrl": "/hubs/common",
-        "HandshakeTimeout": 30,
-        "KeepAliveInterval": 15,
-        "FreeTimeout": 60
-      }
+      "MaxRequestSize": 134217728
     },
     "NacosConfig": {
       "Namespace": "dev",

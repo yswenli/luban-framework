@@ -218,10 +218,6 @@ var userRepo = repo.Change<SysRole>();
 
 自动生成 5 组 API 文档：`default`、`admin`、`mobile`、`internal`、`open`，支持 Markdown 导出和 JS SDK 生成。
 
-### SignalR 实时通信
-
-内置 `CommonHub`，支持 `IHubClient` / `IHubServer` 接口和 `SimpleClient` 快速接入。
-
 ### 其他能力
 
 - **后台任务**：`JobsController` + `JobServiceLoader` 管理定时任务，支持运行时动态更新 Cron 表达式

@@ -36,7 +36,6 @@
 		<PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.14" />
 		<PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.14" />
 		<PackageReference Include="Microsoft.AspNetCore.Mvc.NewtonsoftJson" Version="10.0.16" />
-		<PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="11.0.1" />
 		<PackageReference Include="Microsoft.Extensions.Hosting.Systemd" Version="11.0.1" />
 		<PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="11.0.1" />
 		<PackageReference Include="Microsoft.Extensions.Http" Version="11.0.1" />

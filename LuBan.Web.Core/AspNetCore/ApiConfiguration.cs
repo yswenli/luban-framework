@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2024/8/7 13:41:12
+*修改时间：2026/12/30 17:14:19
 *修改人： yswenli
 *版本号： V1.0.0.0
-*描述：接口页面相关服务项配置
+*描述：移除实时通信服务注册
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.AspNetCore;
@@ -82,20 +82,6 @@ public static class ApiConfiguration
 
         //支持razor页面
         services.AddRazorPages();
-
-        //支持signalr hub
-        var signalROptions = hostingOptions.AppOptions.SignalROptions;
-        if (hostingOptions.AppOptions.EnableSignalR && signalROptions != null)
-        {
-            services.AddSignalR((option) =>
-            {
-                option.HandshakeTimeout = TimeSpan.FromSeconds(signalROptions.HandshakeTimeout);
-                option.KeepAliveInterval = TimeSpan.FromSeconds(signalROptions.KeepAliveInterval);
-                option.ClientTimeoutInterval = TimeSpan.FromSeconds(signalROptions.FreeTimeout);
-                option.MaximumParallelInvocationsPerClient = signalROptions.ParallelCount;
-                option.MaximumReceiveMessageSize = signalROptions.MaximumReceiveMessageSize;
-            });
-        }
 
         //注入accessor
         services.AddHttpContextAccessor();

@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2023/12/1 15:19:58
+*修改时间：2026/12/30 17:14:19
 *修改人： yswenli
 *版本号： V1.0.0.0
-*描述：项目级全局 using 声明，集中管理常用命名空间。
+*描述：移除实时通信相关全局 using
 *
 *****************************************************************************/
 global using Encrypt.Library;
@@ -63,7 +63,6 @@ global using LuBan.Web.Core;
 global using LuBan.Web.Core.AIAgent;
 global using LuBan.Web.Core.AspNetCore;
 global using LuBan.Web.Core.AspNetCore.Extentions;
-global using LuBan.Web.Core.AspNetCore.SignalR;
 global using LuBan.Web.Core.Attributes;
 global using LuBan.Web.Core.Auth;
 global using LuBan.Web.Core.Database;
@@ -97,8 +96,6 @@ global using Microsoft.AspNetCore.Mvc.Rendering;
 global using Microsoft.AspNetCore.Mvc.Routing;
 global using Microsoft.AspNetCore.Routing;
 global using Microsoft.AspNetCore.Server.Kestrel.Core;
-global using Microsoft.AspNetCore.SignalR;
-global using Microsoft.AspNetCore.SignalR.Client;
 global using Microsoft.AspNetCore.WebUtilities;
 global using Microsoft.Extensions.Configuration;
 global using Microsoft.Extensions.DependencyInjection;

@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2023/12/27 18:53:39
+*修改时间：2026/12/30 17:14:19
 *修改人： yswenli
 *版本号： V1.0.0.0
-*描述：请求限制类
+*描述：移除实时通信端点映射
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.AspNetCore;
@@ -155,12 +155,11 @@ public static class RequestLimit
     }
 
     /// <summary>
-    /// 配置区域和hub
+    /// 配置端点路由
     /// </summary>
     /// <param name="app"></param>
     /// <param name="hostingOptions"></param>
     /// <returns></returns>
-    /// <exception cref="NotImplementedException"></exception>
     public static IApplicationBuilder SetEndPoints(this IApplicationBuilder app, HostingOptions hostingOptions)
     {
         return app.UseEndpoints(endpoints =>
@@ -175,24 +174,6 @@ public static class RequestLimit
 
             //支持razor页面
             endpoints.MapRazorPages();
-
-            //支持signalr hub
-            if (hostingOptions.AppOptions.EnableSignalR)
-            {
-                if (hostingOptions.AppOptions.SignalROptions == null)
-                {
-                    throw new NotImplementedException("AppOptions.SignalROptions is null");
-                }
-                if (hostingOptions.AppOptions.SignalROptions.HubUrl.IsNullOrEmpty())
-                {
-                    endpoints.MapHub<CommonHub>("/hubs/common");
-                }
-                else
-                {
-                    endpoints.MapHub<CommonHub>($"{hostingOptions.AppOptions.SignalROptions.HubUrl}");
-                }
-                app.UseWebSockets();
-            }
         });
     }
 }
