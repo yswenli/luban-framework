@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2023/5/29 15:59:13
+*修改时间：2026/12/31 10:46:00
 *修改人： yswenli
 *版本号： V1.0.0.0
-*描述：防重放攻击类
+*描述：集合字面量改为 new AraData()，适配 AraData 不再继承 List
 *
 *****************************************************************************/
 using Result = LuBan.Common.Data.Result;
@@ -50,7 +50,7 @@ public static class AraReplayAttacksUtil
             return null;
         }
 
-        AraData sd = [];
+        AraData sd = new AraData();
         sd.TryAdd("md5", json.GetMD5Str());
 
         return GetSafeComparisonInfo(sd, out result);

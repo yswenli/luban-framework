@@ -21,17 +21,12 @@
 *
 *=====================================================================
 *修改标记
-*修改时间：2026/12/31 14:00:00
+*修改时间：2026/12/31 16:00:00
 *修改人： yswenli
 *版本号： v2026.12.29.2
-*描述：适配 SaeaContext 迁移到 LuBan.Web.Core.Utils 并移除独立适配层项目引用
+*描述：Swagger UI 静态资源改引 CDN，文档改由 SAEA.MVC 原生生成器输出
 *
 *****************************************************************************/
-using System.IO.Compression;
-using System.Reflection;
-
-using Microsoft.OpenApi;
-
 namespace LuBan.Web.Core.Swagger;
 
 /// <summary>
@@ -64,36 +59,14 @@ public static class SwaggerMiddlewareExtentions
     }
 
     /// <summary>
-    /// Swagger中间件实现：输出 JSON、UI 页面与内嵌静态资源
+    /// Swagger中间件实现：输出 JSON 与 UI 页面，静态资源引用 CDN
     /// </summary>
     internal static class SwaggerMiddleware
     {
-        private const string UiAssemblyName = "Swashbuckle.AspNetCore.SwaggerUI";
-        private const string UiResourcePrefix = "Swashbuckle.AspNetCore.SwaggerUI.node_modules.swagger_ui_dist.";
-
-        private static readonly Dictionary<string, string> AssetContentTypes = new(StringComparer.OrdinalIgnoreCase)
-        {
-            [".js"] = "application/javascript; charset=utf-8",
-            [".css"] = "text/css; charset=utf-8",
-            [".png"] = "image/png",
-            [".html"] = "text/html; charset=utf-8"
-        };
-
-        private static readonly HashSet<string> UiAssets = new(StringComparer.OrdinalIgnoreCase)
-        {
-            "swagger-ui.css",
-            "swagger-ui-bundle.js",
-            "swagger-ui-standalone-preset.js",
-            "swagger-ui.js",
-            "index.css",
-            "index.js",
-            "favicon-16x16.png",
-            "favicon-32x32.png",
-            "oauth2-redirect.html",
-            "oauth2-redirect.js",
-            "absolute-path.js",
-            "swagger-initializer.js"
-        };
+        /// <summary>
+        /// 默认 Swagger UI 静态资源 CDN 基址
+        /// </summary>
+        internal const string DefaultAssetsBaseUrl = "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.29.5";
 
         /// <summary>
         /// 尝试处理 Swagger 相关请求
@@ -129,20 +102,6 @@ public static class SwaggerMiddlewareExtentions
                 return true;
             }
 
-            if (segments.Length == 1)
-            {
-                var assetName = segments[0];
-                if (UiAssets.Contains(assetName))
-                {
-                    var bytes = ReadUiAsset(assetName);
-                    if (bytes != null)
-                    {
-                        await WriteBytesAsync(context, bytes, GetContentType(assetName));
-                        return true;
-                    }
-                }
-            }
-
             await WriteTextAsync(context, "404 Not Found", "text/plain; charset=utf-8", 404);
             return true;
         }
@@ -156,14 +115,7 @@ public static class SwaggerMiddlewareExtentions
         {
             try
             {
-                var generator = context.RequestServices?.GetService<SwaggerGenerator>();
-                if (generator == null)
-                {
-                    await WriteTextAsync(context, "SwaggerGenerator 未注册", "text/plain; charset=utf-8", 500);
-                    return;
-                }
-
-                var document = generator.GetSwagger(group);
+                var document = SwaggerConfigureService.GenerateDocument(group);
                 if (document == null)
                 {
                     await WriteTextAsync(context, "Unknown swagger document: " + group, "text/plain; charset=utf-8", 404);
@@ -181,10 +133,6 @@ public static class SwaggerMiddlewareExtentions
                 document.SerializeAsV3(jsonWriter);
                 await WriteTextAsync(context, writer.ToString(), "application/json; charset=utf-8");
             }
-            catch (Swashbuckle.AspNetCore.Swagger.UnknownSwaggerDocument)
-            {
-                await WriteTextAsync(context, "Unknown swagger document: " + group, "text/plain; charset=utf-8", 404);
-            }
             catch (Exception ex)
             {
                 Logger.Error($"Swagger 文档生成失败, group:{group}", ex);
@@ -193,11 +141,41 @@ public static class SwaggerMiddlewareExtentions
         }
 
         /// <summary>
+        /// 解析 Swagger UI 静态资源基址，未配置时回退到默认 CDN 地址
+        /// </summary>
+        /// <returns>静态资源基址，末尾不带斜杠</returns>
+        internal static string ResolveAssetsBaseUrl()
+        {
+            string? configured = null;
+            try
+            {
+                configured = HostingOptions.Default?.AppOptions?.SwaggerUiAssetsBaseUrl;
+            }
+            catch (Exception)
+            {
+                configured = null;
+            }
+            return string.IsNullOrWhiteSpace(configured) ? DefaultAssetsBaseUrl : configured.Trim().TrimEnd('/');
+        }
+
+        /// <summary>
         /// 生成 Swagger UI 页面
         /// </summary>
         /// <returns>HTML 文本</returns>
         internal static string BuildIndexHtml()
         {
+            return BuildIndexHtml(ResolveAssetsBaseUrl());
+        }
+
+        /// <summary>
+        /// 按指定静态资源基址生成 Swagger UI 页面
+        /// </summary>
+        /// <param name="assetsBaseUrl">静态资源基址，为空时使用默认 CDN 地址</param>
+        /// <returns>HTML 文本</returns>
+        internal static string BuildIndexHtml(string assetsBaseUrl)
+        {
+            var baseUrl = string.IsNullOrWhiteSpace(assetsBaseUrl) ? DefaultAssetsBaseUrl : assetsBaseUrl.Trim().TrimEnd('/');
+            var assetBase = WebUtility.HtmlEncode(baseUrl);
             var groups = SwaggerGroupInfo.Default.Values.ToList();
             // 分组名与标题统一经 JSON 序列化为合法 JS 字符串字面量，避免引号、反斜杠或换行破坏内联脚本
             var urls = string.Join(", ", groups.Select(g =>
@@ -209,15 +187,14 @@ public static class SwaggerMiddlewareExtentions
                    "<head>\n" +
                    "    <meta charset=\"UTF-8\">\n" +
                    "    <title>http-api-文档</title>\n" +
-                   "    <link rel=\"stylesheet\" type=\"text/css\" href=\"/swagger/swagger-ui.css\">\n" +
-                   "    <link rel=\"stylesheet\" type=\"text/css\" href=\"/swagger/index.css\">\n" +
-                   "    <link rel=\"icon\" type=\"image/png\" href=\"/swagger/favicon-32x32.png\" sizes=\"32x32\" />\n" +
-                   "    <link rel=\"icon\" type=\"image/png\" href=\"/swagger/favicon-16x16.png\" sizes=\"16x16\" />\n" +
+                   $"    <link rel=\"stylesheet\" type=\"text/css\" href=\"{assetBase}/swagger-ui.css\">\n" +
+                   $"    <link rel=\"icon\" type=\"image/png\" href=\"{assetBase}/favicon-32x32.png\" sizes=\"32x32\" />\n" +
+                   $"    <link rel=\"icon\" type=\"image/png\" href=\"{assetBase}/favicon-16x16.png\" sizes=\"16x16\" />\n" +
                    "</head>\n" +
                    "<body>\n" +
                    "    <div id=\"swagger-ui\"></div>\n" +
-                   "    <script src=\"/swagger/swagger-ui-bundle.js\" charset=\"utf-8\"></script>\n" +
-                   "    <script src=\"/swagger/swagger-ui-standalone-preset.js\" charset=\"utf-8\"></script>\n" +
+                   $"    <script src=\"{assetBase}/swagger-ui-bundle.js\" charset=\"utf-8\"></script>\n" +
+                   $"    <script src=\"{assetBase}/swagger-ui-standalone-preset.js\" charset=\"utf-8\"></script>\n" +
                    "    <script src=\"/swagger/zh_CN.js\" charset=\"utf-8\"></script>\n" +
                    "    <script>\n" +
                    "        window.onload = function () {\n" +
@@ -243,60 +220,11 @@ public static class SwaggerMiddlewareExtentions
         }
 
         /// <summary>
-        /// 从 Swashbuckle UI 程序集读取内嵌静态资源，自动解压 gzip 资源
-        /// </summary>
-        /// <param name="assetName">资源文件名</param>
-        /// <returns>资源字节；不存在时返回 null</returns>
-        private static byte[]? ReadUiAsset(string assetName)
-        {
-            var assembly = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == UiAssemblyName)
-                ?? Assembly.Load(UiAssemblyName);
-            var resourceName = UiResourcePrefix + assetName;
-            using var stream = assembly.GetManifestResourceStream(resourceName);
-            if (stream == null) return null;
-
-            using var memory = new MemoryStream();
-            stream.CopyTo(memory);
-            var bytes = memory.ToArray();
-            if (bytes.Length >= 2 && bytes[0] == 0x1F && bytes[1] == 0x8B)
-            {
-                using var compressed = new MemoryStream(bytes);
-                using var gzip = new GZipStream(compressed, CompressionMode.Decompress);
-                using var decompressed = new MemoryStream();
-                gzip.CopyTo(decompressed);
-                return decompressed.ToArray();
-            }
-            return bytes;
-        }
-
-        /// <summary>
-        /// 根据扩展名获取内容类型
-        /// </summary>
-        private static string GetContentType(string fileName)
-        {
-            var extension = Path.GetExtension(fileName);
-            return AssetContentTypes.TryGetValue(extension, out var contentType) ? contentType : "application/octet-stream";
-        }
-
-        /// <summary>
         /// 输出文本响应
         /// </summary>
         private static Task WriteTextAsync(SAEA.MVC.Hosting.HttpContext context, string text, string contentType, int statusCode = 200)
         {
             return SaeaContext.WriteResponseAsync(context, text, encoding: Encoding.UTF8, statusCode: statusCode, contentType: contentType);
-        }
-
-        /// <summary>
-        /// 输出二进制响应
-        /// </summary>
-        private static async Task WriteBytesAsync(SAEA.MVC.Hosting.HttpContext context, byte[] bytes, string contentType)
-        {
-            context.Response.Status = HttpStatusCode.OK;
-            context.Response.ContentType = contentType;
-            var body = context.ResponseBody;
-            if (bytes.Length > 0)
-                await body.WriteAsync(bytes, 0, bytes.Length);
-            await body.FlushAsync();
         }
     }
 }

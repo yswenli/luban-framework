@@ -64,7 +64,18 @@ public class CustomSkill : SkillBase
     /// </summary>
     public override IEnumerable<string> TriggerKeywords => _config.TriggerKeywords ?? Enumerable.Empty<string>();
     /// <summary>
-    /// Skill 的提示词模板内容
+    /// Skill 的提示词模板内容。数据库型技能以 <see cref="CustomSkillConfig.Content"/>（SKILL.md 正文）为准。
     /// </summary>
-    public override string PromptTemplate => _config.PromptTemplate ?? "";
+    public override string PromptTemplate
+        => string.IsNullOrWhiteSpace(_config.Content) ? _config.PromptTemplate ?? "" : _config.Content!;
+
+    /// <summary>
+    /// Skill 源目录绝对路径。数据库型技能物化到缓存后由宿主填入，其余为 null。
+    /// </summary>
+    public override string? SourceDirectory => _config.SourceDirectory;
+
+    /// <summary>
+    /// 是否内置（数据库内置技能由宿主在配置里标记）。
+    /// </summary>
+    public override bool IsBuiltin => _config.IsBuiltin;
 }

@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/12/30 18:30:00
+*修改时间：2026/12/31 11:10:00
 *修改人： yswenli
 *版本号： v2026.12.29.2
-*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
+*描述：缺少防重放请求头时抛 FriendlyException（400）而不是裸 Exception 落成 500
 *
 *****************************************************************************/
 
@@ -137,15 +137,15 @@ public class AraParameterFilterAttribute : BaseFilterAttribute
 
         if (!headers.ContainsKey("timestamp"))
         {
-            throw new Exception("timestamp不能为空");
+            throw FriendlyError.Ex("timestamp不能为空", FrameworkErrors.Common.InputEmpty);
         }
         if (!headers.ContainsKey("nonce"))
         {
-            throw new Exception("nonce不能为空");
+            throw FriendlyError.Ex("nonce不能为空", FrameworkErrors.Common.InputEmpty);
         }
         if (!headers.ContainsKey("signature"))
         {
-            throw new Exception("signature不能为空");
+            throw FriendlyError.Ex("signature不能为空", FrameworkErrors.Common.InputEmpty);
         }
 
         var timestamp = headers["timestamp"];

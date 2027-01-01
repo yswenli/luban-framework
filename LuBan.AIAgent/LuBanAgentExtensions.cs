@@ -88,6 +88,8 @@ public static class LuBanAgentExtensions
         services.AddSingleton<IRule, Rules.BuiltIn.BaseBehaviorRule>();
         services.AddSingleton<IRule, Rules.BuiltIn.MemoryRecallRule>();
         services.AddSingleton<BuiltinRuleCatalog>();
+        // 内置规则带判定逻辑，无法用数据行等价表达：始终由代码内置提供（可通过 DB 行停用），
+        // CapabilitySource=Config 只作用于技能（技能正文可完整落表）。
         services.AddScoped<RuleEngine>();
 
         // 注册 MCP（scoped：每会话一份，避免跨会话/跨工作区共享可变注册表）
@@ -107,7 +109,11 @@ public static class LuBanAgentExtensions
         services.AddSingleton<ISkill, FindSkillsSkill>();
         services.AddSingleton<ISkill, AgentsMdGeneratorSkill>();
         services.AddSingleton<BuiltinSkillCatalog>();
-        services.AddScoped<SkillRegistry>();
+        // Config 模式（数据库宿主）：代码内置技能不进入运行期注册表，只保留定义条目录供宿主 seed；
+        // 判定延后到解析时读 IOptions，宿主用 services.Configure<LuBanAgentOptions> 即可切换，无需改配置节。
+        services.AddScoped<SkillRegistry>(sp => new SkillRegistry(
+            UseCodeBuiltinCapabilities(sp) ? sp.GetServices<ISkill>() : Array.Empty<ISkill>(),
+            sp.GetService<IAppConfigReader>()));
 
         services.AddScoped<ILuBanAgentFactory, LuBanAgentFactory>();
         // 固定上下文开销（系统提示 + 工具定义）：Agent 构建时写入，宿主压缩器读取
@@ -130,6 +136,9 @@ public static class LuBanAgentExtensions
         services.AddSingleton<ILogAggregator, LogAggregator>();
 
         services.AddSingleton<LuBan.AIAgent.Attachments.IAttachmentProcessor, LuBan.AIAgent.Attachments.DefaultAttachmentProcessor>();
+
+        // 能力资产写入接缝：默认写工作区文件；宿主可 Replace 为数据库实现（工具与确认流程不变）
+        services.TryAddScoped<Capabilities.ICapabilityWriter, Capabilities.FileCapabilityWriter>();
 
         // 注册工具确认服务（scoped：每会话一份，宿主层每轮对话在会话作用域内设置/重置）
         services.AddScoped<ToolConfirmationContext>();
@@ -263,6 +272,10 @@ public static class LuBanAgentExtensions
         services.AddSingleton<IChatClient>(chatClientFactory);
         return services.AddLuBanAgent(configuration);
     }
+
+    private static bool UseCodeBuiltinCapabilities(DiContainer sp)
+        => (sp.GetService<Microsoft.Extensions.Options.IOptions<LuBanAgentOptions>>()?.Value.CapabilitySource
+            ?? CapabilitySource.Code) != CapabilitySource.Config;
 
     [RequiresUnreferencedCode("Calls Microsoft.Extensions.Configuration.ConfigurationBinder.Get<T>()")]
     private static void LoadExternalPlugins(DiContainer services, IConfiguration configuration)

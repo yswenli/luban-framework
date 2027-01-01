@@ -1,7 +1,8 @@
-<Project Sdk="Microsoft.NET.Sdk.Web">
+<Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
 		<TargetFramework>net10.0</TargetFramework>
+		<OutputType>Exe</OutputType>
 		<Nullable>enable</Nullable>
 		<ImplicitUsings>enable</ImplicitUsings>
 		<InvariantGlobalization>false</InvariantGlobalization>
@@ -29,11 +30,21 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<!-- Web SDK 默认隐式引入 ASP.NET Core HTTP/Routing 命名空间；宿主已迁移到 SAEA.Mvc，显式移除避免源码回退依赖 -->
-		<Using Remove="Microsoft.AspNetCore.Builder" />
-		<Using Remove="Microsoft.AspNetCore.Hosting" />
-		<Using Remove="Microsoft.AspNetCore.Http" />
-		<Using Remove="Microsoft.AspNetCore.Routing" />
+		<!-- 普通 SDK 不会自动复制 wwwroot，静态资源显式复制到输出与发布目录 -->
+		<None Remove="wwwroot\**" />
+		<Content Include="wwwroot\**">
+			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+			<CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+		</Content>
+	</ItemGroup>
+
+	<ItemGroup>
+		<!-- 普通 SDK 不会默认复制 JSON 配置；配置从输出目录读取，需随编译与发布复制 -->
+		<None Remove="appsettings*.json" />
+		<Content Include="appsettings*.json">
+			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+			<CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+		</Content>
 	</ItemGroup>
 
 	<ItemGroup>
@@ -41,12 +52,6 @@
 		<ProjectReference Include="..\LuBan.EMailKit\LuBan.EMailKit.csproj" />
 		<ProjectReference Include="..\LuBan.Web.Core\LuBan.Web.Core.csproj" />
 		<ProjectReference Include="..\LuBan.Wechat\LuBan.Wechat.csproj" />
-	</ItemGroup>
-
-	<ItemGroup>
-		<Content Update="wwwroot\face-recognition.html">
-			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-		</Content>
 	</ItemGroup>
 
 	<ItemGroup>

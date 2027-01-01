@@ -81,7 +81,7 @@ public class CloudStorageFileHandlerPathUnitTest
     {
         var result = FileHandler.ResolveSavePath(savePath, DefaultPathTemplate);
 
-        Assert.IsFalse(result.IsNullOrEmpty(), "回退结果必须非空");
+        Assert.IsFalse(StringUtil.IsNullOrEmpty(result), "回退结果必须非空");
         Assert.IsFalse(result.StartsWith("/"), "回退结果不能以 '/' 开头");
         Assert.IsTrue(result.StartsWith("upload/"), $"回退结果应来自配置模板，实际：{result}");
         Assert.IsFalse(result.Contains("{"), "模板占位符应全部被替换，实际：" + result);

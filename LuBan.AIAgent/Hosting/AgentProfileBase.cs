@@ -67,6 +67,50 @@ public abstract class AgentProfileBase : IAgentProfile
     protected virtual bool LoadWorkspaceAgentsMd => false;
 
     /// <summary>
+    /// 是否从工作区文件加载技能 / 规则 / MCP。默认 <c>true</c>（框架既有语义）。
+    /// 数据库型宿主覆盖为 <c>false</c>：每轮建 Agent 前改为从 config 读取器（数据表）重读，
+    /// 从而让能力变更无需重启宿主、下一轮即生效。
+    /// </summary>
+    protected virtual bool LoadCapabilityFromFiles => true;
+
+    /// <summary>
+    /// 加载本轮能力资产。
+    /// </summary>
+    /// <param name="workspace">工作区描述。</param>
+    /// <param name="skillRegistry">技能注册表。</param>
+    /// <param name="ruleEngine">规则引擎。</param>
+    /// <param name="mcpRegistry">MCP 注册表。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <remarks>
+    /// 文件模式保持原顺序与语义；配置模式只刷新 config 桶（数据库 / 宿主注入），
+    /// 不再扫描 <c>.luban-agent/{skills,rules,mcps}</c> 与用户级目录。
+    /// </remarks>
+    protected virtual Task LoadCapabilityAssetsAsync(
+        WorkspaceDescriptor workspace,
+        SkillRegistry skillRegistry,
+        RuleEngine ruleEngine,
+        MCPRegistry mcpRegistry,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (LoadCapabilityFromFiles)
+        {
+            skillRegistry.LoadFromWorkspace(workspace.RootPath);
+            mcpRegistry.LoadFromWorkspace(workspace.RootPath);
+            ruleEngine.LoadFromWorkspace(workspace.RootPath);
+        }
+        else
+        {
+            skillRegistry.LoadFromConfig();
+            mcpRegistry.LoadFromConfig();
+            ruleEngine.LoadFromConfig();
+        }
+
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
     /// 是否把配置的人设（<c>LuBanAgent:SystemPrompt</c>）作为前缀放在默认人设之前。
     /// 默认关闭：知识库等带硬约束的 Profile 不能被通用配置顶掉；普通工作区显式打开。
     /// </summary>
@@ -119,14 +163,13 @@ public abstract class AgentProfileBase : IAgentProfile
         CancellationToken cancellationToken = default,
         AgentBuildOverrides? overrides = null)
     {
-        // 加载工作区级别的组件（三级优先级：工作区文件 > 硬编码 > config.json）
-        skillRegistry.LoadFromWorkspace(workspace.RootPath);
-        mcpRegistry.LoadFromWorkspace(workspace.RootPath);
-        
+        // 加载能力资产：默认按工作区文件（三级优先级：工作区文件 > 硬编码 > config.json），
+        // 数据库型宿主覆盖 LoadCapabilityFromFiles=false 后改为每轮读 config（表）并跳过文件扫描。
+        await LoadCapabilityAssetsAsync(workspace, skillRegistry, ruleEngine, mcpRegistry, cancellationToken)
+            .ConfigureAwait(false);
+
         // 连接所有外部 MCP（跳过内置）
         await mcpRegistry.ConnectAllAsync(cancellationToken);
-        
-        ruleEngine.LoadFromWorkspace(workspace.RootPath);
 
         var enableTools = overrides?.EnableTools ?? true;
 

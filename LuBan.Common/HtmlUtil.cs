@@ -182,7 +182,7 @@ namespace LuBan.Common
             try
             {
                 var clientInfo = _parser.Parse(userAgent);
-                return ($"{clientInfo.Device.Family} {clientInfo.Device.Brand}", $"{clientInfo.OS.Family} {clientInfo.OS.Major}", $"{clientInfo.Browser.Family} {clientInfo.Browser.Major}");
+                return ($"{clientInfo.Device.Family} {clientInfo.Device.Brand}", $"{clientInfo.OS.Family} {clientInfo.OS.Major}", $"{clientInfo.UA.Family} {clientInfo.UA.Major}");
             }
             catch
             {

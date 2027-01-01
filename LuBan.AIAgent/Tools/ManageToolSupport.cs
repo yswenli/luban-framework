@@ -37,8 +37,9 @@ namespace LuBan.AIAgent.Tools;
 /// <remarks>
 /// 两类管理工具的"确认前置检查"与"工作区根解析"语义完全一致，抽到此处避免双份实现漂移：
 /// <list type="bullet">
-/// <item>确认名统一用 C# 方法名（与 <see cref="ToolConfirmationService"/> 内置
-/// <c>AlwaysConfirmTools</c> 默认项对齐）；</item>
+/// <item>确认名与工具组 <c>EvaluateAsync</c> 的实参一致：默认 C# 方法名，MCP 管理组为去 <c>Async</c> 的短名
+/// （<c>McpManageToolGroup.WriteToolName</c>），与 <see cref="ToolConfirmationService"/> 内置
+/// <c>AlwaysConfirmTools</c> 默认项逐条对齐）；</item>
 /// <item>工作区根显式参数优先、宿主提供者兜底，相对路径一律锚定到宿主工作区；
 /// 开启按用户隔离的宿主连绝对路径也要求落在工作区内。</item>
 /// </list>

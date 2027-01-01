@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/7/13 12:05:30
+*修改时间：2026/12/31 10:40:00
 *修改人： yswenli
 *版本号： V1.0.0.0
-*描述：AuthController 控制器
+*描述：登录成功后在启用在线用户时写入会话记录
 *
 *****************************************************************************/
 
@@ -59,7 +59,23 @@ public class AuthController : BaseMobileController
         var user = await new DbRepository<DbUser>()
             .Includes(q => q.UserRoles, w => w.SysRole)
             .FirstAsync(q => q.Id == LuBanOrmConst.SuperAdminId);
-        return SuccessResult(CreateJwtToken(user, ""));
+        var token = CreateJwtToken(user, "");
+        // 在线用户过滤器读取会话，登录不写入会导致带有效 JWT 的请求被判为会话不存在返回 401
+        if (HostingOptions.Default.AppOptions.OnlineUser.Enabled)
+        {
+            var userAgent = HttpContext.GetHeader("User-Agent") ?? "";
+            await OnlineUserStoreProvider.Store.WriteAsync(new OnlineUserSession
+            {
+                UserId = user.Id,
+                TenantId = user.TenantId ?? LuBanOrmConst.DefaultTenantId,
+                UserName = user.RealName ?? user.Account ?? "",
+                LoginTime = DateTime.UtcNow,
+                LastActiveTime = DateTime.UtcNow,
+                Ip = ClientIP ?? "",
+                Device = HtmlUtil.GetDeviceInfo(userAgent)?.Item1 ?? ""
+            });
+        }
+        return SuccessResult(token);
     }
 
     /// <summary>

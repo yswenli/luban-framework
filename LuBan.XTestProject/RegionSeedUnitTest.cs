@@ -27,9 +27,6 @@
 *描述：区域种子单元测试
 *
 *****************************************************************************/
-using LuBan.Orm;
-using LuBan.Orm.Entities;
-
 namespace LuBan.XTestProject;
 
 /// <summary>
@@ -38,8 +35,4 @@ namespace LuBan.XTestProject;
 [TestClass]
 public class RegionSeedUnitTest
 {
-
-    BaseRepository<DbRegion> _regionSeedRepository;
-
-
 }

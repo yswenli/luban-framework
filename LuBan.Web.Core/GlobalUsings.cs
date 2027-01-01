@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/12/30 18:30:00
+*修改时间：2026/12/31 16:00:00
 *修改人： yswenli
 *版本号： v2026.12.29.2
-*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
+*描述：移除 Swashbuckle 与 Microsoft.Net.Http.Headers 全局引用，新增 SAEA.MVC.OpenApi 全局引用
 *
 *****************************************************************************/
 global using Encrypt.Library;
@@ -82,7 +82,6 @@ global using Microsoft.Extensions.Hosting;
 global using Microsoft.Extensions.Logging;
 global using Microsoft.Extensions.Primitives;
 global using Microsoft.IdentityModel.Tokens;
-global using Microsoft.Net.Http.Headers;
 global using Microsoft.OpenApi;
 
 global using SAEA.MVC.ApiExplorer;
@@ -94,6 +93,7 @@ global using SAEA.MVC.Hosting;
 global using SAEA.MVC.Http;
 global using SAEA.MVC.Invocation;
 global using SAEA.MVC.ModelBinding;
+global using SAEA.MVC.OpenApi;
 global using SAEA.MVC.Results;
 global using SAEA.MVC.Routing;
 global using SAEA.MVC.Serialization;
@@ -103,8 +103,6 @@ global using Nacos.V2;
 global using Nacos.V2.DependencyInjection;
 
 global using SqlSugar;
-
-global using Swashbuckle.AspNetCore.SwaggerGen;
 
 global using System.Collections.Concurrent;
 global using System.ComponentModel;

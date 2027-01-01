@@ -21,18 +21,20 @@
 *
 *=================================================
 *修改标记
-*修改时间：2025/4/14 17:40:03
+*修改时间：2026/12/31 10:45:00
 *修改人： yswenli
 *版本号： V1.0.0.0
-*描述：安全校验参数类
+*描述：改为按 _data 字典枚举，不再继承 List 导致 foreach 空枚举；修正 Contain 只检查首个键的缺陷
 *
 *****************************************************************************/
+using System.Collections;
+
 namespace LuBan.Common.AntiReplayAttacks;
 
 /// <summary>
 /// 安全校验参数类
 /// </summary>
-public class AraData : List<KeyValueStringString>, IDisposable
+public class AraData : IEnumerable<KeyValueStringString>, IDisposable
 {
     protected readonly SortedDictionary<string, string> _data;
     /// <summary>
@@ -46,7 +48,7 @@ public class AraData : List<KeyValueStringString>, IDisposable
     /// <summary>
     /// 数量
     /// </summary>
-    public new int Count
+    public int Count
     {
         get { return _data.Count; }
     }
@@ -59,6 +61,26 @@ public class AraData : List<KeyValueStringString>, IDisposable
         get { return _data; }
     }
 
+    /// <summary>
+    /// 按参数名升序枚举参数
+    /// </summary>
+    /// <returns>参数键值对枚举器</returns>
+    public IEnumerator<KeyValueStringString> GetEnumerator()
+    {
+        foreach (var item in _data)
+        {
+            yield return new KeyValueStringString { Key = item.Key, Value = item.Value };
+        }
+    }
+
+    /// <summary>
+    /// 按参数名升序枚举参数
+    /// </summary>
+    /// <returns>非泛型枚举器</returns>
+    IEnumerator IEnumerable.GetEnumerator()
+    {
+        return GetEnumerator();
+    }
 
     /// <summary>
     /// 添加
@@ -92,12 +114,10 @@ public class AraData : List<KeyValueStringString>, IDisposable
     /// <returns></returns>
     public bool Contain(string key)
     {
-        var keys = _data.Keys;
-        if (keys == null || keys.Count < 1) return false;
-        foreach (var item in keys)
+        if (key.IsNullOrEmpty()) return false;
+        foreach (var item in _data.Keys)
         {
-            if (item.IsNullOrEmpty()) return false;
-            return item.Contains(key, true);
+            if (item.Contains(key, true)) return true;
         }
         return false;
     }
@@ -105,7 +125,7 @@ public class AraData : List<KeyValueStringString>, IDisposable
     /// <summary>
     /// 清空
     /// </summary>
-    public new void Clear()
+    public void Clear()
     {
         _data.Clear();
     }

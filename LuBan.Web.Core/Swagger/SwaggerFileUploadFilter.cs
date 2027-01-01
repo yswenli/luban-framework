@@ -21,10 +21,10 @@
 *
 *=====================================================================
 *修改标记
-*修改时间：2022/6/22 9:08:38
-*修改人： walle.wen
-*版本号： V1.0.0.0
-*描述：上传文件参数
+*修改时间：2026/12/31 16:00:00
+*修改人： yswenli
+*版本号： v2026.12.29.2
+*描述：改为实现 SAEA.MVC 原生 IOpenApiOperationFilter
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.Swagger;
@@ -32,71 +32,62 @@ namespace LuBan.Web.Core.Swagger;
 /// <summary>
 /// 上传文件参数
 /// </summary>
-public class SwaggerFileUploadFilter : IOperationFilter
+public class SwaggerFileUploadFilter : IOpenApiOperationFilter
 {
     /// <summary>
     /// 添加上传文件参数
     /// </summary>
-    /// <param name="operation"></param>
-    /// <param name="context"></param>
-    public void Apply(OpenApiOperation operation, OperationFilterContext context)
+    /// <param name="operation">待修改的 OpenAPI 操作</param>
+    /// <param name="context">操作上下文</param>
+    public void Apply(OpenApiOperation operation, OpenApiOperationContext context)
     {
-        if (context.ApiDescription.ActionDescriptor.Parameters.Any(w => w.ParameterType == typeof(IFormFile)))
+        var apiDescription = context?.ApiDescription;
+        if (apiDescription == null) return;
+
+        var parameters = apiDescription.ActionDescriptor?.Parameters;
+        if (parameters != null && parameters.Any(w => w.ParameterType == typeof(IFormFile)))
         {
-            Dictionary<string, IOpenApiSchema> schema = new Dictionary<string, IOpenApiSchema>();
-
-            schema["file"] = new OpenApiSchema { Description = "Select file", Type = JsonSchemaType.String, Format = "binary" };
-
-            Dictionary<string, OpenApiMediaType> content = new Dictionary<string, OpenApiMediaType>();
-
-            content["multipart/form-data"] = new OpenApiMediaType { Schema = new OpenApiSchema { Type = JsonSchemaType.Object, Properties = schema } };
-
-            operation.RequestBody = new OpenApiRequestBody() { Content = content };
-
+            operation.RequestBody = BuildRequestBody("file");
         }
-        else if (context.ApiDescription.ActionDescriptor.Parameters.Any(w => w.ParameterType == typeof(IFormCollection) || w.ParameterType == typeof(List<IFormFile>) || w.ParameterType == typeof(IFormFileCollection)))
+        else if (parameters != null && parameters.Any(w => w.ParameterType == typeof(IFormCollection) || w.ParameterType == typeof(List<IFormFile>) || w.ParameterType == typeof(IFormFileCollection)))
         {
-            Dictionary<string, IOpenApiSchema> schema = new Dictionary<string, IOpenApiSchema>();
-
-            schema["file1"] = new OpenApiSchema { Description = "Select file", Type = JsonSchemaType.String, Format = "binary" };
-            schema["file2"] = new OpenApiSchema { Description = "Select file", Type = JsonSchemaType.String, Format = "binary" };
-            schema["file3"] = new OpenApiSchema { Description = "Select file", Type = JsonSchemaType.String, Format = "binary" };
-
-            Dictionary<string, OpenApiMediaType> content = new Dictionary<string, OpenApiMediaType>();
-
-            content["multipart/form-data"] = new OpenApiMediaType { Schema = new OpenApiSchema { Type = JsonSchemaType.Object, Properties = schema } };
-
-            operation.RequestBody = new OpenApiRequestBody() { Content = content };
-
-        }
-        if (context.ApiDescription.ActionDescriptor.EndpointMetadata.Any(q => q is SwaggerUIUploadFileAttribute))
-        {
-            Dictionary<string, IOpenApiSchema> schema = new Dictionary<string, IOpenApiSchema>();
-
-            schema["file"] = new OpenApiSchema { Description = "Select file", Type = JsonSchemaType.String, Format = "binary" };
-
-            Dictionary<string, OpenApiMediaType> content = new Dictionary<string, OpenApiMediaType>();
-
-            content["multipart/form-data"] = new OpenApiMediaType { Schema = new OpenApiSchema { Type = JsonSchemaType.Object, Properties = schema } };
-
-            operation.RequestBody = new OpenApiRequestBody() { Content = content };
+            operation.RequestBody = BuildRequestBody("file1", "file2", "file3");
         }
 
-        if (context.ApiDescription.ActionDescriptor.EndpointMetadata.Any(q => q is SwaggerUIUploadFilesAttribute))
+        var metas = apiDescription.EndpointMetadata;
+        if (metas != null && metas.Any(q => q is SwaggerUIUploadFileAttribute))
         {
-            Dictionary<string, IOpenApiSchema> schema = new Dictionary<string, IOpenApiSchema>();
-
-            schema["file1"] = new OpenApiSchema { Description = "Select file", Type = JsonSchemaType.String, Format = "binary" };
-            schema["file2"] = new OpenApiSchema { Description = "Select file", Type = JsonSchemaType.String, Format = "binary" };
-            schema["file3"] = new OpenApiSchema { Description = "Select file", Type = JsonSchemaType.String, Format = "binary" };
-
-            Dictionary<string, OpenApiMediaType> content = new Dictionary<string, OpenApiMediaType>();
-
-            content["multipart/form-data"] = new OpenApiMediaType { Schema = new OpenApiSchema { Type = JsonSchemaType.Object, Properties = schema } };
-
-            operation.RequestBody = new OpenApiRequestBody() { Content = content };
+            operation.RequestBody = BuildRequestBody("file");
         }
 
+        if (metas != null && metas.Any(q => q is SwaggerUIUploadFilesAttribute))
+        {
+            operation.RequestBody = BuildRequestBody("file1", "file2", "file3");
+        }
+    }
+
+    /// <summary>
+    /// 构建 multipart/form-data 请求体
+    /// </summary>
+    /// <param name="fileNames">文件字段名列表</param>
+    /// <returns>请求体</returns>
+    static OpenApiRequestBody BuildRequestBody(params string[] fileNames)
+    {
+        var schema = new Dictionary<string, IOpenApiSchema>();
+        foreach (var fileName in fileNames)
+        {
+            schema[fileName] = new OpenApiSchema { Description = "Select file", Type = JsonSchemaType.String, Format = "binary" };
+        }
+
+        var content = new Dictionary<string, OpenApiMediaType>
+        {
+            ["multipart/form-data"] = new OpenApiMediaType
+            {
+                Schema = new OpenApiSchema { Type = JsonSchemaType.Object, Properties = schema }
+            }
+        };
+
+        return new OpenApiRequestBody { Content = content };
     }
 }
 

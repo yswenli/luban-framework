@@ -31,6 +31,7 @@
 global using LuBan.AIAgent.Abstractions;
 global using LuBan.AIAgent.Abstractions.Models;
 global using LuBan.AIAgent.Attachments.Ingestion;
+global using LuBan.AIAgent.Capabilities;
 global using LuBan.AIAgent.Configuration;
 global using LuBan.AIAgent.Configuration.Providers;
 global using LuBan.AIAgent.Connectors;

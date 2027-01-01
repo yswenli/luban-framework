@@ -490,7 +490,7 @@ public class ManageToolConfirmationUnitTest
                 name: "demo", command: "npx", transport: "stdio", workspaceRoot: workspace);
 
             Assert.IsTrue(result.IsSuccess, result.Message);
-            Assert.AreEqual("WriteMcpServerAsync", confirmation.Calls.Single().ToolName);
+            Assert.AreEqual("WriteMcpServer", confirmation.Calls.Single().ToolName);
             Assert.IsTrue(File.Exists(Path.Combine(workspace, ".luban-agent", "mcps", "demo.json")));
         }
         finally
@@ -535,7 +535,7 @@ public class ManageToolConfirmationUnitTest
             var result = await deleter.DeleteMcpServerAsync("demo", workspace);
 
             Assert.IsFalse(result.IsSuccess);
-            Assert.AreEqual("DeleteMcpServerAsync", confirmation.Calls.Single().ToolName);
+            Assert.AreEqual("DeleteMcpServer", confirmation.Calls.Single().ToolName);
             Assert.IsTrue(File.Exists(Path.Combine(workspace, ".luban-agent", "mcps", "demo.json")), "拒绝后不得删除");
         }
         finally

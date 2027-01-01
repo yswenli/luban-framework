@@ -57,10 +57,10 @@ public class SkillManageToolGroup
 {
     private readonly SkillRegistry _registry;
     private readonly SkillManageToolOptions _options;
-    private readonly IAgentReloadTrigger? _reloadTrigger;
     private readonly IToolConfirmationService? _confirmationService;
     private readonly Func<string?>? _defaultWorkspaceRoot;
     private readonly bool _requireWorkspaceContainment;
+    private readonly ICapabilityWriter _writer;
 
     // Skill Id 合法性正则：小写字母/数字/下划线/中划线，首字符必须为字母/数字，最长 64
     private static readonly Regex IdPattern = new(@"^[a-z0-9][a-z0-9_-]{0,63}$", RegexOptions.Compiled);
@@ -76,20 +76,22 @@ public class SkillManageToolGroup
     /// <param name="requireWorkspaceContainment">
     /// 是否要求 workspaceRoot（含绝对路径）必须落在宿主工作区内；宿主开启按用户隔离时必须传 true。
     /// </param>
+    /// <param name="writer">能力写入器；为 null 时按文件实现（与重构前行为一致）。</param>
     public SkillManageToolGroup(
         SkillRegistry registry,
         SkillManageToolOptions options,
         IAgentReloadTrigger? reloadTrigger = null,
         IToolConfirmationService? confirmationService = null,
         Func<string?>? defaultWorkspaceRoot = null,
-        bool requireWorkspaceContainment = false)
+        bool requireWorkspaceContainment = false,
+        ICapabilityWriter? writer = null)
     {
         _registry = registry;
         _options = options;
-        _reloadTrigger = reloadTrigger;
         _confirmationService = confirmationService;
         _defaultWorkspaceRoot = defaultWorkspaceRoot;
         _requireWorkspaceContainment = requireWorkspaceContainment;
+        _writer = writer ?? new FileCapabilityWriter(registry, null, reloadTrigger);
     }
 
     /// <summary>
@@ -102,7 +104,7 @@ public class SkillManageToolGroup
     /// <param name="overwrite">是否覆盖同名 Skill；省略等同 false（已存在会返回可自纠提示）。</param>
     /// <param name="workspaceRoot">工作区根目录；省略时使用宿主当前工作区。</param>
     /// <returns>创建结果。</returns>
-    [Description("创建或覆盖一个工作区级 Skill：写入 <工作区>/.luban-agent/skills/<id>/SKILL.md（含 name/description frontmatter）。写入前会请求用户确认；同名 Skill 已存在时须第二次调用并传 overwrite=true。同名内置 Skill 也会被工作区文件覆盖。")]
+    [Description("创建或覆盖一个 Skill（含 name/description frontmatter）。落点由宿主能力存储决定：桌面端写 <工作区>/.luban-agent/skills/<id>/SKILL.md，服务端写入能力库。写入前会请求用户确认；同名 Skill 已存在时须第二次调用并传 overwrite=true。数据库宿主下内置 Skill 不可覆盖（会拒绝并提示换 Id）；文件宿主仍可用工作区文件覆盖内置。")]
     public async Task<ToolResult<string>> WriteSkillAsync(
         [Description("Skill Id：仅小写字母/数字/下划线/中划线，首字符须为字母或数字，最长 64；如 api-review")]
         string id,
@@ -123,6 +125,11 @@ public class SkillManageToolGroup
 
         // 检查同名
         var existing = _registry.Get(id);
+
+        // 数据库宿主以表为唯一真源，内置行不允许被用户技能覆盖（文件宿主仍保留工作区覆盖内置的旧语义）
+        if (existing != null && !_writer.RequiresWorkspaceRoot && _registry.IsBuiltin(id))
+            return ToolResult.Fail<string>($"Skill '{id}' 是内置条目，不可覆盖；请换一个 Id。");
+
         if (existing != null && !overwrite)
             return ToolResult.Fail<string>($"Skill '{id}' 已存在，需设置 overwrite=true 覆盖。");
 
@@ -131,19 +138,23 @@ public class SkillManageToolGroup
         if (totalBytes > _options.MaxSkillFileBytes)
             return ToolResult.Fail<string>($"Skill 内容超过上限 {_options.MaxSkillFileBytes / 1024}KB。");
 
-        var (root, rootError) = ManageToolSupport.ResolveWorkspaceRoot(
-            workspaceRoot, _defaultWorkspaceRoot, _requireWorkspaceContainment);
-        if (rootError is not null)
-            return ToolResult.Fail<string>(rootError);
+        string? root = null;
+        if (_writer.RequiresWorkspaceRoot)
+        {
+            var (resolvedRoot, rootError) = ManageToolSupport.ResolveWorkspaceRoot(
+                workspaceRoot, _defaultWorkspaceRoot, _requireWorkspaceContainment);
+            if (rootError is not null)
+                return ToolResult.Fail<string>(rootError);
 
-        if (root is null)
-            return ToolResult.Fail<string>("未获取到工作区根目录，无法写入 Skill。请传入 workspaceRoot，或确认宿主已设置工作区。");
+            if (resolvedRoot is null)
+                return ToolResult.Fail<string>("未获取到工作区根目录，无法写入 Skill。请传入 workspaceRoot，或确认宿主已设置工作区。");
 
-        var skillDir = Path.Combine(root, ".luban-agent", "skills", id);
-        var skillFile = Path.Combine(skillDir, "SKILL.md");
+            root = resolvedRoot;
+        }
 
         // 写操作需确认（Default / AcceptEdits 必确认；Plan 记计划；Bypass 放行）
-        if (await ManageToolSupport.ConfirmOrBlockAsync(_confirmationService, nameof(WriteSkillAsync), skillDir,
+        if (await ManageToolSupport.ConfirmOrBlockAsync(_confirmationService, nameof(WriteSkillAsync),
+                root is null ? $"skill:{id}" : Path.Combine(root, ".luban-agent", "skills", id),
                 new Dictionary<string, object?>
                 {
                     ["id"] = id,
@@ -160,32 +171,15 @@ public class SkillManageToolGroup
         name = SanitizeFrontmatterValue(name);
         description = SanitizeFrontmatterValue(description);
 
-        // 构建文件内容
-        var sb = new StringBuilder();
-        sb.AppendLine("---");
-        sb.AppendLine($"name: {name}");
-        sb.AppendLine($"description: {description}");
-        sb.AppendLine("---");
-        sb.AppendLine();
-        sb.AppendLine(content.Trim());
-
-        try
+        return await _writer.WriteSkillAsync(new SkillWriteRequest
         {
-            Directory.CreateDirectory(skillDir);
-            await File.WriteAllTextAsync(skillFile, sb.ToString());
-
-            // 即时重新加载
-            _registry.LoadFromWorkspace(root);
-
-            // 标记延迟重载
-            _reloadTrigger?.RequestReload();
-
-            return ToolResult.Ok(skillFile, $"Skill '{id}' 已写入 {skillFile}");
-        }
-        catch (Exception ex)
-        {
-            return ToolResult.Fail<string>($"写入 Skill 失败: {ex.Message}");
-        }
+            Id = id,
+            Name = name,
+            Description = description,
+            Content = content,
+            WorkspaceRoot = root,
+            Overwrite = overwrite
+        }).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -194,9 +188,9 @@ public class SkillManageToolGroup
     /// <param name="id">Skill Id。</param>
     /// <param name="workspaceRoot">工作区根目录；省略时使用宿主当前工作区。</param>
     /// <returns>删除结果。</returns>
-    [Description("删除一个工作区级 Skill（递归删除 <工作区>/.luban-agent/skills/<id> 目录）。删除前会请求用户确认；纯内置 Skill（无同名工作区文件）不可删除。")]
+    [Description("删除一个 Skill。落点由宿主能力存储决定：桌面端递归删除 <工作区>/.luban-agent/skills/<id> 目录，服务端删除能力库条目。删除前会请求用户确认；内置 Skill 不可删除。")]
     public async Task<ToolResult<string>> DeleteSkillAsync(
-        [Description("要删除的 Skill Id（须有同名工作区文件；纯内置 Skill 不可删除）")]
+        [Description("要删除的 Skill Id（内置 Skill 不可删除）")]
         string id,
         [Description("工作区根目录；省略时使用宿主当前工作区（推荐省略），相对路径不得越出宿主工作区")]
         string? workspaceRoot = null)
@@ -204,25 +198,36 @@ public class SkillManageToolGroup
         if (string.IsNullOrWhiteSpace(id) || !IdPattern.IsMatch(id))
             return ToolResult.Fail<string>($"Skill Id 不合法，需匹配: {IdPattern}");
 
-        var (root, rootError) = ManageToolSupport.ResolveWorkspaceRoot(
-            workspaceRoot, _defaultWorkspaceRoot, _requireWorkspaceContainment);
-        if (rootError is not null)
-            return ToolResult.Fail<string>(rootError);
+        // 数据库宿主：内置行不允许删除，先于确认直接拒绝，避免用户确认后才失败
+        if (!_writer.RequiresWorkspaceRoot && _registry.IsBuiltin(id))
+            return ToolResult.Fail<string>($"Skill '{id}' 为内置，不可删除。");
 
-        if (root is null)
-            return ToolResult.Fail<string>("未获取到工作区根目录，无法删除 Skill。请传入 workspaceRoot，或确认宿主已设置工作区。");
-
-        // 只删得掉工作区里的文件；纯内置（无同名目录）仍然拒绝
-        var skillDir = Path.Combine(root, ".luban-agent", "skills", id);
-        if (!Directory.Exists(skillDir))
+        string? root = null;
+        if (_writer.RequiresWorkspaceRoot)
         {
-            return ToolResult.Fail<string>(_registry.IsBuiltin(id)
-                ? $"Skill '{id}' 为内置，不可删除。"
-                : $"Skill '{id}' 不存在。");
+            var (resolvedRoot, rootError) = ManageToolSupport.ResolveWorkspaceRoot(
+                workspaceRoot, _defaultWorkspaceRoot, _requireWorkspaceContainment);
+            if (rootError is not null)
+                return ToolResult.Fail<string>(rootError);
+
+            if (resolvedRoot is null)
+                return ToolResult.Fail<string>("未获取到工作区根目录，无法删除 Skill。请传入 workspaceRoot，或确认宿主已设置工作区。");
+
+            root = resolvedRoot;
+
+            // 只删得掉工作区里的文件；纯内置（无同名目录）仍然拒绝
+            var skillDir = Path.Combine(root, ".luban-agent", "skills", id);
+            if (!Directory.Exists(skillDir))
+            {
+                return ToolResult.Fail<string>(_registry.IsBuiltin(id)
+                    ? $"Skill '{id}' 为内置，不可删除。"
+                    : $"Skill '{id}' 不存在。");
+            }
         }
 
         // 删除操作始终需要确认
-        if (await ManageToolSupport.ConfirmOrBlockAsync(_confirmationService, nameof(DeleteSkillAsync), skillDir,
+        if (await ManageToolSupport.ConfirmOrBlockAsync(_confirmationService, nameof(DeleteSkillAsync),
+                root is null ? $"skill:{id}" : Path.Combine(root, ".luban-agent", "skills", id),
                 new Dictionary<string, object?>
                 {
                     ["id"] = id
@@ -231,19 +236,7 @@ public class SkillManageToolGroup
             return blocked;
         }
 
-        try
-        {
-            await Task.Run(() => Directory.Delete(skillDir, recursive: true));
-
-            _registry.LoadFromWorkspace(root);
-            _reloadTrigger?.RequestReload();
-
-            return ToolResult.Ok(skillDir, $"Skill '{id}' 已删除。");
-        }
-        catch (Exception ex)
-        {
-            return ToolResult.Fail<string>($"删除 Skill 失败: {ex.Message}");
-        }
+        return await _writer.DeleteSkillAsync(id, root).ConfigureAwait(false);
     }
 
     /// <summary>

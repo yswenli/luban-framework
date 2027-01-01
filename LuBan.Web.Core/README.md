@@ -38,8 +38,8 @@ await WebApp.RunWebHostAsync(args);
 | 类别 | 组件 | 说明 |
 |------|------|------|
 | 运行时 | .NET 10.0 | SAEA.Mvc 自托管 HTTP 宿主（不再使用 ASP.NET Core 宿主/Kestrel） |
-| 宿主适配 | SAEA.Mvc + LuBan.Web.Core.Utils | 直接经跨仓库项目引用 `SAEA.Mvc`；`SaeaContext`/`SaeaResultExtensions` 位于 `LuBan.Web.Core/Utils` |
-| API 文档 | Swashbuckle.AspNetCore 10.3.1 | 仅用于 OpenAPI 元数据生成与内嵌 Swagger UI 静态资源；`Swashbuckle.AspNetCore.Newtonsoft` 已移除（JSON 走 STJ） |
+| 宿主适配 | SAEA.Mvc + LuBan.Web.Core.Utils | 通过 NuGet 包引用 `SAEA.MVC 27.1.1.1`；`SaeaContext`/`SaeaResultExtensions` 位于 `LuBan.Web.Core/Utils` |
+| API 文档 | SAEA.Mvc 原生 OpenAPI 生成 + Microsoft.OpenApi 2.7.5 | OpenAPI 文档由 `SaeaOpenApiGenerator` 基于 `ApiMetadataProvider` 生成，仅依赖纯模型库 `Microsoft.OpenApi 2.7.5`；Swagger UI 页面引用 jsDelivr 上 `swagger-ui-dist@5.29.5` 的 CSS/JS（可用 `SwaggerUiAssetsBaseUrl` 改基址，离线内网可指向自建镜像） |
 | 缓存 | LuBan.Redis | Redis 分布式缓存 & 锁 |
 | 系统服务 | Microsoft.Extensions.Hosting.Systemd / Microsoft.Extensions.Hosting.WindowsServices | 保留依赖包；SAEA 宿主不会自动调用 `UseWindowsService`/`UseSystemd` |
 | 审批流 | LuBan.ApprovalFlow | 内置审批流引擎 |
@@ -60,7 +60,7 @@ await WebApp.RunWebHostAsync(args);
 dotnet add package LuBan.Web.Core
 ```
 
-> **源码构建与打包说明**：`LuBan.Web.Core` 通过跨仓库项目引用 `..\..\..\SAEA\Src\SAEA.MVC\SAEA.MVC.csproj` 直接引用同级 `SAEA` 仓库的 `SAEA.Mvc`（`netstandard2.0`），从源码构建 `LuBan.Web.Core` 需同时检出 `SAEA` 仓库。原独立适配层项目已移除，`SaeaContext`/`SaeaResultExtensions` 已合并到 `LuBan.Web.Core/Utils`（命名空间 `LuBan.Web.Core.Utils`）；`LuBan.Orm` 仍以 `PrivateAssets="all"` 引用 `SAEA.Mvc`。`LuBan.Web.Core` 打包产物会生成对 `SAEA.Mvc` 的包依赖，发布或消费 NuGet 包前需先确定 `SAEA.Mvc` 的打包/发布方式。
+> **源码构建与打包说明**：`LuBan.Web.Core` 通过 NuGet 包 `SAEA.MVC`（27.1.1.1，`netstandard2.0`，来自私有源）引用 `SAEA.Mvc`，从源码构建 `LuBan.Web.Core` 无需再检出同级 `SAEA` 仓库。原独立适配层项目已移除，`SaeaContext`/`SaeaResultExtensions` 已合并到 `LuBan.Web.Core/Utils`（命名空间 `LuBan.Web.Core.Utils`）；`LuBan.Orm` 以 `PrivateAssets="all"` 引用同一 `SAEA.MVC` 包。`LuBan.Web.Core` 打包产物会生成对 `SAEA.MVC` 的包依赖。
 >
 > **测试工程**：共享的 MSTest 回归用例位于 `LuBan.Web.Core.Tests`（原独立适配层测试已迁移并补充延迟流式、Range/HEAD、日志与合并类型用例），运行 `dotnet test LuBan.Web.Core.Tests/LuBan.Web.Core.Tests.csproj -c Release`。
 
@@ -225,7 +225,7 @@ var userRepo = repo.Change<SysRole>();
 
 自动生成 5 组 API 文档：`default`、`admin`、`mobile`、`internal`、`open`，支持 Markdown 导出和 JS SDK 生成。
 
-- `/swagger`：自托管 UI 页面（输出 HTML，并从 Swashbuckle UI 程序集内嵌资源提供 CSS/JS/图片，含分组下拉；`/swagger/zh_CN.js` 为占位脚本，仓库未提供原中文化脚本）。
+- `/swagger`：自托管 UI 页面（输出 HTML，引用 jsDelivr 上 `swagger-ui-dist@5.29.5` 的 CSS/JS/图标，含分组下拉；`SwaggerUiAssetsBaseUrl` 可改资源基址，离线内网可指向自建镜像；`/swagger/zh_CN.js` 为占位脚本，仓库未提供原中文化脚本）。
 - `/swagger/{group}/swagger.json`：OpenAPI 文档；`v1` 映射到 `default`，未知分组返回 404。
 - `/swagger-resources`：`CommonController.SwaggerGroups`，需超级管理员登录。
 - `/download?documents=<group>`、`/jssdk?documents=<group>`：由 `SwaggerController` 生成 Markdown 文档与 JS SDK。
@@ -283,8 +283,8 @@ Cron 表达式为 6 段秒级格式（`秒 分 时 日 月 周`），使用 [Cro
 
 ### Swagger 实现与限制
 
-- 保留 `Swashbuckle.AspNetCore`（其包自身声明 `Microsoft.AspNetCore.App` 框架引用，项目 csproj 显式保留同一框架引用；实测仅依赖传递引入编译仍成功但不减少版本警告，故保留显式声明）用于生成 OpenAPI 文档；已移除 `Swashbuckle.AspNetCore.Newtonsoft`（`AddSwaggerGenNewtonsoftSupport` 不再调用，JSON 走 STJ）以及旧 `Microsoft.AspNetCore.Authentication.JwtBearer` / `Microsoft.AspNetCore.OpenApi` / `Microsoft.AspNetCore.Mvc.NewtonsoftJson` / `nacos-sdk-csharp.AspNetCore` 包。另外 `LuBan.Common` 依赖的 `UAParser.Core 4.0.7` 也声明了 `Microsoft.AspNetCore.App` 框架引用，因此引用 `LuBan.Common` 的项目仍会传递获得该框架引用（未使用 ASP.NET Core 宿主或 MVC 运行时）。`SaeaApiDescriptionProvider` 将 SAEA 的 `ApiMetadataProvider` 适配为 Swashbuckle 所需元数据，原有 `Swagger/*` 过滤器、XML 注释、分组、安全定义保持工作。
-- UI 不使用 ASP.NET Core 的 `UseSwaggerUI` 中间件，而是由 SAEA 中间件直接输出自定义 HTML 与 Swashbuckle UI 内嵌资源（自动解压 gzip）；`/swagger/zh_CN.js` 为 200 占位脚本。内联初始化脚本中的 `"urls.primaryName"` 使用带引号的合法 JS 对象键，分组名与标题经 JSON 序列化转义；HTTP/HTTPS 下均可用（如 `https://localhost:7000/swagger`，开发证书未信任时需先在浏览器信任或放行）。
+- OpenAPI 文档由 SAEA.Mvc 的 `SaeaOpenApiGenerator` 基于 `ApiMetadataProvider` 生成，`LuBan.Web.Core` 仅依赖纯模型库 `Microsoft.OpenApi 2.7.5`；已移除 `Swashbuckle.AspNetCore`（连同项目 csproj 的 `Microsoft.AspNetCore.App` 框架引用，源码不再使用 ASP.NET Core 类型）、`Swashbuckle.AspNetCore.Newtonsoft`（JSON 走 STJ）以及旧 `Microsoft.AspNetCore.Authentication.JwtBearer` / `Microsoft.AspNetCore.OpenApi` / `Microsoft.AspNetCore.Mvc.NewtonsoftJson` / `nacos-sdk-csharp.AspNetCore` 包；`nacos-sdk-csharp.Extensions.Configuration` 也已移除（其 net6.0/net8.0 资产声明了 `Microsoft.AspNetCore.App` 框架引用，实际只用到 `nacos-sdk-csharp` 核心包的 `AddNacosV2Config`），`LuBan.Common` 的 UA 解析由 `UAParser.Core 4.0.7` 改为 `UAParser 3.1.47`（不声明框架引用），因此仓库内工程及其 NuGet 包消费者均不再传递引入 `Microsoft.AspNetCore.App`。原有 `Swagger/*` 过滤器改为实现 SAEA 的 `IOpenApiOperationFilter`，XML 注释、分组、安全定义保持工作。
+- UI 不使用 ASP.NET Core 的 `UseSwaggerUI` 中间件，而是由 SAEA 中间件直接输出自定义 HTML，Swagger UI 的 CSS/JS/图标引用 jsDelivr 上 `swagger-ui-dist@5.29.5`（基址取自 `HostingOptions.AppOptions.SwaggerUiAssetsBaseUrl`，为空时回退该默认地址，离线内网可指向自建镜像）；`/swagger/zh_CN.js` 仍为 200 占位脚本。内联初始化脚本中的 `"urls.primaryName"` 使用带引号的合法 JS 对象键，分组名与标题经 JSON 序列化转义；HTTP/HTTPS 下均可用（如 `https://localhost:7000/swagger`，开发证书未信任时需先在浏览器信任或放行）。
 - `/swagger/{group}/swagger.json` 支持 `default`/`admin`/`mobile`/`internal`/`open`，`v1` 映射到 `default`，未知分组返回 404；`/swagger-resources` 需要超级管理员登录；`/download`、`/jssdk` 由 `SwaggerController` 提供。文档生成异常只记录完整异常日志，对外返回通用 500 文本，不回显异常消息。
 
 ### 中间件、认证与日志限制
@@ -302,7 +302,7 @@ Cron 表达式为 6 段秒级格式（`秒 分 时 日 月 周`），使用 [Cro
 - 请求上下文：SAEA 在每个请求结束时使 `AsyncLocal` 租约失效并清理当前异步流，后台任务中旧上下文读取返回 null，不再读取到被复用的上下文或下一请求；WebSocket 升级与 `EventStream` 在连接期间保持上下文可用。请求体/查询解析补齐 `Guid`/`DateTimeOffset`/`TimeSpan` 简单类型、`ValueTask`/`ValueTask<T>` action、jQuery `a[]`/重复键数组查询绑定以及 `?flag` 无等号查询串空值解析。
 - 复杂 `[FromForm]` 模型绑定只填充标量字段，不自动写入模型中的 `IFormFile`/`List<IFormFile>` 属性；这类模型需从 `HttpContext.Form.Files` 懒读取（可参考示例项目 `WebApplication1` 的 `EMailInput.Files`）。
 - 没有 `[RequestSizeLimit]`/`[DisableRequestSizeLimit]` 对应特性，使用宿主级 `MaxRequestBodySize`；`SseStream`/`SseEventWriter` 直接写入 SAEA `ResponseBody`/`Response.Headers`，支持取消与心跳。SAEA 当前不实现 chunked/无长度长连接语义，因此 SSE 不再声明 `Connection: keep-alive`（由底座按连接策略填写 `close` 或省略），保留 `Cache-Control: no-cache` 与 `X-Accel-Buffering: no`。
-- 尚未处理的已知审计遗留项：`[FromBody]` 简单类型（String/Number 等）原始 JSON 根值绑定；NuGet 打包（`LuBan.Web.Core` 直接跨仓库引用 `SAEA.Mvc` 项目）及 `LuBan.Common` 传递的 `UAParser.Core` 框架引用；以及既有非迁移问题（`ExtraFileController.Download` 可读内容根任意文件、`IPWhiteListFilterAttribute` 空名单短路、`OnlineUser`/`AraData`、接口日志未脱敏等）。
+- 尚未处理的已知审计遗留项：`[FromBody]` 简单类型（String/Number 等）原始 JSON 根值绑定；以及既有非迁移问题（`ExtraFileController.Download` 可读内容根任意文件、`IPWhiteListFilterAttribute` 空名单短路、`OnlineUser`/`AraData`、接口日志未脱敏等）。
 
 ---
 

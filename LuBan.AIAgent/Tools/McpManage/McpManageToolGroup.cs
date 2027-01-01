@@ -50,21 +50,31 @@ namespace LuBan.AIAgent.Tools.McpManage;
 /// <see cref="WriteMcpServerAsync"/> / <see cref="DeleteMcpServerAsync"/> 属"有副作用且需用户知情"的操作，
 /// 落盘前与 <c>FileSystemToolGroup</c> 一致调用 <see cref="IToolConfirmationService.EvaluateAsync"/>：
 /// Default / AcceptEdits 必弹确认，Plan 模式记计划不执行，BypassPermissions 放行。
-/// 确认名沿用框架约定"C# 方法名"，与 <see cref="ToolConfirmationService"/> 内置 <c>AlwaysConfirmTools</c> 对齐。
+/// 对外工具名（<see cref="WriteToolName"/> 等）去掉 <c>Async</c> 后缀，确认判定也用同一名称，
+/// 与 <see cref="ToolConfirmationService"/> 内置 <c>AlwaysConfirmTools</c> 对齐；C# 方法名仅是内部实现。
 /// <para>
 /// <see cref="TestMcpServerAsync"/> 不落盘、不删除，仅试连一次，故不做确认。
 /// </para>
 /// </remarks>
 public class McpManageToolGroup
 {
+    /// <summary>写入工具对外名称（AIFunction.Name，不带 Async 后缀）。</summary>
+    public const string WriteToolName = "WriteMcpServer";
+
+    /// <summary>删除工具对外名称（AIFunction.Name，不带 Async 后缀）。</summary>
+    public const string DeleteToolName = "DeleteMcpServer";
+
+    /// <summary>试连工具对外名称（AIFunction.Name，不带 Async 后缀）。</summary>
+    public const string TestToolName = "TestMcpServer";
+
     private readonly MCPRegistry _registry;
     private readonly McpManageToolOptions _options;
     private readonly McpOptions _mcpOptions;
-    private readonly IAgentReloadTrigger? _reloadTrigger;
     private readonly IMcpConfigValueResolver _resolver;
     private readonly IToolConfirmationService? _confirmationService;
     private readonly Func<string?>? _defaultWorkspaceRoot;
     private readonly bool _requireWorkspaceContainment;
+    private readonly ICapabilityWriter _writer;
 
     /// <summary>
     /// 注入 MCP 注册表、管理工具选项与热重载依赖。
@@ -79,6 +89,7 @@ public class McpManageToolGroup
     /// <param name="requireWorkspaceContainment">
     /// 是否要求 workspaceRoot（含绝对路径）必须落在宿主工作区内；宿主开启按用户隔离时必须传 true。
     /// </param>
+    /// <param name="writer">能力写入器；为 null 时按文件实现（与重构前行为一致）。</param>
     public McpManageToolGroup(
         MCPRegistry registry,
         McpManageToolOptions options,
@@ -87,16 +98,17 @@ public class McpManageToolGroup
         IMcpConfigValueResolver? resolver = null,
         IToolConfirmationService? confirmationService = null,
         Func<string?>? defaultWorkspaceRoot = null,
-        bool requireWorkspaceContainment = false)
+        bool requireWorkspaceContainment = false,
+        ICapabilityWriter? writer = null)
     {
         _registry = registry;
         _options = options;
         _mcpOptions = mcpOptions;
-        _reloadTrigger = reloadTrigger;
         _resolver = resolver ?? NullMcpConfigValueResolver.Instance;
         _confirmationService = confirmationService;
         _defaultWorkspaceRoot = defaultWorkspaceRoot;
         _requireWorkspaceContainment = requireWorkspaceContainment;
+        _writer = writer ?? new FileCapabilityWriter(null, registry, reloadTrigger);
     }
 
     /// <summary>
@@ -123,7 +135,7 @@ public class McpManageToolGroup
     /// <param name="headers">HTTP 头；值支持 <c>$credential:&lt;键&gt;</c>。</param>
     /// <param name="environment">stdio 环境变量；值支持 <c>$credential:&lt;键&gt;</c>。</param>
     /// <returns>写入结果。</returns>
-    [Description("创建/覆盖工作区级 MCP 配置（.luban-agent/mcps/<name>.json，下一轮生效；写入前确认）。stdio 需 command，http/sse 需 url；敏感值用 $credential:<键>，禁止明文令牌。")]
+    [Description("创建/覆盖一个 MCP 配置（下一轮生效；写入前确认）。落点由宿主能力存储决定：桌面端写 .luban-agent/mcps/<name>.json，服务端写入能力库。stdio 需 command，http/sse 需 url；敏感值用 $credential:<键>，禁止明文令牌。")]
     public async Task<ToolResult<string>> WriteMcpServerAsync(
         [Description("服务器名/配置文件名，不能含路径分隔符或 ..")]
         string name,
@@ -210,21 +222,25 @@ public class McpManageToolGroup
         if (existing != null && !overwrite)
             return ToolResult.Fail<string>($"MCP '{config.Name}' 已存在，需设置 overwrite=true 覆盖。");
 
-        var (root, rootError) = ManageToolSupport.ResolveWorkspaceRoot(
-            workspaceRoot, _defaultWorkspaceRoot, _requireWorkspaceContainment);
-        if (rootError is not null)
-            return ToolResult.Fail<string>(rootError);
+        string? root = null;
+        if (_writer.RequiresWorkspaceRoot)
+        {
+            var (resolvedRoot, rootError) = ManageToolSupport.ResolveWorkspaceRoot(
+                workspaceRoot, _defaultWorkspaceRoot, _requireWorkspaceContainment);
+            if (rootError is not null)
+                return ToolResult.Fail<string>(rootError);
 
-        if (root is null)
-            return ToolResult.Fail<string>("未获取到工作区根目录，无法写入 MCP 配置。请传入 workspaceRoot，或确认宿主已设置工作区。");
+            if (resolvedRoot is null)
+                return ToolResult.Fail<string>("未获取到工作区根目录，无法写入 MCP 配置。请传入 workspaceRoot，或确认宿主已设置工作区。");
 
-        var mcpsDir = Path.Combine(root, ".luban-agent", "mcps");
-        var configFile = Path.Combine(mcpsDir, $"{config.Name}.json");
+            root = resolvedRoot;
+        }
 
         if (confirmWrite)
         {
             // 写操作需确认（Default / AcceptEdits 必确认；Plan 记计划；Bypass 放行）
-            if (await ManageToolSupport.ConfirmOrBlockAsync(_confirmationService, nameof(WriteMcpServerAsync), configFile,
+            if (await ManageToolSupport.ConfirmOrBlockAsync(_confirmationService, WriteToolName,
+                    root is null ? $"mcp:{config.Name}" : Path.Combine(root, ".luban-agent", "mcps", $"{config.Name}.json"),
                     new Dictionary<string, object?>
                     {
                         ["name"] = config.Name,
@@ -240,21 +256,7 @@ public class McpManageToolGroup
             }
         }
 
-        try
-        {
-            Directory.CreateDirectory(mcpsDir);
-            var json = JsonSerializer.Serialize(config, new JsonSerializerOptions { WriteIndented = true });
-            await File.WriteAllTextAsync(configFile, json).ConfigureAwait(false);
-
-            _registry.LoadFromWorkspace(root);
-            _reloadTrigger?.RequestReload();
-
-            return ToolResult.Ok(configFile, $"MCP '{config.Name}' 配置已写入 {configFile}");
-        }
-        catch (Exception ex)
-        {
-            return ToolResult.Fail<string>($"写入 MCP 配置失败: {ex.Message}");
-        }
+        return await _writer.WriteMcpServerAsync(config, overwrite, root).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -263,7 +265,7 @@ public class McpManageToolGroup
     /// <param name="name">MCP 名称。</param>
     /// <param name="workspaceRoot">工作区根目录；省略时使用宿主当前工作区。</param>
     /// <returns>删除结果。</returns>
-    [Description("删除一个工作区级 MCP 服务器配置（<工作区>/.luban-agent/mcps/<name>.json），下一轮对话生效。删除前会请求用户确认；内置 MCP 不可删除。")]
+    [Description("删除一个 MCP 配置（下一轮对话生效）。落点由宿主能力存储决定：桌面端删 .luban-agent/mcps/<name>.json，服务端删能力库条目。删除前会请求用户确认；内置 MCP 不可删除。")]
     public async Task<ToolResult<string>> DeleteMcpServerAsync(
         [Description("要删除的 MCP 服务器名称（对应配置文件名）")]
         string name,
@@ -279,20 +281,26 @@ public class McpManageToolGroup
         if (_registry.IsBuiltin(name))
             return ToolResult.Fail<string>($"MCP '{name}' 为内置，不可删除。");
 
-        var (root, rootError) = ManageToolSupport.ResolveWorkspaceRoot(
-            workspaceRoot, _defaultWorkspaceRoot, _requireWorkspaceContainment);
-        if (rootError is not null)
-            return ToolResult.Fail<string>(rootError);
+        string? root = null;
+        if (_writer.RequiresWorkspaceRoot)
+        {
+            var (resolvedRoot, rootError) = ManageToolSupport.ResolveWorkspaceRoot(
+                workspaceRoot, _defaultWorkspaceRoot, _requireWorkspaceContainment);
+            if (rootError is not null)
+                return ToolResult.Fail<string>(rootError);
 
-        if (root is null)
-            return ToolResult.Fail<string>("未获取到工作区根目录，无法删除 MCP 配置。请传入 workspaceRoot，或确认宿主已设置工作区。");
+            if (resolvedRoot is null)
+                return ToolResult.Fail<string>("未获取到工作区根目录，无法删除 MCP 配置。请传入 workspaceRoot，或确认宿主已设置工作区。");
 
-        var configFile = Path.Combine(root, ".luban-agent", "mcps", $"{name}.json");
-        if (!File.Exists(configFile))
+            root = resolvedRoot;
+        }
+
+        var configFile = root is null ? $"mcp:{name}" : Path.Combine(root, ".luban-agent", "mcps", $"{name}.json");
+        if (root is not null && !File.Exists(configFile))
             return ToolResult.Fail<string>($"MCP '{name}' 配置文件不存在。");
 
         // 删除操作始终需要确认
-        if (await ManageToolSupport.ConfirmOrBlockAsync(_confirmationService, nameof(DeleteMcpServerAsync), configFile,
+        if (await ManageToolSupport.ConfirmOrBlockAsync(_confirmationService, DeleteToolName, configFile,
                 new Dictionary<string, object?>
                 {
                     ["name"] = name
@@ -301,19 +309,7 @@ public class McpManageToolGroup
             return blocked;
         }
 
-        try
-        {
-            await Task.Run(() => File.Delete(configFile));
-
-            _registry.LoadFromWorkspace(root);
-            _reloadTrigger?.RequestReload();
-
-            return ToolResult.Ok(configFile, $"MCP '{name}' 已删除。");
-        }
-        catch (Exception ex)
-        {
-            return ToolResult.Fail<string>($"删除 MCP 失败: {ex.Message}");
-        }
+        return await _writer.DeleteMcpServerAsync(name, root).ConfigureAwait(false);
     }
 
     /// <summary>

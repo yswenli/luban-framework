@@ -12,11 +12,11 @@
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
     <PackageReference Include="MSTest.TestAdapter" Version="4.5.3" />
     <PackageReference Include="MSTest.TestFramework" Version="4.5.3" />
+    <PackageReference Include="SAEA.MVC" Version="27.1.1.1" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\LuBan.Web.Core\LuBan.Web.Core.csproj" />
-    <ProjectReference Include="..\..\..\SAEA\Src\SAEA.MVC\SAEA.MVC.csproj" />
   </ItemGroup>
 
   <ItemGroup>

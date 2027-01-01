@@ -7,7 +7,7 @@
     <GeneratePackageOnBuild>True</GeneratePackageOnBuild>
     <PackageId>$(AssemblyName)</PackageId>
     <Title>$(AssemblyName)</Title>
-    <Version>2026.12.29.2</Version>
+    <Version>2027.1.1.1</Version>
     <Authors>yswenli</Authors>
     <Description>LuBan Framework中服务处理相关，包括常规Service的集成处理和后台任务JobService的处理</Description>
     <Copyright>$(Authors)</Copyright>
@@ -30,6 +30,7 @@
 
   <ItemGroup>
     <PackageReference Include="Cronos" Version="0.13.0" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="11.0.1" />
     <ProjectReference Include="..\LuBan.Common\LuBan.Common.csproj" />
     <ProjectReference Include="..\LuBan.DI\LuBan.DI.csproj" />
     <ProjectReference Include="..\LuBan.Orm\LuBan.Orm.csproj" />

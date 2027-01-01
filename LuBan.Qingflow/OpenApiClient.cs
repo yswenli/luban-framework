@@ -99,6 +99,8 @@ public class OpenApiClient : BaseSingleInstance<OpenApiClient>
     Dictionary<string, string> GetHeaders()
     {
         var token = GetAccessToken();
+        if (string.IsNullOrEmpty(token.Token))
+            throw new Exception("获取轻流AccessToken失败：令牌为空");
         var headers = new Dictionary<string, string>
         {
             { "accessToken", token.Token }

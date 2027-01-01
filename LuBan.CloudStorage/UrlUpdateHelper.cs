@@ -27,12 +27,14 @@
 *描述：用于处理标记了NewUrlAttribute的字段，更新过期的URL为有效的临时URL
 *=================================================
 *修改标记
-*修改时间：2026/1/6
+*修改时间：2026/12/31 11:00:00
 *修改人： yswenli
 *版本号： V1.0.1.0
-*描述：用于处理标记了NewUrlAttribute的字段，更新过期的URL为有效的临时URL
+*描述：Result.Result 先转静态 object 再判空与分支，修复 dynamic 遇到 JsonElement 抛 RuntimeBinderException
 *
 *****************************************************************************/
+
+using System.Text.Json;
 
 namespace LuBan.CloudStorage
 {
@@ -57,8 +59,10 @@ namespace LuBan.CloudStorage
             // 处理集合类型
             if (obj is Result r)
             {
-                if (r.Result == null) return;
-                if (r.Result is IEnumerable list)
+                // Result.Result 是 dynamic，直接参与 == / is 判断会走动态绑定，JsonElement 等类型会抛 RuntimeBinderException
+                object? resultValue = r.Result;
+                if (resultValue == null || resultValue is JsonElement) return;
+                if (resultValue is IEnumerable list && resultValue is not string)
                 {
                     foreach (var item in list)
                     {
@@ -68,7 +72,8 @@ namespace LuBan.CloudStorage
                 }
                 else
                 {
-                    await UpdateUrlsAsync(r.Result);
+                    await UpdateUrlsAsync(resultValue);
+                    return;
                 }
             }
 

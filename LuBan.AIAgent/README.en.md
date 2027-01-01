@@ -282,9 +282,9 @@ Create, use, and manage Skills and MCP servers through natural language conversa
 | Use Skill | `UseSkillAsync` | Load a specific Skill's prompt template, auto-inject into current conversation |
 | Create Skill | `WriteSkillAsync` | Create or overwrite a workspace-level Skill, generating SKILL.md file |
 | Delete Skill | `DeleteSkillAsync` | Delete a workspace-level Skill |
-| Create MCP | `WriteMcpServerAsync` | Create or overwrite a workspace-level MCP server config, generating JSON file |
-| Delete MCP | `DeleteMcpServerAsync` | Delete a workspace-level MCP config |
-| Test MCP | `TestMcpServerAsync` | Test MCP server connection, without persisting the configuration |
+| Create MCP | `WriteMcpServer` | Create or overwrite a workspace-level MCP server config, generating JSON file |
+| Delete MCP | `DeleteMcpServer` | Delete a workspace-level MCP config |
+| Test MCP | `TestMcpServer` | Test MCP server connection, without persisting the configuration |
 | List Connectors | `ListConnectors` | List declared connectors with their provider and available / enabled / undeclared state |
 | Create Connector | `WriteConnectorAsync` | Create or overwrite a workspace-level connector declaration (`.luban-agent/connectors/<name>.json`); the provider must already be registered |
 | Delete Connector | `DeleteConnectorAsync` | Delete a workspace-level connector declaration |
@@ -299,7 +299,7 @@ User: "Create a Skill named code-review-v2, described as code quality review ass
 AI: [calls WriteSkillAsync] Created Skill 'code-review-v2', available in the next conversation turn
 
 User: "Add an MCP server named weather-api, command is node, arguments are weather-server.js"
-AI: [calls WriteMcpServerAsync] Created MCP configuration, connecting...
+AI: [calls WriteMcpServer] Created MCP configuration, connecting...
 
 User: "Enable the myVendor connector at https://api.example.com"
 AI: [calls WriteConnectorAsync] Created the connector declaration; save the credential on the settings page (the config only holds a $credential: reference)

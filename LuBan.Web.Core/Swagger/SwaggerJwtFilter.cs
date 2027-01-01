@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2024/7/26 14:27:51
+*修改时间：2026/12/31 16:00:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：自动添加Authorization到Header里面去
+*版本号： v2026.12.29.2
+*描述：改为实现 SAEA.MVC 原生 IOpenApiOperationFilter
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.Swagger;
@@ -32,43 +32,36 @@ namespace LuBan.Web.Core.Swagger;
 /// <summary>
 /// 自动添加Authorization到Header里面去
 /// </summary>
-public class SwaggerJwtFilter : IOperationFilter
+public class SwaggerJwtFilter : IOpenApiOperationFilter
 {
     /// <summary>
-    /// This adds the "Padlock" icon to the endpoint in swagger
+    /// 为需要鉴权的接口补充 401/403 响应说明
     /// </summary>
-    /// <param name="operation"></param>
-    /// <param name="context"></param>
-    public void Apply(OpenApiOperation operation, OperationFilterContext context)
+    /// <param name="operation">待修改的 OpenAPI 操作</param>
+    /// <param name="context">操作上下文</param>
+    public void Apply(OpenApiOperation operation, OpenApiOperationContext context)
     {
-        var declaringType = context.MethodInfo.DeclaringType;
-        if (declaringType == null) return;
+        var methodInfo = context?.ApiDescription?.ActionMethod;
+        var controllerType = context?.ApiDescription?.ControllerType;
+        if (methodInfo == null || controllerType == null) return;
 
-        var isNotAuth = context.MethodInfo.AttributeHasEffect<AllowAnonymousAttribute, AuthorizeAttribute>();
+        var isNotAuth = methodInfo.AttributeHasEffect<AllowAnonymousAttribute, AuthorizeAttribute>();
         if (!isNotAuth)
         {
-            isNotAuth = declaringType.AttributeHasEffect<AllowAnonymousAttribute, AuthorizeAttribute>();
+            isNotAuth = controllerType.AttributeHasEffect<AllowAnonymousAttribute, AuthorizeAttribute>();
         }
 
         if (isNotAuth) return;
+        if (operation?.Responses == null) return;
 
         //添加默认的jwt示例
-        //operation.Parameters.Add(new OpenApiParameter()
-        //{
-        //    Name = "Authorization",
-        //    In = ParameterLocation.Header,
-        //    Description = "jwt",
-        //    Required = true,
-        //    Schema = new OpenApiSchema
-        //    {
-        //        Type = "string",
-        //        Default = new OpenApiString("Bearer <your-jwt-token>"),
-        //        Title = "Authorization"
-        //    }
-        //});
-
-        operation!.Responses!.Add("401", new OpenApiResponse { Description = "Unauthorized. 当前请求需要在Header中传入jwt" });
-        operation!.Responses!.Add("403", new OpenApiResponse { Description = "Forbidden. 当前请求权限不足" });
-
+        if (!operation.Responses.ContainsKey("401"))
+        {
+            operation.Responses.Add("401", new OpenApiResponse { Description = "Unauthorized. 当前请求需要在Header中传入jwt" });
+        }
+        if (!operation.Responses.ContainsKey("403"))
+        {
+            operation.Responses.Add("403", new OpenApiResponse { Description = "Forbidden. 当前请求权限不足" });
+        }
     }
 }

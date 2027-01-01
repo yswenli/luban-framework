@@ -57,7 +57,7 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LuBan.EventBus", "LuBan.Eve
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LuBan.Logging", "LuBan.Logging\LuBan.Logging.csproj", "{6A32574E-0A06-4E7A-A780-41182A3F5CD3}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LuBan.Web.Core.Tests", "LuBan.Web.Core.Tests\LuBan.Web.Core.Tests.csproj", "{A7F3C2D9-1B64-4E8A-9C55-2D7E6F8A1B30"}
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "LuBan.Web.Core.Tests", "LuBan.Web.Core.Tests\LuBan.Web.Core.Tests.csproj", "{A7F3C2D9-1B64-4E8A-9C55-2D7E6F8A1B30}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution

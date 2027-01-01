@@ -62,6 +62,11 @@ public class McpManageToolPlugin : ILuBanToolPlugin
     /// <summary>
     /// 构建写入、删除、测试三个 MCP 管理工具函数。
     /// </summary>
+    /// <remarks>
+    /// 对外工具名（<c>AIFunction.Name</c>）显式去掉 <c>Async</c> 后缀（<see cref="McpManageToolGroup.WriteToolName"/> 等），
+    /// 与 FileSystem 组「Read/Write/Edit」同一约定：技能、规则文档与模型看到的 schema 一律按无后缀名书写；
+    /// C# 方法名与确认判定仍走方法名（内部实现，不进对外名称）。
+    /// </remarks>
     /// <param name="sp">用于解析注册表与重载触发器的服务提供者。</param>
     /// <param name="toolsOptions">工具组级选项，当前未使用。</param>
     /// <returns>该工具组暴露的 AIFunction 列表。</returns>
@@ -70,6 +75,8 @@ public class McpManageToolPlugin : ILuBanToolPlugin
         var registry = sp.GetRequiredService<MCPRegistry>();
         var reloadTrigger = sp.GetService<IAgentReloadTrigger>();
         var resolver = sp.GetService<IMcpConfigValueResolver>();
+        // 落点由写入器决定：框架默认写文件，宿主可替换为数据库实现
+        var writer = sp.GetService<Capabilities.ICapabilityWriter>();
         // 写/删必须经确认服务（Default/AcceptEdits 弹确认、Plan 记计划、Bypass 放行）；测试连接不确认
         var confirmationService = sp.GetRequiredService<IToolConfirmationService>();
 
@@ -78,13 +85,13 @@ public class McpManageToolPlugin : ILuBanToolPlugin
 
         var toolGroup = new McpManageToolGroup(
             registry, _options, _mcpOptions, reloadTrigger, resolver, confirmationService, workspaceRootProvider,
-            _isolateWorkspaceByUser);
+            _isolateWorkspaceByUser, writer);
 
         return new List<AIFunction>
         {
-            AIFunctionFactoryHelper.Create(toolGroup, nameof(McpManageToolGroup.WriteMcpServerAsync), workspaceRootProvider, fallbackToWorkspaceRootWhenMissing: false),
-            AIFunctionFactoryHelper.Create(toolGroup, nameof(McpManageToolGroup.DeleteMcpServerAsync), workspaceRootProvider, fallbackToWorkspaceRootWhenMissing: false),
-            AIFunctionFactoryHelper.Create(toolGroup, nameof(McpManageToolGroup.TestMcpServerAsync), workspaceRootProvider, fallbackToWorkspaceRootWhenMissing: false),
+            AIFunctionFactoryHelper.Create(toolGroup, nameof(McpManageToolGroup.WriteMcpServerAsync), workspaceRootProvider, name: McpManageToolGroup.WriteToolName, fallbackToWorkspaceRootWhenMissing: false),
+            AIFunctionFactoryHelper.Create(toolGroup, nameof(McpManageToolGroup.DeleteMcpServerAsync), workspaceRootProvider, name: McpManageToolGroup.DeleteToolName, fallbackToWorkspaceRootWhenMissing: false),
+            AIFunctionFactoryHelper.Create(toolGroup, nameof(McpManageToolGroup.TestMcpServerAsync), workspaceRootProvider, name: McpManageToolGroup.TestToolName, fallbackToWorkspaceRootWhenMissing: false),
         };
     }
 

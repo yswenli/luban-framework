@@ -144,9 +144,29 @@ public class LuBanAgentOptions
     public Action<AgentRetryNotice>? OnApiRetry { get; set; }
 
     /// <summary>
+    /// 内置技能的定义来源。默认 <see cref="CapabilitySource.Code"/>（运行期注册表使用代码内置定义）；
+    /// 数据库型宿主设为 <see cref="CapabilitySource.Config"/>，代码内置只作为
+    /// <c>BuiltinSkillCatalog</c> 的定义源供宿主 seed 入表，不进入运行时技能注册表。
+    /// 内置规则带判定逻辑、无法用数据行等价表达，始终由代码内置提供（停用状态可落表）。
+    /// </summary>
+    public CapabilitySource CapabilitySource { get; set; } = CapabilitySource.Code;
+
+    /// <summary>
     /// 循环防护配置（连续重复调用同一工具时注入提醒；总轮次硬上限仍由 <see cref="MaxToolLoopIterations"/> 控制）
     /// </summary>
     public LoopGuardOptions LoopGuard { get; set; } = new();
+}
+
+/// <summary>
+/// 内置能力定义来源。
+/// </summary>
+public enum CapabilitySource
+{
+    /// <summary>代码内置定义直接进入运行时注册表（框架默认）。</summary>
+    Code = 0,
+
+    /// <summary>代码内置技能只作 seed 源，运行时技能全部来自 config 读取器（数据库宿主）。</summary>
+    Config = 1
 }
 
 /// <summary>

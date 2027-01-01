@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2025/4/14 17:40:41
+*修改时间：2026/12/31 10:46:00
 *修改人： yswenli
 *版本号： V1.0.0.0
-*描述：安全较验类
+*描述：空 json 分支改为 new AraData()，适配 AraData 枚举修复后的非 List 类型
 *
 *****************************************************************************/
 namespace LuBan.Common.AntiReplayAttacks;
@@ -79,7 +79,7 @@ public class AraInfo
     {
         if (json.IsNullOrEmpty())
         {
-            var data = AraReplayAttacksUtil.GetSafeComparisonInfo([], out Result _);
+            var data = AraReplayAttacksUtil.GetSafeComparisonInfo(new AraData(), out Result _);
             if (data != null)
             {
                 TimeStamp = data.TimeStamp;

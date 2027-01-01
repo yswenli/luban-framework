@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/12/31 14:00:00
+*修改时间：2026/12/31 16:00:00
 *修改人： yswenli
 *版本号： v2026.12.29.2
-*描述：适配 SaeaContext 迁移到 LuBan.Web.Core.Utils 并移除独立适配层项目引用
+*描述：移除 Swashbuckle 宿主环境适配调用
 *
 *****************************************************************************/
 using LuBan.Web.Core.Utils;
@@ -231,8 +231,6 @@ internal static class ServiceHost
         app.ConfigureServices(services =>
         {
             services.ConfigureServices(app.Configuration, app.ContentRootPath);
-            // Swashbuckle 服务注册期读取 IWebHostEnvironment，用 SAEA HostEnvironment 适配
-            Swagger.SwaggerConfigureService.AddSwaggerHostEnvironment(services, app.Environment);
         });
 
         app.Configure(app.Environment, null);

@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/8/25
+*修改时间：2026/12/31 16:00:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：Swagger 显示 DisplayNameAttribute 特性值
+*版本号： v2026.12.29.2
+*描述：改为实现 SAEA.MVC 原生 IOpenApiOperationFilter
 *
 *****************************************************************************/
 
@@ -33,18 +33,19 @@ namespace LuBan.Web.Core.Swagger;
 /// <summary>
 /// Swagger 显示 DisplayNameAttribute 特性值
 /// </summary>
-public class SwaggerDisplayNameFilter : IOperationFilter
+public class SwaggerDisplayNameFilter : IOpenApiOperationFilter
 {
     /// <summary>
-    /// 将 DisplayNameAttribute 的值应用到 Swagger 操作的 Summary
+    /// 将 DisplayNameAttribute 的值应用到 OpenAPI 操作的 Summary
     /// </summary>
-    /// <param name="operation"></param>
-    /// <param name="context"></param>
-    public void Apply(OpenApiOperation operation, OperationFilterContext context)
+    /// <param name="operation">待修改的 OpenAPI 操作</param>
+    /// <param name="context">操作上下文</param>
+    public void Apply(OpenApiOperation operation, OpenApiOperationContext context)
     {
-        if (context.MethodInfo == null) return;
+        var methodInfo = context?.ApiDescription?.ActionMethod;
+        if (methodInfo == null) return;
 
-        var displayName = context.MethodInfo
+        var displayName = methodInfo
             .GetCustomAttributes(typeof(DisplayNameAttribute), false)
             .FirstOrDefault() as DisplayNameAttribute;
 

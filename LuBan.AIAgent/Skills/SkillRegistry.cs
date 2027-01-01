@@ -324,7 +324,7 @@ public class SkillRegistry
     }
 
     /// <summary>
-    /// 判断是否为硬编码的内置 Skill。
+    /// 判断是否为内置 Skill：代码硬编码，或配置里标记为内置（数据库 <c>Source=builtin</c> 行）。
     /// </summary>
     /// <param name="id">Skill Id。</param>
     /// <returns>内置返回 true，否则 false。</returns>
@@ -333,7 +333,11 @@ public class SkillRegistry
     {
         if (id == null) throw new ArgumentNullException(nameof(id));
         _lock.EnterReadLock();
-        try { return _hardcoded.ContainsKey(id); }
+        try
+        {
+            return _hardcoded.ContainsKey(id)
+                   || (_config.TryGetValue(id, out var skill) && skill.IsBuiltin);
+        }
         finally { _lock.ExitReadLock(); }
     }
 

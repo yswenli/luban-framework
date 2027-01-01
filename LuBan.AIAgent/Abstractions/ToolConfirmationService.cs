@@ -674,9 +674,10 @@ public class ToolConfirmationService : IToolConfirmationService
     /// 内置默认：删除类工具名，任何放行策略下都必须确认。
     /// </summary>
     /// <remarks>
-    /// 命名约定：默认放 <b>C# 方法名</b>（保留 <c>Async</c> 后缀），与各工具组调用
-    /// <see cref="IToolConfirmationService.EvaluateAsync"/> 时传入的 <c>nameof(XxxAsync)</c> 对齐；
-    /// 不是暴露给模型的工具名（M.E.AI 会把尾部 <c>Async</c> 裁掉）。
+    /// 命名约定：登记的名称必须与各工具组调用 <see cref="IToolConfirmationService.EvaluateAsync"/> 时传入的实参完全一致。
+    /// 默认是 <b>C# 方法名</b>（<c>nameof(XxxAsync)</c>，保留 <c>Async</c> 后缀）；显式改过对外名的工具组登记短名
+    /// （如 <see cref="Tools.McpManage.McpManageToolGroup.WriteToolName"/> = <c>WriteMcpServer</c>、FileSystem 的 <c>Read</c>/<c>Write</c> 不在此名单）。
+    /// 两种写法不可混用：按方法名登记却传短名（或反之）名单永不命中。
     /// 例外：本地记忆删除由 <see cref="Tools.LocalMemory.LocalMemoryToolGroup.DeleteToolName"/> 显式传
     /// <c>MemoryDelete</c>——<c>DeleteAsync</c> 与别的工具组重名，按方法名匹配会误伤。
     /// 新增工具组时务必按同一约定传名，否则名单永不命中。
@@ -687,8 +688,8 @@ public class ToolConfirmationService : IToolConfirmationService
         "DeletePageAsync", // wiki 删除工具（WikiToolGroup.DeletePageAsync），删除均需确认
         // Skill 管理写删
         "WriteSkillAsync", "DeleteSkillAsync",
-        // MCP 管理写删
-        "WriteMcpServerAsync", "DeleteMcpServerAsync",
+        // MCP 管理写删（McpManageToolGroup.WriteToolName / DeleteToolName：对外名为去 Async 的短名）
+        "WriteMcpServer", "DeleteMcpServer",
         // 本地记忆删除（LocalMemoryToolGroup.DeleteToolName = MemoryDelete）：写入免确认，但删除属破坏性操作
         "MemoryDelete",
     ];

@@ -67,6 +67,8 @@ public class SkillManageToolPlugin : ILuBanToolPlugin
     {
         var registry = sp.GetRequiredService<SkillRegistry>();
         var reloadTrigger = sp.GetService<IAgentReloadTrigger>();
+        // 落点由写入器决定：框架默认写文件，宿主可替换为数据库实现
+        var writer = sp.GetService<Capabilities.ICapabilityWriter>();
         // 写/删必须经确认服务（Default/AcceptEdits 弹确认、Plan 记计划、Bypass 放行）
         var confirmationService = sp.GetRequiredService<IToolConfirmationService>();
 
@@ -74,7 +76,8 @@ public class SkillManageToolPlugin : ILuBanToolPlugin
         Func<string?> workspaceRootProvider = () => _workspaceContext?.RootPath ?? _workspaceRootFallback;
 
         var toolGroup = new SkillManageToolGroup(
-            registry, _options, reloadTrigger, confirmationService, workspaceRootProvider, _isolateWorkspaceByUser);
+            registry, _options, reloadTrigger, confirmationService, workspaceRootProvider, _isolateWorkspaceByUser,
+            writer);
 
         // 写/删工具不做"缺参即兜底到工作区根"（缺参会由必填参数守卫直接提示），
         // 但相对路径锚定仍生效；workspaceRoot 的兜底由工具内 ManageToolSupport 完成

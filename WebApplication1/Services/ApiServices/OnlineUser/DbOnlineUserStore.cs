@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/7/13 12:05:30
+*修改时间：2026/12/31 11:05:00
 *修改人： yswenli
 *版本号： V1.0.0.0
-*描述：DbOnlineUserStore 类
+*描述：更新分支绕过 SqlSugar 全局更新过滤器，恢复并刷新已软删除的在线会话行
 *
 *****************************************************************************/
 
@@ -83,18 +83,20 @@ public class DbOnlineUserStore : IOnlineUserStore, ISingleton
         }
         else
         {
-            await rep.AsUpdateable()
-                .SetColumns(q => new DbOnlineUser
+            // SqlSugar 开启了 IsAutoUpdateQueryFilter，更新会自动追加 is_delete = 0，
+            // 命中不了已软删除的历史会话行（0 行受影响且不报错），这里直接带条件更新并恢复 is_delete
+            await rep.Context.Ado.ExecuteCommandAsync(
+                "UPDATE db_online_user SET user_name=@UserName, login_time=@LoginTime, last_active_time=@LastActiveTime, ip=@Ip, device=@Device, is_delete=0 WHERE user_id=@UserId AND tenant_id=@TenantId",
+                new
                 {
                     UserName = session.UserName,
                     LoginTime = session.LoginTime,
                     LastActiveTime = now,
                     Ip = session.Ip,
                     Device = session.Device,
-                    IsDelete = false
-                })
-                .Where(q => q.UserId == session.UserId && q.TenantId == session.TenantId)
-                .ExecuteCommandAsync();
+                    session.UserId,
+                    session.TenantId
+                });
         }
     }
 

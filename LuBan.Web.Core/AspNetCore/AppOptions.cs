@@ -21,10 +21,10 @@
 *
 *=====================================================================
 *修改标记
-*修改时间：2026/12/30 17:14:19
+*修改时间：2026/12/31 16:00:00
 *修改人： yswenli
-*版本号： V1.0.0.0
-*描述：移除实时通信相关配置项
+*版本号： v2026.12.29.2
+*描述：新增 SwaggerUiAssetsBaseUrl 配置项，Swagger UI 静态资源改引 CDN
 *
 *****************************************************************************/
 
@@ -54,6 +54,11 @@ public sealed class AppOptions
     /// 停用swagger
     /// </summary>
     public bool DisableSwagger { get; set; } = false;
+
+    /// <summary>
+    /// Swagger UI 静态资源基址（CSS/JS/图标），为空时使用内置的 jsDelivr 默认地址；离线内网可指向自建镜像
+    /// </summary>
+    public string SwaggerUiAssetsBaseUrl { get; set; } = "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.29.5";
 
     /// <summary>
     /// jwt相关配置

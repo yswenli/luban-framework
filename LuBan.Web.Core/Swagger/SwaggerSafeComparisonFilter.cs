@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/12/30 18:30:00
+*修改时间：2026/12/31 16:00:00
 *修改人： yswenli
 *版本号： v2026.12.29.2
-*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
+*描述：改为实现 SAEA.MVC 原生 IOpenApiOperationFilter
 *
 *****************************************************************************/
 
@@ -33,24 +33,24 @@ namespace LuBan.Web.Core.Swagger;
 /// <summary>
 /// swagger中安全较验header值
 /// </summary>
-public class SwaggerSafeComparisonFilter : IOperationFilter
+public class SwaggerSafeComparisonFilter : IOpenApiOperationFilter
 {
     /// <summary>
     /// 校验headers
     /// </summary>
-    /// <param name="operation"></param>
-    /// <param name="context"></param>
-    public void Apply(OpenApiOperation operation, OperationFilterContext context)
+    /// <param name="operation">待修改的 OpenAPI 操作</param>
+    /// <param name="context">操作上下文</param>
+    public void Apply(OpenApiOperation operation, OpenApiOperationContext context)
     {
         var appOptions = HostingOptions.Default.AppOptions;
 
         //禁用了安全参数检查
-        if (appOptions.DisableSafeComparisonFilter)
+        if (appOptions == null || appOptions.DisableSafeComparisonFilter)
         {
             return;
         }
 
-        var metas = context.ApiDescription.ActionDescriptor.EndpointMetadata;
+        var metas = context?.ApiDescription?.EndpointMetadata;
         var isSafeComparison = false;
         var allowUnSafeComparison = false;
         var allowUnSafe = false;
@@ -70,7 +70,6 @@ public class SwaggerSafeComparisonFilter : IOperationFilter
             }
         }
 
-
         if (isSafeComparison && !allowUnSafeComparison && !allowUnSafe)
         {
             if (operation.Parameters == null)
@@ -85,7 +84,7 @@ public class SwaggerSafeComparisonFilter : IOperationFilter
                 Schema = new OpenApiSchema
                 {
                     Type = JsonSchemaType.String,
-                    Default = Common.DateTimeUtil.Now.ToUnixTimeStamp(false).ToString()
+                    Default = JsonValue.Create(Common.DateTimeUtil.Now.ToUnixTimeStamp(false).ToString())
                 }
             });
             operation.Parameters.Add(new OpenApiParameter
@@ -97,7 +96,7 @@ public class SwaggerSafeComparisonFilter : IOperationFilter
                 Schema = new OpenApiSchema
                 {
                     Type = JsonSchemaType.String,
-                    Default = GuidUtil.New
+                    Default = JsonValue.Create(GuidUtil.New)
                 }
             });
             operation.Parameters.Add(new OpenApiParameter
@@ -109,7 +108,7 @@ public class SwaggerSafeComparisonFilter : IOperationFilter
                 Schema = new OpenApiSchema
                 {
                     Type = JsonSchemaType.String,
-                    Default = "yswenli".GetMD5Str()
+                    Default = JsonValue.Create("yswenli".GetMD5Str())
                 }
             });
         }

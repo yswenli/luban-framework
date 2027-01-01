@@ -21,10 +21,10 @@
 *
 *=====================================================================
 *修改标记
-*修改时间：2026/12/30 18:50:00
+*修改时间：2026/12/31 10:30:00
 *修改人： yswenli
 *版本号： v2026.12.29.2
-*描述：异常过滤前解包 AggregateException/TargetInvocationException，恢复 FriendlyException 与错误请求分类
+*描述：未分类异常返回 500 前记录错误日志（请求方法与路径、异常堆栈）
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.Attributes;
@@ -182,6 +182,12 @@ public class ApiLogAttribute : BaseFilterAttribute, IAsyncActionFilter, IAsyncEx
         }
         else
         {
+            // 未分类异常统一回 500，必须先落错误日志，否则堆栈丢失无法定位
+            var path = context.HttpContext != null ? SaeaContext.GetRequestPath(context.HttpContext) : string.Empty;
+            if (exception != null)
+            {
+                Logger.Error($"接口未处理异常：{context.HttpContext?.Request?.Method} {path}", exception);
+            }
             var result = SerializeUtil.Serialize(new Fail("Server API error, please contact administrator support to resolve this issue.", 500));
             context.Result = new ContentResult(result, HttpStatusCode.InternalServerError)
             {

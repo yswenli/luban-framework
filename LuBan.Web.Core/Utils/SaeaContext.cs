@@ -27,8 +27,6 @@
 *描述：从独立适配层迁移到 LuBan.Web.Core.Utils
 *
 *****************************************************************************/
-using System.Globalization;
-
 namespace LuBan.Web.Core.Utils;
 
 /// <summary>
@@ -36,8 +34,6 @@ namespace LuBan.Web.Core.Utils;
 /// </summary>
 public static class SaeaContext
 {
-    private const string SetCookieHeader = "Set-Cookie";
-
     /// <summary>
     /// 当前请求的 SAEA.Mvc 上下文；请求外或非 MVC 上下文返回 null
     /// </summary>
@@ -142,47 +138,28 @@ public static class SaeaContext
     /// <param name="secure">是否仅 HTTPS 发送</param>
     /// <param name="sameSite">SameSite 属性值，如 Lax/Strict/None</param>
     /// <remarks>
-    /// SAEA.Http 响应报头集合每个键只能对应一个字符串值，这里把多条 Set-Cookie 以
-    /// CRLF + "Set-Cookie: " 拼进同一个键值，由底层按原文逐行写出。
+    /// SAEA.Http 响应报头字典每个键只能对应一个字符串值，且报头值含 CR/LF 会被拒绝；
+    /// 这里写入 Response.Cookies 集合，由底层为每个 Cookie 单独写出一条 Set-Cookie 报头。
+    /// 同名 Cookie 后写覆盖先写。
     /// </remarks>
     public static void AppendCookie(this HttpContext context, string name, string value, DateTimeOffset? expires = null, string path = "/", bool httpOnly = false, bool secure = false, string? sameSite = null)
     {
         if (context == null) throw new ArgumentNullException(nameof(context));
         if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("Cookie 名不能为空", nameof(name));
 
-        var builder = new StringBuilder();
-        builder.Append(SanitizeHeaderToken(name));
-        builder.Append('=');
-        builder.Append(SanitizeHeaderToken(value));
-
-        if (expires.HasValue)
+        var cookieName = SanitizeHeaderToken(name);
+        var cookie = new SAEA.Http.HttpCookie(cookieName, SanitizeHeaderToken(value))
         {
-            builder.Append("; Expires=");
-            builder.Append(expires.Value.ToUniversalTime().ToString("R", CultureInfo.InvariantCulture));
-        }
+            Path = string.IsNullOrEmpty(path) ? "/" : SanitizeHeaderToken(path),
+            HttpOnly = httpOnly,
+            Secure = secure
+        };
 
-        if (!string.IsNullOrEmpty(path))
-        {
-            builder.Append("; Path=");
-            builder.Append(SanitizeHeaderToken(path));
-        }
+        if (expires.HasValue) cookie.Expires = expires.Value.UtcDateTime;
 
-        if (httpOnly) builder.Append("; HttpOnly");
-        if (secure) builder.Append("; Secure");
+        if (!string.IsNullOrWhiteSpace(sameSite)) cookie.SameSite = SanitizeHeaderToken(sameSite);
 
-        if (!string.IsNullOrWhiteSpace(sameSite))
-        {
-            builder.Append("; SameSite=");
-            builder.Append(SanitizeHeaderToken(sameSite));
-        }
-
-        var cookieLine = builder.ToString();
-        var headers = context.Response.Headers;
-
-        if (headers.TryGetValue(SetCookieHeader, out var existing) && !string.IsNullOrEmpty(existing))
-            headers[SetCookieHeader] = existing + "\r\nSet-Cookie: " + cookieLine;
-        else
-            headers[SetCookieHeader] = cookieLine;
+        context.Response.Cookies[cookieName] = cookie;
     }
 
     /// <summary>
@@ -446,10 +423,15 @@ public static class SaeaContext
     /// </summary>
     /// <param name="value">待清理文本</param>
     /// <returns>去除 CR/LF 后的文本</returns>
+    /// <summary>
+    /// 清理 Cookie 字段中的换行与空字符，避免触发底层报头校验异常
+    /// </summary>
+    /// <param name="value">原始值</param>
+    /// <returns>去除 CR、LF、NUL 后的值</returns>
     private static string SanitizeHeaderToken(string? value)
     {
         if (string.IsNullOrEmpty(value)) return string.Empty;
 
-        return value.Replace("\r", string.Empty).Replace("\n", string.Empty);
+        return value.Replace("\r", string.Empty).Replace("\n", string.Empty).Replace("\0", string.Empty);
     }
 }

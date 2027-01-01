@@ -363,7 +363,7 @@ public class QingflowClientUnitTest
               ],
                 QueTitleOfTable = "实际盘库数量"
             };
-            var result = openApiClient.GetModelListForTabletAsync<ActualInventoryItem>(input, (q) => q.QueTitle == "盘点日期" && q.Values != null && q.Values.Any(v => v.Value.IsNotNullOrEmpty())).GetAwaiter().GetResult();
+            var result = openApiClient.GetModelListForTabletAsync<ActualInventoryItem>(input, (q) => q.QueTitle == "盘点日期" && q.Values != null && q.Values.Any(v => StringUtil.IsNotNullOrEmpty(v.Value))).GetAwaiter().GetResult();
 
             Assert.IsNotNull(result);
         }
@@ -411,7 +411,7 @@ public class QingflowClientUnitTest
             };
 
             //获取表格数据
-            var result = openApiClient.GetModelListWithTableDataAsync<ActualInventory, ActualInventoryItem>(input, (q) => q.QueTitle == "盘点日期" && q.Values != null && q.Values.Any(v => v.Value.IsNotNullOrEmpty())).GetAwaiter().GetResult();
+            var result = openApiClient.GetModelListWithTableDataAsync<ActualInventory, ActualInventoryItem>(input, (q) => q.QueTitle == "盘点日期" && q.Values != null && q.Values.Any(v => StringUtil.IsNotNullOrEmpty(v.Value))).GetAwaiter().GetResult();
 
             Assert.IsNotNull(result);
         }
@@ -504,7 +504,7 @@ public class BusQPatient : IAppData
     /// <returns></returns>
     public static string GetPatientEName(string patientName)
     {
-        if (patientName.IsNullOrEmpty())
+        if (StringUtil.IsNullOrEmpty(patientName))
         {
             return patientName;
         }

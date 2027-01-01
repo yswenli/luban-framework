@@ -80,6 +80,12 @@ public interface ISkill
     string? SourceDirectory => null;
 
     /// <summary>
+    /// 是否内置 Skill。代码硬编码与数据库内置行（<c>Source=builtin</c>）都为 true；
+    /// 工作区文件与用户自建为 false。默认 false，具体实现可按来源覆盖。
+    /// </summary>
+    bool IsBuiltin => false;
+
+    /// <summary>
     /// 执行 Skill
     /// </summary>
     /// <param name="context">Skill 执行上下文</param>

@@ -7,7 +7,7 @@
     <GeneratePackageOnBuild>True</GeneratePackageOnBuild>
     <PackageId>$(AssemblyName)</PackageId>
     <Title>$(AssemblyName)</Title>
-    <Version>2026.12.29.2</Version>
+    <Version>2027.1.1.1</Version>
     <Authors>yswenli</Authors>
     <Description>LuBan Framework中审批流开发套件</Description>
     <Copyright>$(Authors)</Copyright>
@@ -36,6 +36,7 @@
       <Pack>True</Pack>
       <PackagePath>\</PackagePath>
     </None>
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="11.0.1" />
     <ProjectReference Include="..\LuBan.Common\LuBan.Common.csproj" />
     <ProjectReference Include="..\LuBan.DI\LuBan.DI.csproj" />
     <ProjectReference Include="..\LuBan.EventBus\LuBan.EventBus.csproj" />

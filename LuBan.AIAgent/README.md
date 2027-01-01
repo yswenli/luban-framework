@@ -280,9 +280,9 @@ category: custom
 | 使用 Skill | `UseSkillAsync` | 加载指定 Skill 的提示词模板，自动注入到当前对话 |
 | 创建 Skill | `WriteSkillAsync` | 创建或覆盖工作区级 Skill，生成 SKILL.md 文件 |
 | 删除 Skill | `DeleteSkillAsync` | 删除工作区级 Skill |
-| 创建 MCP | `WriteMcpServerAsync` | 创建或覆盖工作区级 MCP 服务器配置，生成 JSON 配置文件 |
-| 删除 MCP | `DeleteMcpServerAsync` | 删除工作区级 MCP 配置 |
-| 测试 MCP | `TestMcpServerAsync` | 测试 MCP 服务器连接，不持久化配置 |
+| 创建 MCP | `WriteMcpServer` | 创建或覆盖工作区级 MCP 服务器配置，生成 JSON 配置文件 |
+| 删除 MCP | `DeleteMcpServer` | 删除工作区级 MCP 配置 |
+| 测试 MCP | `TestMcpServer` | 测试 MCP 服务器连接，不持久化配置 |
 | 列出连接器 | `ListConnectors` | 列出已声明连接器的提供方与「可用 / 启用 / 未声明」状态 |
 | 创建连接器 | `WriteConnectorAsync` | 创建或覆盖工作区级连接器声明（`.luban-agent/connectors/<name>.json`）；提供方必须已注册 |
 | 删除连接器 | `DeleteConnectorAsync` | 删除工作区级连接器声明 |
@@ -297,7 +297,7 @@ AI: [调用 ListSkillsAsync] 当前有 10 个内置 Skill...
 AI: [调用 WriteSkillAsync] 已创建 Skill 'code-review-v2'，下一轮对话即可使用
 
 用户: "添加一个 MCP 服务器，名称是 weather-api，命令是 node，参数是 weather-server.js"
-AI: [调用 WriteMcpServerAsync] 已创建 MCP 配置，正在连接...
+AI: [调用 WriteMcpServer] 已创建 MCP 配置，正在连接...
 
 用户: "启用 myVendor 连接器，接口地址 https://api.example.com"
 AI: [调用 WriteConnectorAsync] 已创建连接器声明，凭据请到设置页保存（配置里只写 $credential: 引用）

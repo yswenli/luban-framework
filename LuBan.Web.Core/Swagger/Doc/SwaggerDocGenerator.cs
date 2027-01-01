@@ -21,10 +21,10 @@
 *
 *=====================================================================
 *修改标记
-*修改时间：2022/6/21 11:21:43
-*修改人： walle.wen
-*版本号： V1.0.0.0
-*描述：Swagger 文档生成器
+*修改时间：2026/12/31 16:00:00
+*修改人： yswenli
+*版本号： v2026.12.29.2
+*描述：改为调用 SAEA.MVC 原生 OpenAPI 生成器，移除 SwaggerGenerator 依赖
 *
 *****************************************************************************/
 
@@ -37,10 +37,6 @@ namespace LuBan.Web.Core.Swagger.Doc;
 /// </summary>
 public class SwaggerDocGenerator : ISwaggerDocGenerator
 {
-    /// <summary>
-    /// SwaggerGenerator
-    /// </summary>
-    private readonly SwaggerGenerator _generator;
     /// <summary>
     /// Schemas
     /// </summary>
@@ -66,10 +62,8 @@ public class SwaggerDocGenerator : ISwaggerDocGenerator
     /// <summary>
     /// SwaggerDocGenerator
     /// </summary>
-    /// <param name="swagger"></param>
-    public SwaggerDocGenerator(SwaggerGenerator swagger)
+    public SwaggerDocGenerator()
     {
-        _generator = swagger;
     }
     /// <summary>
     /// 生成MarkDown
@@ -86,7 +80,7 @@ public class SwaggerDocGenerator : ISwaggerDocGenerator
             return cachedDoc;
         }
         
-        var document = _generator.GetSwagger(name);
+        var document = SwaggerConfigureService.GenerateDocument(name);
         if (document == null)
             throw new Exception("document is null !");
         Schemas = document.Components.Schemas;
@@ -609,7 +603,7 @@ public class SwaggerDocGenerator : ISwaggerDocGenerator
         }
         
         // 获取swagger文档
-        var document = _generator.GetSwagger(name);
+        var document = SwaggerConfigureService.GenerateDocument(name);
         if (document == null)
             throw new Exception("document is null !");
         var sb = new System.Text.StringBuilder();

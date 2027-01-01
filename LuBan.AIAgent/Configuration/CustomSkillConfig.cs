@@ -60,6 +60,24 @@ public class CustomSkillConfig
     public string PromptTemplate { get; set; } = "";
 
     /// <summary>
+    /// SKILL.md 正文（不含 frontmatter）。数据库型技能用它承载正文；
+    /// 非空时优先于 <see cref="PromptTemplate"/>，配置文件型技能可留空。
+    /// </summary>
+    public string? Content { get; set; }
+
+    /// <summary>
+    /// 技能源目录绝对路径。数据库型技能由宿主物化到本地缓存后填入，
+    /// 供 UseSkill 告知模型技能目录（scripts / references 可被读取）；null 表示无物理目录。
+    /// </summary>
+    public string? SourceDirectory { get; set; }
+
+    /// <summary>
+    /// 是否内置技能。数据库宿主把 <c>Source=builtin</c> 行标为 true，
+    /// 使工具组（删改、@ 列表）与代码内置保持同一判定口径。
+    /// </summary>
+    public bool IsBuiltin { get; set; }
+
+    /// <summary>
     /// 示例列表
     /// </summary>
     public List<string> Examples { get; set; } = new();

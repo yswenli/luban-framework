@@ -21,10 +21,10 @@
 *
 *=====================================================================
 *修改标记
-*修改时间：2022/6/21 11:20:36
-*修改人： walle.wen
-*版本号： V1.0.0.0
-*描述：SwaggerDocGeneratorExtension服务
+*修改时间：2026/12/31 16:00:00
+*修改人： yswenli
+*版本号： v2026.12.29.2
+*描述：移除 SwaggerGenerator 服务注册
 *
 *****************************************************************************/
 namespace LuBan.Web.Core.Swagger.Doc;
@@ -41,7 +41,6 @@ public static class SwaggerDocGeneratorExtension
     /// <returns></returns>
     public static IServiceCollection AddSwaggerMarkdownDoc(this IServiceCollection services)
     {
-        services.AddScoped<SwaggerGenerator>();
         services.AddScoped<ISwaggerDocGenerator, SwaggerDocGenerator>();
         return services;
     }

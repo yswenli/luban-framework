@@ -53,6 +53,11 @@ public abstract class SkillBase : ISkill
     public virtual IEnumerable<string> Examples => Array.Empty<string>();
 
     /// <summary>
+    /// 是否内置 Skill（代码硬编码或数据库内置行）。默认 false。
+    /// </summary>
+    public virtual bool IsBuiltin => false;
+
+    /// <summary>
     /// Skill 自动激活触发关键词。内置 Skill 可覆盖此属性以支持自动激活。
     /// </summary>
     public virtual IEnumerable<string> TriggerKeywords => Array.Empty<string>();

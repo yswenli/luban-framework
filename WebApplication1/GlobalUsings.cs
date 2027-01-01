@@ -21,10 +21,10 @@
 *
 *=================================================
 *修改标记
-*修改时间：2026/12/30 18:30:00
+*修改时间：2026/12/31 10:55:00
 *修改人： yswenli
 *版本号： net10.0
-*描述：迁移到 SAEA.Mvc 宿主、过滤器、结果与认证适配
+*描述：去掉 Web SDK 后补齐 Microsoft.Extensions.* 隐式 using
 *
 *****************************************************************************/
 
@@ -53,6 +53,11 @@ global using LuBan.Web.Core.OnlineUser;
 global using LuBan.Web.Core.Utils;
 
 global using Mapster;
+
+global using Microsoft.Extensions.Configuration;
+global using Microsoft.Extensions.DependencyInjection;
+global using Microsoft.Extensions.Hosting;
+global using Microsoft.Extensions.Logging;
 
 global using SAEA.MVC.Attributes;
 global using SAEA.MVC.Controllers;

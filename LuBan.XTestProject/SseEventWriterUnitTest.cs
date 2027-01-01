@@ -33,41 +33,103 @@ using System.Text;
 using LuBan.AIAgent.Protocol;
 using LuBan.Web.Core.AspNetCore;
 
-using Microsoft.AspNetCore.Http;
+using SAEA.Http;
+using SAEA.Http.Base;
+using SAEA.Http.Model;
 
 namespace LuBan.XTestProject;
 
 [TestClass]
 public class SseEventWriterUnitTest
 {
-    private static (SseEventWriter Writer, DefaultHttpContext Context, MemoryStream Body) Build()
+    /// <summary>
+    /// 单测作用域：承载独立 SAEA 宿主上下文、响应体流与临时站点目录，结束时恢复当前上下文并清理。
+    /// </summary>
+    private sealed class Scope : IDisposable
     {
-        var context = new DefaultHttpContext();
+        private readonly string _rootDirectory;
+        private readonly IHttpContext? _previous;
+        private bool _disposed;
+
+        public Scope(SseEventWriter writer, SAEA.MVC.Hosting.HttpContext context, MemoryStream body, string rootDirectory, IHttpContext? previous)
+        {
+            Writer = writer;
+            Context = context;
+            Body = body;
+            _rootDirectory = rootDirectory;
+            _previous = previous;
+        }
+
+        public SseEventWriter Writer { get; }
+
+        public SAEA.MVC.Hosting.HttpContext Context { get; }
+
+        public MemoryStream Body { get; }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+
+            HttpContextBase.ClearCurrentContext();
+            if (_previous != null) HttpContextBase.SetCurrentContext(_previous);
+
+            Context.Dispose();
+            Body.Dispose();
+
+            try
+            {
+                if (Directory.Exists(_rootDirectory)) Directory.Delete(_rootDirectory, true);
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+    }
+
+    /// <summary>
+    /// 创建未启动监听的 SAEA 上下文并绑定为当前请求上下文，响应体写入内存流。
+    /// </summary>
+    /// <returns>测试作用域，使用完由调用方释放</returns>
+    private static Scope Build()
+    {
+        var rootName = "luban-sse-" + Guid.NewGuid().ToString("N");
+        var rootDirectory = SAEA.Common.IO.PathHelper.GetCurrentPath(rootName);
+
+        var host = new WebHost(typeof(SAEA.MVC.Hosting.HttpContext), rootName, 0);
+        var context = new SAEA.MVC.Hosting.HttpContext(host);
         var body = new MemoryStream();
-        context.Response.Body = body;
-        return (new SseEventWriter(context.Response, AgentEventProtocol.PayloadJsonOptions), context, body);
+        context.ResponseBody = body;
+
+        var previous = HttpContextBase.Current;
+        HttpContextBase.SetCurrentContext(context);
+
+        return new Scope(new SseEventWriter(context.Response, AgentEventProtocol.PayloadJsonOptions), context, body, rootDirectory, previous);
     }
 
     [TestMethod]
     public async Task StartAsync_SetsHeaders()
     {
-        var (writer, context, _) = Build();
+        using var scope = Build();
 
-        await writer.StartAsync(CancellationToken.None);
+        await scope.Writer.StartAsync(CancellationToken.None);
 
-        StringAssert.StartsWith(context.Response.ContentType!, "text/event-stream");
-        Assert.AreEqual("no-cache", context.Response.Headers.CacheControl.ToString());
+        StringAssert.StartsWith(scope.Context.Response.ContentType, "text/event-stream");
+        Assert.AreEqual("no-cache", scope.Context.Response.Headers["Cache-Control"]);
     }
 
     [TestMethod]
     public async Task WriteEventAsync_WritesNameAndCamelCaseSingleLineJson()
     {
-        var (writer, _, body) = Build();
-        await writer.StartAsync(CancellationToken.None);
+        using var scope = Build();
+        await scope.Writer.StartAsync(CancellationToken.None);
 
-        await writer.WriteEventAsync("text.delta", new { delta = "你好", llmRound = 1 }, CancellationToken.None);
+        await scope.Writer.WriteEventAsync("text.delta", new { delta = "你好", llmRound = 1 }, CancellationToken.None);
 
-        var text = Encoding.UTF8.GetString(body.ToArray());
+        var text = Encoding.UTF8.GetString(scope.Body.ToArray());
         StringAssert.Contains(text, "event: text.delta\n");
         StringAssert.Contains(text, "\"delta\":\"你好\"");
         StringAssert.Contains(text, "\"llmRound\":1");
@@ -78,18 +140,18 @@ public class SseEventWriterUnitTest
     [TestMethod]
     public async Task WriteCommentAsync_WritesSseComment()
     {
-        var (writer, _, body) = Build();
-        await writer.StartAsync(CancellationToken.None);
+        using var scope = Build();
+        await scope.Writer.StartAsync(CancellationToken.None);
 
-        await writer.WriteCommentAsync("ping", CancellationToken.None);
+        await scope.Writer.WriteCommentAsync("ping", CancellationToken.None);
 
-        StringAssert.Contains(Encoding.UTF8.GetString(body.ToArray()), ": ping");
+        StringAssert.Contains(Encoding.UTF8.GetString(scope.Body.ToArray()), ": ping");
     }
 
     [TestMethod]
     public async Task Pump_WritesHeartbeatWhileWaitingForNextFrame()
     {
-        var (writer, _, body) = Build();
+        using var scope = Build();
         var gate = new TaskCompletionSource();
 
         async IAsyncEnumerable<AgentEventFrame> Frames(
@@ -101,10 +163,10 @@ public class SseEventWriterUnitTest
         }
 
         var pump = SseEventPump.PumpAsync(
-            Frames(), writer, TimeSpan.FromMilliseconds(50), CancellationToken.None);
+            Frames(), scope.Writer, TimeSpan.FromMilliseconds(50), CancellationToken.None);
 
         await Task.Delay(300);
-        var partial = Encoding.UTF8.GetString(body.ToArray());
+        var partial = Encoding.UTF8.GetString(scope.Body.ToArray());
         StringAssert.Contains(partial, "event: session");
         StringAssert.Contains(partial, ": ping");
         Assert.IsFalse(partial.Contains("event: done"));
@@ -112,14 +174,14 @@ public class SseEventWriterUnitTest
         gate.SetResult();
         await pump;
 
-        var final = Encoding.UTF8.GetString(body.ToArray());
+        var final = Encoding.UTF8.GetString(scope.Body.ToArray());
         StringAssert.Contains(final, "event: done");
     }
 
     [TestMethod]
     public async Task Pump_DoesNotLoseFrames_WhenFramesArriveFasterThanHeartbeat()
     {
-        var (writer, _, body) = Build();
+        using var scope = Build();
 
         async IAsyncEnumerable<AgentEventFrame> Frames(
             [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
@@ -129,9 +191,9 @@ public class SseEventWriterUnitTest
             await Task.Yield();
         }
 
-        await SseEventPump.PumpAsync(Frames(), writer, TimeSpan.FromSeconds(30), CancellationToken.None);
+        await SseEventPump.PumpAsync(Frames(), scope.Writer, TimeSpan.FromSeconds(30), CancellationToken.None);
 
-        var text = Encoding.UTF8.GetString(body.ToArray());
+        var text = Encoding.UTF8.GetString(scope.Body.ToArray());
         Assert.AreEqual(5, CountOccurrences(text, "event: text.delta"));
     }
 
