@@ -136,14 +136,15 @@ public class SubAgentUsageChatClientUnitTest
         await WaitForRecordsAsync(recorder, 2);
 
         Assert.AreEqual(2, recorder.Records.Count, "每次模型调用结束都应上报台账");
-        var first = recorder.Records[0];
+        Assert.AreEqual(metrics.TurnStartedAt, recorder.Records[0].TurnStartedAt, "回合归属键必须取自采集器 BeginTurn 值");
+        Assert.AreEqual("独立审查", recorder.Records[0].Name);
+        // 台账写入走 fire-and-forget，到达顺序不确定：按请求次数取快照断言累计增长
+        var byRequests = recorder.Records.ToDictionary(r => r.RequestCount);
+        var first = byRequests[1];
         Assert.AreEqual("call-1", first.CallId);
-        Assert.AreEqual("独立审查", first.Name);
-        Assert.AreEqual(metrics.TurnStartedAt, first.TurnStartedAt, "回合归属键必须取自采集器 BeginTurn 值");
-        Assert.AreEqual(1, first.RequestCount);
         Assert.AreEqual(440, first.TotalTokens);
-        Assert.AreEqual(2, recorder.Records[1].RequestCount, "台账快照是累计值");
-        Assert.AreEqual(990, recorder.Records[1].TotalTokens);
+        var second = byRequests[2];
+        Assert.AreEqual(990, second.TotalTokens);
         // 回合采集器行为不变（同一客户端实例按 runKey 合并为一条累计行）：台账与采集器并行记账
         Assert.AreEqual(1, metrics.SubAgentUsages.Count);
         Assert.AreEqual(990, metrics.SubAgentUsages[0].TotalTokens);
@@ -181,14 +182,20 @@ public class SubAgentUsageChatClientUnitTest
         }
     }
 
-    /// <summary>台账假件：记录每次上报的快照。</summary>
+    /// <summary>台账假件：记录每次上报的快照（上报走 fire-and-forget，并发到达需加锁）。</summary>
     private sealed class RecordingLedger : ISubAgentUsageRecorder
     {
+        private readonly object _lock = new();
+
         public List<SubAgentUsageRecord> Records { get; } = [];
 
         public System.Threading.Tasks.Task RecordAsync(SubAgentUsageRecord record)
         {
-            Records.Add(record);
+            lock (_lock)
+            {
+                Records.Add(record);
+            }
+
             return System.Threading.Tasks.Task.CompletedTask;
         }
     }

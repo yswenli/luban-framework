@@ -359,8 +359,9 @@ public class SessionChatHistoryProvider : ChatHistoryProvider
     /// <param name="metrics">回合级用量采集器。</param>
     /// <returns>合并后的明细；两边都无内容时为空集合。</returns>
     /// <remarks>
-    /// 台账逐次上报独立落库，是崩溃/收口强杀后仍可查的权威来源；回合采集器是同步累加的
-    /// 内存视图。按调用标识并集合并、台账条目覆盖同键内存条目（台账可能含更晚落库的一笔）。
+    /// 台账逐次上报独立落库，是崩溃/收口强杀后仍可查的权威来源；回合采集器在每次上报时
+    /// 同步累加，台账写入异步可能滞后一笔——同一回合内内存视图恒不旧于台账，
+    /// 故按调用标识并集合并、同键冲突以内存为准，台账只补内存缺失的条目。
     /// </remarks>
     private async Task<IReadOnlyList<SubAgentUsageDetails>> MergeSubAgentUsagesFromLedgerAsync(
         string sessionId, Hosting.TurnMetrics metrics)
@@ -384,7 +385,11 @@ public class SessionChatHistoryProvider : ChatHistoryProvider
             foreach (var row in ledgerRows)
             {
                 if (string.IsNullOrEmpty(row.CallId)) continue;
-                byCallId[row.CallId] = row;
+                // 内存为准：台账只补缺（台账写入异步滞后，覆盖同键会把最新累计替换成旧值）
+                if (!byCallId.ContainsKey(row.CallId))
+                {
+                    byCallId[row.CallId] = row;
+                }
             }
 
             merged.AddRange(byCallId.Values);
