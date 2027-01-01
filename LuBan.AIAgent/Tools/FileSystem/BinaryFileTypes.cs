@@ -68,6 +68,15 @@ internal static class BinaryFileTypes
                 + "请改用 ReadSpreadsheet（支持 .xlsx / .csv / .tsv）；旧版 .xls 请先另存为 .xlsx 或 .csv。";
         }
 
+        // 图片不能按文本读，但用户常把截图作为附件随消息发来：直接提示去用消息里的图，
+        // 避免模型反复尝试 Read 或在回合里猜测截图内容。
+        if (LuBan.Common.IO.MediaTypeUtil.IsImage(path))
+        {
+            return $"{path} 是图片文件（{extension}），不能按文本读取。"
+                + "附件图已随消息以多模态提供，请直接依据图片作答，不要再次读取该文件；"
+                + "若消息中没有附上图片，请让用户把截图作为附件发送，或改问你需要的具体信息。";
+        }
+
         return $"{path} 是二进制文件（{(string.IsNullOrEmpty(extension) ? "无扩展名/未知格式" : extension)}），不能按文本读取。"
             + "请说明需要从中提取什么信息，改用对应的解析工具或脚本处理。";
     }

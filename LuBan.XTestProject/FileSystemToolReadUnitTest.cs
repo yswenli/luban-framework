@@ -139,6 +139,21 @@ public class FileSystemToolReadUnitTest
     }
 
     [TestMethod]
+    public async Task ReadFileAsync_PngFile_HintsMultimodalAttachment()
+    {
+        // 截图常作为附件随消息发来，模型却可能再去 Read 文件路径：提示必须引导直接依据附件图片作答。
+        var path = Path.Combine(_root, "screenshot.png");
+        File.WriteAllBytes(path, [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+
+        var result = await _group.ReadFileAsync(path);
+
+        Assert.IsFalse(result.IsSuccess);
+        StringAssert.Contains(result.Message, "图片文件");
+        StringAssert.Contains(result.Message, "附件图已随消息以多模态提供");
+        StringAssert.Contains(result.Message, "依据图片作答");
+    }
+
+    [TestMethod]
     public async Task ReadFileAsync_GbkFile_DecodesChineseAndKeepsEncodingOnEdit()
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);

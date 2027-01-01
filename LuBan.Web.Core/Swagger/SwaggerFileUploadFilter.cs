@@ -87,7 +87,7 @@ public class SwaggerFileUploadFilter : IOpenApiOperationFilter
             }
         };
 
-        return new OpenApiRequestBody { Content = content };
+        return new OpenApiRequestBody { Content = (IDictionary<string, IOpenApiMediaType>)content };
     }
 }
 
