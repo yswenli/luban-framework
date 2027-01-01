@@ -33,6 +33,7 @@ internal static class BinaryFileTypes
     internal static readonly HashSet<string> Extensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".dll", ".exe", ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".tif", ".tiff",
+        ".webp", ".heic", ".heif",
         ".zip", ".rar", ".7z", ".tar", ".gz", ".bz2",
         ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
         ".woff", ".woff2", ".ttf", ".eot", ".otf",

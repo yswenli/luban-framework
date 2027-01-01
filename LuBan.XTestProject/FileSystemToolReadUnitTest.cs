@@ -154,6 +154,20 @@ public class FileSystemToolReadUnitTest
     }
 
     [TestMethod]
+    public async Task ReadFileAsync_WebpFile_RefusedAsImageInsteadOfGarbledText()
+    {
+        // .webp/.heic/.heif 属于图片扩展名：必须在二进制名单里按图片提示拒绝，不能按文本读出乱码。
+        var path = Path.Combine(_root, "photo.webp");
+        File.WriteAllBytes(path, [0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50]);
+
+        var result = await _group.ReadFileAsync(path);
+
+        Assert.IsFalse(result.IsSuccess);
+        StringAssert.Contains(result.Message, "图片文件");
+        StringAssert.Contains(result.Message, "附件图已随消息以多模态提供");
+    }
+
+    [TestMethod]
     public async Task ReadFileAsync_GbkFile_DecodesChineseAndKeepsEncodingOnEdit()
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
