@@ -50,22 +50,29 @@ public class TaskToolGroup
     private readonly ToolPluginRegistry _registry;
     private readonly TaskToolOptions _options;
     private readonly string? _workspaceRoot;
+    private readonly ISubAgentDispatchGate? _dispatchGate;
 
     /// <summary>创建任务子智能体工具组。</summary>
     /// <param name="runner">子智能体执行器。</param>
     /// <param name="registry">工具插件注册表（用于解析子智能体可用工具组）。</param>
     /// <param name="options">任务工具配置。</param>
     /// <param name="workspaceRoot">当前工作区根（注入子智能体路径上下文）；为空时取进程当前目录。</param>
+    /// <param name="dispatchGate">
+    /// 派发闸门；单回合收口软停窗口内拒绝新的派发（在途子智能体仍享受宽限期）。
+    /// 为 null 时不设闸，保持旧行为。
+    /// </param>
     public TaskToolGroup(
         ISubAgentTaskRunner runner,
         ToolPluginRegistry registry,
         TaskToolOptions options,
-        string? workspaceRoot = null)
+        string? workspaceRoot = null,
+        ISubAgentDispatchGate? dispatchGate = null)
     {
         _runner = runner ?? throw new ArgumentNullException(nameof(runner));
         _registry = registry ?? throw new ArgumentNullException(nameof(registry));
         _options = options ?? new TaskToolOptions();
         _workspaceRoot = workspaceRoot;
+        _dispatchGate = dispatchGate;
     }
 
     /// <summary>
@@ -91,6 +98,15 @@ public class TaskToolGroup
         {
             return ToolResult.Fail<string>(
                 "prompt 不能为空：请写清子任务的目标、背景、约束与期望产出，子智能体看不到当前对话历史。");
+        }
+
+        // 单回合收口软停窗口内拒绝新派发：在途子智能体仍享受宽限期继续收尾，
+        // 新派发只会白耗预算且大概率在宽限到期时被强杀，拿不到任何结果。
+        if (_dispatchGate?.ShouldRefuseDispatch == true)
+        {
+            return ToolResult.Fail<string>(
+                "本轮已触发单回合上限收口，正在等待在途子智能体收尾：不再派发新的子智能体任务。"
+                + "请直接基于已有信息继续或给出结论；确需派发请等下一轮。");
         }
 
         var groups = ResolveToolGroups();

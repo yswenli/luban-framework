@@ -230,6 +230,42 @@ public class TaskToolUnitTest
         StringAssert.Contains(ex.Message, "最大模型调用轮次");
     }
 
+    [TestMethod]
+    public async System.Threading.Tasks.Task DispatchAsync_GateRefuses_DoesNotRunRunner()
+    {
+        // 单回合收口软停窗口内拒绝新派发：在途子智能体享受宽限期，新派发只会白耗预算
+        var runner = new RecordingRunner();
+        var group = new TaskToolGroup(
+            runner,
+            BuildRegistry(new FakePlugin("filesystem")),
+            new TaskToolOptions(),
+            null,
+            new RefusingGate());
+
+        var result = await group.DispatchAsync("做点事");
+
+        Assert.IsFalse(result.IsSuccess);
+        StringAssert.Contains(result.Message, "不再派发新的子智能体任务");
+        Assert.IsNull(runner.LastRequest, "闸门拒绝时不应执行子智能体");
+    }
+
+    [TestMethod]
+    public async System.Threading.Tasks.Task DispatchAsync_GateAllows_RunsNormally()
+    {
+        var runner = new RecordingRunner("ok");
+        var group = new TaskToolGroup(
+            runner,
+            BuildRegistry(new FakePlugin("filesystem")),
+            new TaskToolOptions(),
+            null,
+            new AllowGate());
+
+        var result = await group.DispatchAsync("做点事");
+
+        Assert.IsTrue(result.IsSuccess);
+        Assert.IsNotNull(runner.LastRequest);
+    }
+
     private static ToolPluginRegistry BuildRegistry(params ILuBanToolPlugin[] plugins)
         => new(plugins, Microsoft.Extensions.Options.Options.Create(new LuBanAgentOptions()));
 
@@ -250,6 +286,16 @@ public class TaskToolUnitTest
         public System.Threading.Tasks.Task<string> RunAsync(
             TaskSubAgentRequest request, CancellationToken cancellationToken = default)
             => run(cancellationToken);
+    }
+
+    private sealed class RefusingGate : ISubAgentDispatchGate
+    {
+        public bool ShouldRefuseDispatch => true;
+    }
+
+    private sealed class AllowGate : ISubAgentDispatchGate
+    {
+        public bool ShouldRefuseDispatch => false;
     }
 
     private sealed class FakePlugin(string groupName, bool isOptIn = false) : ILuBanToolPlugin

@@ -70,7 +70,8 @@ public class TaskToolPlugin : ILuBanToolPlugin
             new SubAgentTaskRunner(factory, sp.GetService<ISubAgentActivitySink>() ?? new NullSubAgentActivitySink()),
             registry,
             _options,
-            workspaceRoot);
+            workspaceRoot,
+            sp.GetService<ISubAgentDispatchGate>());
         return
         [
             AIFunctionFactoryHelper.Create(
