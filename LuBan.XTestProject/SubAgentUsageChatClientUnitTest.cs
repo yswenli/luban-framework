@@ -6,6 +6,7 @@
 *描述：验证子智能体用量装饰器：捕获 UsageContent、回传回合采集器、异常时也保留已产生用量
 *****************************************************************************/
 using LuBan.AIAgent.Hosting;
+using LuBan.AIAgent.Sessions;
 using LuBan.AIAgent.Tools.SubAgent;
 using Microsoft.Extensions.AI;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -106,6 +107,90 @@ public class SubAgentUsageChatClientUnitTest
         Assert.AreEqual(210L, metrics.TotalTokens);
         Assert.AreEqual(1, metrics.SubAgentUsages.Count);
         Assert.AreEqual("call-2", metrics.SubAgentUsages[0].CallId);
+    }
+
+    [TestMethod]
+    public async System.Threading.Tasks.Task 上报_逐次写台账_快照累计增长且带回合归属键()
+    {
+        // 台账独立落库（2b）：逐次上报整体替换，收口强杀/崩溃后已完成轮次仍可查；
+        // 快照是累计值且带回合开始键，收尾落库据此按回合归属合并
+        var metrics = new TurnMetrics();
+        metrics.BeginTurn();
+        var recorder = new RecordingLedger();
+        var inner = new ScriptedChatClient(
+            new List<AIContent>[]
+            {
+                new() { new UsageContent(new UsageDetails { InputTokenCount = 400, OutputTokenCount = 40, TotalTokenCount = 440 }) },
+                new() { new UsageContent(new UsageDetails { InputTokenCount = 500, OutputTokenCount = 50, TotalTokenCount = 550 }) }
+            });
+        var client = new SubAgentUsageChatClient(inner, metrics, "call-1", "独立审查", recorder);
+
+        await foreach (var _ in client.GetStreamingResponseAsync(new[] { new ChatMessage(ChatRole.User, "任务") }))
+        {
+        }
+
+        await foreach (var _ in client.GetStreamingResponseAsync(new[] { new ChatMessage(ChatRole.User, "继续") }))
+        {
+        }
+
+        await WaitForRecordsAsync(recorder, 2);
+
+        Assert.AreEqual(2, recorder.Records.Count, "每次模型调用结束都应上报台账");
+        var first = recorder.Records[0];
+        Assert.AreEqual("call-1", first.CallId);
+        Assert.AreEqual("独立审查", first.Name);
+        Assert.AreEqual(metrics.TurnStartedAt, first.TurnStartedAt, "回合归属键必须取自采集器 BeginTurn 值");
+        Assert.AreEqual(1, first.RequestCount);
+        Assert.AreEqual(440, first.TotalTokens);
+        Assert.AreEqual(2, recorder.Records[1].RequestCount, "台账快照是累计值");
+        Assert.AreEqual(990, recorder.Records[1].TotalTokens);
+        // 回合采集器行为不变（同一客户端实例按 runKey 合并为一条累计行）：台账与采集器并行记账
+        Assert.AreEqual(1, metrics.SubAgentUsages.Count);
+        Assert.AreEqual(990, metrics.SubAgentUsages[0].TotalTokens);
+        Assert.AreEqual(2, metrics.SubAgentUsages[0].RequestCount);
+    }
+
+    [TestMethod]
+    public async System.Threading.Tasks.Task 上报_未注入台账时跳过写入()
+    {
+        var metrics = new TurnMetrics();
+        metrics.BeginTurn();
+        var recorder = new RecordingLedger();
+        var inner = new ScriptedChatClient(
+            new List<AIContent>[]
+            {
+                new() { new UsageContent(new UsageDetails { InputTokenCount = 100, OutputTokenCount = 10, TotalTokenCount = 110 }) }
+            });
+        var client = new SubAgentUsageChatClient(inner, metrics, "call-2", null);
+
+        await foreach (var _ in client.GetStreamingResponseAsync(new[] { new ChatMessage(ChatRole.User, "任务") }))
+        {
+        }
+
+        await Task.Delay(100);
+        Assert.AreEqual(0, recorder.Records.Count, "未注入台账时不应写台账");
+        Assert.AreEqual(1, metrics.SubAgentUsages.Count, "回合采集器行为不变");
+    }
+
+    /// <summary>台账写入是 fire-and-forget：轮询等待到预期条数，避免测试竞态。</summary>
+    private static async System.Threading.Tasks.Task WaitForRecordsAsync(RecordingLedger recorder, int count)
+    {
+        for (var i = 0; i < 100 && recorder.Records.Count < count; i++)
+        {
+            await System.Threading.Tasks.Task.Delay(20);
+        }
+    }
+
+    /// <summary>台账假件：记录每次上报的快照。</summary>
+    private sealed class RecordingLedger : ISubAgentUsageRecorder
+    {
+        public List<SubAgentUsageRecord> Records { get; } = [];
+
+        public System.Threading.Tasks.Task RecordAsync(SubAgentUsageRecord record)
+        {
+            Records.Add(record);
+            return System.Threading.Tasks.Task.CompletedTask;
+        }
     }
 
     /// <summary>按脚本依次产出用量内容；可选在首个更新后抛异常。</summary>

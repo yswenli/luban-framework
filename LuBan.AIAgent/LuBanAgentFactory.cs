@@ -425,8 +425,10 @@ public class LuBanAgentFactory : ILuBanAgentFactory, IScoped
 
         if (usageMetrics is not null)
         {
-            // 包在 FICC 之内，逐次模型调用捕获用量并上报回合采集器；子智能体不经 AgentHost，不会重复计数
-            sanitizedClient = new SubAgentUsageChatClient(sanitizedClient, usageMetrics, usageCallId, usageName);
+            // 包在 FICC 之内，逐次模型调用捕获用量并上报回合采集器；子智能体不经 AgentHost，不会重复计数。
+            // 台账并行记账（可选）：逐次上报独立落库，收口强杀/崩溃后已完成轮次的消耗仍可查
+            var usageLedger = _serviceProvider.GetService<Sessions.ISubAgentUsageRecorder>();
+            sanitizedClient = new SubAgentUsageChatClient(sanitizedClient, usageMetrics, usageCallId, usageName, usageLedger);
         }
 
         var loggerFactory = _serviceProvider.GetService<ILoggerFactory>();

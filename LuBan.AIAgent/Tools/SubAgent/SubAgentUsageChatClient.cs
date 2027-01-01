@@ -21,6 +21,8 @@ internal sealed class SubAgentUsageChatClient : DelegatingChatClient
 {
     private readonly Hosting.TurnMetrics? _metrics;
     private readonly long _turnVersion;
+    private readonly DateTime _turnStartedAt;
+    private readonly ISubAgentUsageRecorder? _ledger;
     private readonly string? _callId;
     private readonly string? _name;
     private readonly string _runKey = Guid.NewGuid().ToString("N");
@@ -38,15 +40,22 @@ internal sealed class SubAgentUsageChatClient : DelegatingChatClient
     /// <param name="metrics">回合级用量采集器；为 null 时不采集。</param>
     /// <param name="callId">派发该子智能体的 TaskSubAgent 调用标识（编排子智能体为节点标识）。</param>
     /// <param name="name">子智能体任务名称（TaskSubAgent 的 description）。</param>
+    /// <param name="ledger">
+    /// 子智能体用量台账；非 null 时每次上报同步写台账（累计值整体替换），
+    /// 崩溃/收口强杀后已完成的轮次仍可查，不再只依赖回合收尾快照。
+    /// </param>
     public SubAgentUsageChatClient(
         IChatClient inner,
         Hosting.TurnMetrics? metrics,
         string? callId,
-        string? name)
+        string? name,
+        ISubAgentUsageRecorder? ledger = null)
         : base(inner)
     {
         _metrics = metrics;
         _turnVersion = metrics?.TurnVersion ?? 0;
+        _turnStartedAt = metrics?.TurnStartedAt ?? DateTime.MinValue;
+        _ledger = ledger;
         _callId = callId;
         _name = name;
     }
@@ -126,8 +135,6 @@ internal sealed class SubAgentUsageChatClient : DelegatingChatClient
     /// <summary>把当前累计用量上报到回合采集器（幂等，重复上报按增量合并）。</summary>
     private void Report()
     {
-        if (_metrics is null) return;
-
         SubAgentUsageDetails snapshot;
         lock (_gate)
         {
@@ -144,6 +151,40 @@ internal sealed class SubAgentUsageChatClient : DelegatingChatClient
                 _requestCount);
         }
 
-        _metrics.RecordSubAgentUsage(_turnVersion, _runKey, snapshot);
+        _metrics?.RecordSubAgentUsage(_turnVersion, _runKey, snapshot);
+        WriteLedger(snapshot);
+    }
+
+    /// <summary>把累计快照写入台账；失败只记日志，不得打断模型调用链。</summary>
+    /// <remarks>
+    /// 台账与回合采集器并行记账：采集器服务回合内聚合与落库快照，台账服务崩溃/
+    /// 收口强杀后的可查询性。写台账走 fire-and-forget，会话归属由实现方从回合作用域解析。
+    /// </remarks>
+    private void WriteLedger(SubAgentUsageDetails snapshot)
+    {
+        var ledger = _ledger;
+        if (ledger is null) return;
+
+        var record = new SubAgentUsageRecord(
+            snapshot.CallId,
+            snapshot.Name,
+            _turnStartedAt,
+            snapshot.InputTokens,
+            snapshot.CachedInputTokens,
+            snapshot.ReasoningTokens,
+            snapshot.OutputTokens,
+            snapshot.TotalTokens,
+            snapshot.RequestCount);
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await ledger.RecordAsync(record).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"子智能体用量台账写入失败: {ex.Message}");
+            }
+        });
     }
 }

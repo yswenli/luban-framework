@@ -332,7 +332,7 @@ public class SessionChatHistoryProvider : ChatHistoryProvider
             // 明细（输入/缓存/思考/输出）只在存储实现支持时落库；不支持时保持只写合计，避免接口破坏
             if (metrics is not null && _sessionManager is ISessionUsageStore usageStore)
             {
-                var subAgents = metrics.SubAgentUsages;
+                var subAgents = await MergeSubAgentUsagesFromLedgerAsync(sessionId, metrics);
                 await usageStore.AddMessageWithUsageAsync(
                     sessionId, "assistant", responseText, tokens, thinkingText,
                     attachments: null, toolCalls: toolCallsJson, segments: segmentsJson, durationMs: durationMs,
@@ -349,6 +349,52 @@ public class SessionChatHistoryProvider : ChatHistoryProvider
             {
                 await _sessionManager.AddMessageAsync(sessionId, "assistant", responseText, tokens, thinkingText, toolCalls: toolCallsJson, segments: segmentsJson, durationMs: durationMs).ConfigureAwait(false);
             }
+        }
+    }
+
+    /// <summary>
+    /// 合并回合采集器与台账的子智能体用量明细，供落库快照使用。
+    /// </summary>
+    /// <param name="sessionId">会话标识。</param>
+    /// <param name="metrics">回合级用量采集器。</param>
+    /// <returns>合并后的明细；两边都无内容时为空集合。</returns>
+    /// <remarks>
+    /// 台账逐次上报独立落库，是崩溃/收口强杀后仍可查的权威来源；回合采集器是同步累加的
+    /// 内存视图。按调用标识并集合并、台账条目覆盖同键内存条目（台账可能含更晚落库的一笔）。
+    /// </remarks>
+    private async Task<IReadOnlyList<SubAgentUsageDetails>> MergeSubAgentUsagesFromLedgerAsync(
+        string sessionId, Hosting.TurnMetrics metrics)
+    {
+        var inMemory = metrics.SubAgentUsages;
+        try
+        {
+            if (_sessionManager is not ISubAgentUsageQuery query
+                || metrics.TurnStartedAt == DateTime.MinValue)
+            {
+                return inMemory;
+            }
+
+            var ledgerRows = await query.GetTurnUsagesAsync(sessionId, metrics.TurnStartedAt).ConfigureAwait(false);
+            if (ledgerRows.Count == 0) return inMemory;
+
+            var byCallId = inMemory.Where(x => !string.IsNullOrEmpty(x.CallId))
+                .ToDictionary(x => x.CallId!, StringComparer.Ordinal);
+            // 无调用标识的内存条目（理论不存在）原样保留，避免被台账合并吞掉
+            var merged = inMemory.Where(x => string.IsNullOrEmpty(x.CallId)).ToList();
+            foreach (var row in ledgerRows)
+            {
+                if (string.IsNullOrEmpty(row.CallId)) continue;
+                byCallId[row.CallId] = row;
+            }
+
+            merged.AddRange(byCallId.Values);
+            return merged;
+        }
+        catch (Exception ex)
+        {
+            // 台账查询失败不阻断落库：退回内存明细
+            Logger.Warn($"子智能体用量台账查询失败，退回内存明细: {ex.Message}");
+            return inMemory;
         }
     }
 

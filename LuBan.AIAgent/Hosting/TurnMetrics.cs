@@ -38,6 +38,9 @@ public sealed class TurnMetrics
     /// <summary>回合序号：每次 BeginTurn 递增，用于丢弃上一回合迟到子智能体的上报。</summary>
     private long _turnVersion;
 
+    /// <summary>本轮开始时刻（BeginTurn 落定）；子智能体用量台账据此做回合归属。</summary>
+    private DateTime _turnStartedAt = DateTime.MinValue;
+
     /// <summary>本轮各子智能体的用量明细，按运行标识去重（同为 TaskSubAgent 派发时运行标识唯一）。</summary>
     private readonly Dictionary<string, SubAgentUsageDetails> _subAgents = new(StringComparer.Ordinal);
 
@@ -96,6 +99,7 @@ public sealed class TurnMetrics
             _requestCount = 0;
             _hasUsage = false;
             _turnVersion++;
+            _turnStartedAt = DateTime.Now;
             _subAgents.Clear();
             _subAgentOrder.Clear();
             IsCancelled = false;
@@ -145,6 +149,12 @@ public sealed class TurnMetrics
     public long TurnVersion
     {
         get { lock (_gate) return _turnVersion; }
+    }
+
+    /// <summary>本轮开始时刻（BeginTurn 落定）；未 BeginTurn 时为 MinValue。子智能体用量台账的回合归属键。</summary>
+    public DateTime TurnStartedAt
+    {
+        get { lock (_gate) return _turnStartedAt; }
     }
 
     /// <summary>
